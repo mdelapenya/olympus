@@ -6,9 +6,13 @@ Run `npm test` before opening a change. For changes to a sandbox mixin, run
 result, and revision tested in the pull request.
 
 The Test workflow runs `npm test` on pull requests and pushes to `main`.
-The Sandbox test workflow is dispatched from `main` and creates a disposable
-sandbox from the generated environment file. Set `DOCKERHUB_USERNAME` and
-`DOCKERHUB_TOKEN` as secrets in the GitHub Actions `sandbox-e2e` environment.
+The Sandbox test workflow runs for pull requests targeting `main` and can
+also be dispatched from `main`. Its live job creates a disposable sandbox
+from the generated environment file on same-repository PRs. Set
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as secrets in the GitHub Actions
+`sandbox-e2e` environment. Fork PRs run the credential-free Test workflow.
+A maintainer can run the live check by opening a same-repository PR with the
+reviewed changes.
 For a local run on a host already signed in to Docker Sandboxes, use
 `sh scripts/sandbox-smoke.sh`.
 
