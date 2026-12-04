@@ -1,0 +1,261 @@
+# Enroll a factory agent
+
+Use one GitHub App, one Slack App and one named sandbox per agent. Pick your
+organization, repository, sandbox and bot names before enrolling. The values
+below are examples.
+
+## Guided enrollment from the CLI
+
+Start with a separate team Git repository and a dedicated clone of the
+product repository. Copy the [env file template](federation/example/enrollment.env.example)
+to a mode-600 file outside all sandbox mounts. Choose `codex` or
+`claude` in `FACTORY_RUNTIME` and fill in the checkout, organization, repo,
+credential directory and Slack workspace. The CLI reads this file directly.
+Create the credential directory with mode 700 and keep each token in its own
+mode-600 file. Fill in the token file paths as Slack issues them.
+
+```sh
+node scripts/factory.mjs doctor
+git init ../example-team
+install -m 600 federation/example/enrollment.env.example /private/path/enrollment.env
+node scripts/factory.mjs provision ../example-team builder --env-file /private/path/enrollment.env
+```
+
+Follow the approval and credential instructions printed by the CLI. After you
+install the GitHub App on the selected repo, install the Slack App, and invite
+its bot to the intended channel, fill in the channel and token file paths.
+Rerun the same command to continue. The CLI reuses saved registrations, checks
+credentials and channel access, and records the agent only after sandbox
+verification. The coding agent uses its own runtime login. Configure that login
+for the selected runtime when preparing the sandbox host.
+
+The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` and
+uses it to create the sandbox. It declares the selected runtime, the product
+checkout, the read-only team and factory mounts, and the two kits. The CLI
+applies GitHub and Slack bindings separately on the host. You can inspect the
+generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
+[sandbox environment file reference](https://docs.docker.com/ai/sandboxes/configuration/environment-files/).
+
+```sh
+node scripts/factory.mjs run ../example-team builder
+```
+
+## Run enrollment steps individually
+
+Run these commands from the factory checkout on the sandbox host. Use a
+separate team Git repository and a dedicated clone of the product repository
+for each engineer. Configure the chosen agent runtime's login in Docker
+Sandboxes. GitHub and Slack bindings cover repository and channel access.
+See [Federation](FEDERATION.md) for what belongs in the team repository.
+
+```sh
+node scripts/factory.mjs doctor
+git init ../example-team
+node scripts/factory.mjs setup ../example-team --github-org example-org \
+  --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
+node scripts/factory.mjs onboard ../example-team builder \
+  --repo example-service --workspace ../example-service-builder
+```
+
+`setup` writes `factory.json` and preserves an existing upstream pin. Use the
+workspace and channel IDs from Slack, including for private channels. The
+channel is the first place the bot needs to read. Invite the bot to it
+after installing the app.
+
+`onboard` prints a plan. The two provisioning commands create the app registrations.
+Run them on the host from which you will enroll the engineer.
+
+```sh
+mkdir -p -m 700 "$HOME/.local/share/software-factory"
+node scripts/factory.mjs provision-github ../example-team builder \
+  --repo example-service --workspace ../example-service-builder \
+  --credentials-dir "$HOME/.local/share/software-factory"
+node scripts/factory.mjs provision-slack ../example-team builder \
+  --repo example-service --workspace ../example-service-builder \
+  --credentials-dir "$HOME/.local/share/software-factory" \
+  --config-token-file /private/path/workspace-config.token
+```
+
+For GitHub, open the loopback link in a browser on the same host, then approve
+registration. The CLI exchanges the callback code and saves the App PEM to the
+private credential directory. Open the installation link it prints, choose
+**Only select repositories**, and install on the intended product repo.
+Enrollment discovers that installation from the App's credentials.
+GitHub generates the App authentication key during registration. To create a
+GitHub-verified bot commit, use an authenticated App API operation that lets
+GitHub set the author, committer, and signature.
+[GitHub App manifest registration](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
+and [bot verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification).
+
+For Slack, generate a configuration token for the selected workspace and place
+it in a mode-600 file. The CLI calls the Manifest API and prints the app settings
+link. Approve installation, invite the bot to the chosen channel, and generate
+an App-Level Token with `connections:write`. Save the bot and app tokens to
+separate mode-600 files and record the bot user ID (the `user_id` returned by
+Slack's `auth.test`). Keep configuration tokens on the operator host.
+[Slack Manifest API](https://docs.slack.dev/reference/methods/apps.manifest.create/)
+and [Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode/).
+
+```sh
+chmod 600 /private/path/builder-app.token /private/path/builder-bot.token
+node scripts/factory.mjs onboard ../example-team builder \
+  --repo example-service --workspace ../example-service-builder --apply \
+  --credentials-dir "$HOME/.local/share/software-factory" \
+  --slack-app-token-file /private/path/builder-app.token \
+  --slack-bot-token-file /private/path/builder-bot.token --slack-bot-user UEXAMPLE
+```
+
+By default the CLI uses the `engineer` role, the `codex` runtime and the
+`<organization>-<handle>` GitHub App slug. Set `--role`, `--runtime claude`
+or `--github-app` in both commands when you want different values. The CLI
+uses the standard engineer permission profile for all roles. Use the manual
+procedure below for a custom grant profile, such as a read-only reviewer.
+
+The CLI checks the GitHub installation, Slack workspace, bot, channel access
+and Socket Mode credentials. It creates a named sandbox with a writable
+product checkout and read-only factory and team mounts. It binds the credentials
+on the host, verifies GitHub and Slack again from inside the sandbox and writes
+`team/agents.json` only after those checks pass. Review and commit the metadata
+in the team repository.
+
+```sh
+node scripts/factory.mjs verify ../example-team builder
+node scripts/factory.mjs roster ../example-team > /private/path/review-roster.tsv
+node scripts/factory.mjs run ../example-team builder
+```
+
+`verify` checks the enrolled sandbox and its effective identities. `roster`
+outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
+The kit exposes the pinned team instructions through `factory-context.mjs`.
+Record who can authorize work in the team norms and choose a receiving session
+for each app before arming the PR watch or Slack listener.
+
+If provisioning stops after sandbox creation, rerun the same `--apply`
+command with the same credential directory. The private enrollment journal
+checks the configuration and sandbox ID before continuing. If the sandbox was
+replaced or creation finished before its ID was recorded, inspect it with
+`sbx inspect` and reconcile it before continuing. For an interrupted provider
+installation, inspect the private enrollment directory before retrying.
+Keep the journal, PEM and Slack token files outside all mounted checkouts.
+
+For ongoing operation, run `verify` after credential rotation or policy
+changes. Use the [revocation procedure](SECURITY.md) for offboarding and
+remove the corresponding record from `team/agents.json` after access is revoked.
+
+## Manual enrollment
+
+### 1. Register a GitHub App
+
+Generate a permission profile to use when creating the app in your GitHub
+organization's settings.
+
+```sh
+node scripts/manifest.mjs github example-factory-builder https://example.com/factory
+```
+
+In **Organization settings → Developer settings → GitHub Apps**, create a
+private App for the agent, disable webhooks, and set the repository permissions
+shown by the command. If the role only reviews, use Contents read and retain
+only the permissions it needs. Keep your provider configuration consistent with
+the grants you want minted. Repositories, account permissions and
+administration are managed by the operator.
+
+Install the App on **Only select repositories** and choose the agent's
+repositories. Record the App ID, installation ID and actual App slug. You can
+see the installation ID in the installation settings URL. Generate a private
+key in the App settings. Store it outside all checkouts and sandbox mounts.
+
+Make a private copy of [the provider example](github/examples/provider.json)
+and replace its values. Set `organization` to the installation owner and list
+only the repository names, without owner prefixes. The provider verifies the
+App and selected installation, requests a short-lived token with the listed
+permissions and checks its repository list.
+
+```sh
+mkdir -p -m 700 "$HOME/.local/share/software-factory"
+chmod 600 /private/path/builder.json /private/path/builder.pem
+node github/install-provider.mjs /private/path/builder.json /private/path/builder.pem \
+  "$HOME/.local/share/software-factory/example-builder"
+```
+
+The installer prints the resolver path. Its standard output is used by
+`sbx` for authentication and contains a credential when invoked. Keep the
+resolver and everything it reads outside any sandbox mount, including
+indirect mounts through a shared parent directory.
+
+See [registering GitHub Apps](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+and [scoping installation tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app).
+
+### 2. Register a Slack App
+
+```sh
+node scripts/manifest.mjs slack example-builder
+```
+
+Paste the generated JSON into [Slack's Create from a manifest flow](https://api.slack.com/apps).
+Install it in your workspace and invite its bot only to the channels it needs.
+Record its workspace and user IDs using `auth.test` from your approved Slack
+client. Create an App-Level Token with `connections:write` in the App settings.
+Keep the bot token and app token in separate mode-600 files outside the
+workspace. For a host-run listener you can instead store them together in a
+private copy of [the environment template](slack/examples/tokens.env).
+
+The bot token can read channel history and send messages where it is authorized.
+The app token opens the Socket Mode connection. If your workspace requires
+rotation, manage rotation with your credential system before using the listener.
+
+See [Slack Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode/).
+
+### 3. Create and bind a Docker Sandbox
+
+Create a sandbox from this repository's directory. Replace the example
+workspace with a dedicated clone of the agent's product repository.
+
+```sh
+sbx create --name example-builder codex /path/to/agent-workspace \
+  --kit ./kits/team-context --kit ./kits/slack-socket-mode
+sbx inspect example-builder
+```
+
+Inspect the mounts, including aliases, before binding credentials. Verify the
+provider directory and token files are missing or inaccessible inside the
+sandbox. Allow GitHub traffic for the exact hosts required by Git and `gh` if
+your sandbox policy requires an explicit allow rule.
+
+```sh
+sbx policy allow network --sandbox example-builder github.com,api.github.com
+./scripts/bind-github.sh example-builder \
+  "$HOME/.local/share/software-factory/example-builder/provider" \
+  example-factory-builder example-org/example-service
+./scripts/bind-slack.sh example-builder /private/path/slack-app.token /private/path/slack-bot.token
+sbx run --name example-builder
+```
+
+The binder verifies that the scoped App is the effective GitHub identity.
+If the identity check fails, pause GitHub writes and inspect the sandbox and
+the host's secret bindings. Add no global factory credential.
+
+Verify Slack by running the [listener](kits/slack-socket-mode/README.md) inside
+the sandbox, then mention the bot in a channel it has joined. Compare the
+bot's identity with the app installed in Slack before posting. The same
+listener can be run on the host instead:
+
+```sh
+node --env-file=/private/path/slack.env kits/slack-socket-mode/slack-listen.mjs 300 CEXAMPLE
+```
+
+To send a handoff as the enrolled bot, run the post tool from the sandbox with
+its scoped credential, or from the host with the private Slack environment
+file. Supply the returned Slack timestamp as the optional second argument to
+reply in the same thread.
+
+```sh
+node --env-file=/private/path/slack.env slack/post.mjs CEXAMPLE < handoff.txt
+```
+
+See [Docker Sandboxes credential management](https://docs.docker.com/ai/sandboxes/configuration/credentials/)
+for supported bindings and refresh behavior. Kit and custom secret features
+depend on the installed Sandbox version.
+
+See [GitHub](github/manifests/example.json) and
+[Slack](slack/manifests/example.json) for example manifests.

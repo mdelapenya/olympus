@@ -1,0 +1,16 @@
+{
+  "organization": "example-org",
+  "slug": "example-factory-builder",
+  "appId": 1,
+  "installationId": 2,
+  "repositories": ["example-service"],
+  "permissions": {
+    "actions": "read",
+    "checks": "read",
+    "contents": "write",
+    "issues": "write",
+    "metadata": "read",
+    "pull_requests": "write",
+    "statuses": "read"
+  }
+}

@@ -1,0 +1,53 @@
+name: Sandbox test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    if: github.ref == 'refs/heads/main'
+    environment: sandbox-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+      - name: Install Docker Sandboxes
+        env:
+          SBX_RELEASE: v0.55.0
+          SBX_SHA256: 82ba500e0da1c139bcef077f16a31840e04b19a0e29e32de50b0fc8e55fcec04
+        run: |
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -p "$RUNNER_TEMP/sbx"
+          cd "$RUNNER_TEMP/sbx"
+          curl -fsSL "https://github.com/docker/sbx-releases/releases/download/$SBX_RELEASE/DockerSandboxes-linux.tar.gz" -o sbx.tar.gz
+          printf '%s  sbx.tar.gz\n' "$SBX_SHA256" | sha256sum --check
+          tar -xzf sbx.tar.gz
+          sudo PREFIX="$HOME/.docker/sbx" ./docker-sbx/install.sh
+          printf '%s\n' "$HOME/.docker/sbx/bin" >> "$GITHUB_PATH"
+      - name: Sign in to Docker Sandboxes
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo '::error::Set DOCKERHUB_USERNAME and DOCKERHUB_TOKEN in the sandbox-e2e environment.'
+            exit 1
+          fi
+          printf '%s' "$DOCKERHUB_TOKEN" | sbx login --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Provision and verify a disposable sandbox
+        run: sh scripts/sandbox-smoke.sh
+      - name: Sign out of Docker Sandboxes
+        if: always()
+        run: |
+          if command -v sbx >/dev/null; then sbx logout --yes; fi

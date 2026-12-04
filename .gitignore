@@ -1,0 +1,9 @@
+*.env
+*.env.*
+!/federation/example/enrollment.env.example
+!/slack/examples/tokens.env
+*.pem
+*.key
+*.local.json
+node_modules/
+.DS_Store

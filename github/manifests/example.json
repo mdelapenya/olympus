@@ -1,0 +1,20 @@
+{
+  "name": "example-builder",
+  "url": "https://example.com/factory",
+  "description": "Repository identity for a software factory agent.",
+  "public": false,
+  "hook_attributes": {
+    "url": "https://example.com/factory",
+    "active": false
+  },
+  "default_permissions": {
+    "actions": "read",
+    "checks": "read",
+    "contents": "write",
+    "issues": "write",
+    "metadata": "read",
+    "pull_requests": "write",
+    "statuses": "read"
+  },
+  "default_events": []
+}

@@ -1,0 +1,16 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Factory Slack Socket Mode
+description: Scoped Slack routing and a Socket Mode wake listener
+version: "0.1.1"
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - hosts: [slack.com]
+            methods: [POST]
+            paths: [/api/auth.test, /api/conversations.history, /api/apps.connections.open, /api/chat.postMessage]
+          - wss-primary.slack.com
+          - wss-backup.slack.com

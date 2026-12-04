@@ -1,0 +1,42 @@
+# PR watches and approvals
+
+Use authenticated `gh`, Git, Node.js, `jq` and either `shasum` or `sha256sum`. Check the scoped bot
+identity first. Pick one watch owner per PR and keep its state private.
+
+```sh
+export PR_WATCH_OWNER=builder
+sh scripts/pr-watch.sh watch example-org/example-service 42 1 0
+sh scripts/pr-watch.sh ack example-org/example-service 42 DELIVERY_ID
+sh scripts/pr-approvals.sh example-org/example-service 42 FULL_HEAD_SHA 'example-reviewer-app[bot]'
+```
+
+A watch delivers snapshots of the head, reviews, and comments. The first
+delivery includes current items. Later deliveries report new, edited or
+removed items. Handle the exact delivery, verify any effects, then
+acknowledge it. A pending delivery is replayed. A max of zero performs one
+read. Use the bounded watch from a runtime that can resume a session on exit.
+Exit 0 reports a delivery or successful ACK, 3 reports no change, and 1 or 2
+reports a failure or invalid usage.
+
+For a team, copy the [synthetic roster](../team/_template/apps.tsv) into
+your own operator-managed directory. The fields are member name and GitHub
+App slug. Set the repository list explicitly and use the correct App
+credential for each receiving session.
+
+```sh
+export PR_WATCH_ROSTER=/path/to/team/apps.tsv
+export PR_WATCH_REPOS='example-org/example-service'
+node scripts/pr-watch-team.mjs scan builder
+node scripts/pr-watch-team.mjs watch builder
+node scripts/pr-watch-team.mjs audit
+```
+
+Team discovery uses the PR's App author and its `Reviewers:` header. The
+first three lines can hold a channel, issue, and reviewers line. Use
+`PR_WATCH_STATUS_DIR` to share watch receipts with a coordinator while keeping
+each receiver's ACK state local. The audit reports missing or stale receipts,
+failed checks, and overdue deliveries. ACK the numbered PR delivery using
+the same member name and state directory as the team watcher.
+
+If a watcher leaves a state lock, verify its owner stopped before removing
+the lock. Keep the delivery files so unacknowledged observations can replay.
