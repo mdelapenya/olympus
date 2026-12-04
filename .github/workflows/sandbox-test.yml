@@ -1,14 +1,25 @@
 name: Sandbox test
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  fork-note:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Fork PRs use the credential-free Test workflow. A maintainer can run the live Sandbox test from a reviewed branch in this repository.'
+
   sandbox:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     environment: sandbox-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -45,6 +56,8 @@ jobs:
             exit 1
           fi
           printf '%s' "$DOCKERHUB_TOKEN" | sbx login --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Initialize the Sandbox network policy
+        run: sbx policy init deny-all
       - name: Provision and verify a disposable sandbox
         run: sh scripts/sandbox-smoke.sh
       - name: Sign out of Docker Sandboxes
