@@ -56,6 +56,8 @@ jobs:
             exit 1
           fi
           printf '%s' "$DOCKERHUB_TOKEN" | sbx login --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Initialize the Sandbox network policy
+        run: sbx policy init deny-all
       - name: Provision and verify a disposable sandbox
         run: sh scripts/sandbox-smoke.sh
       - name: Sign out of Docker Sandboxes
