@@ -123,9 +123,17 @@ test('loopback server restricts origins, methods, hosts and asset paths', async 
     403,
   );
   const { get } = await import('node:http');
-  const [res] = await once(get(url, { headers: { Host: 'example.org' } }), 'response');
-  assert.equal(res.statusCode, 403);
-  res.resume();
+  const local = 'localhost:' + new URL(url).port;
+  for (const [Host, Origin, expected] of [
+    [local, 'http://' + local, 200],
+    [local, url, 403],
+    ['localhost:1', 'http://localhost:1', 403],
+    ['example.org', 'http://example.org', 403],
+  ]) {
+    const [res] = await once(get(url, { headers: { Host, Origin } }), 'response');
+    assert.equal(res.statusCode, expected);
+    res.resume();
+  }
 });
 
 test(

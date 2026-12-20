@@ -39,7 +39,8 @@ function publish(snapshot) {
   for (const client of clients) if (!client.write(latest)) client.destroy();
 }
 const server = createServer(async (req, res) => {
-  const host = '127.0.0.1:' + server.address().port;
+  const host = req.headers.host;
+  const port = server.address().port;
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -48,7 +49,7 @@ const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (
     req.method !== 'GET' ||
-    req.headers.host !== host ||
+    (host !== '127.0.0.1:' + port && host !== 'localhost:' + port) ||
     (req.headers.origin && req.headers.origin !== 'http://' + host) ||
     (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')
   )

@@ -13,7 +13,7 @@ node scripts/observatory.mjs ../example-team
 node scripts/observatory.mjs --mapping /private/observatory.local.json
 ```
 
-Open [the observatory](http://127.0.0.1:7777) on the same host. Set PORT to
+Open [the observatory](http://127.0.0.1:7777) or [localhost](http://localhost:7777) on the same host. Set PORT to
 change the port. Stop with Ctrl+C. Demo generates synthetic activity offline.
 
 ## A living roster
