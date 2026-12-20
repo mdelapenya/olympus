@@ -101,8 +101,18 @@ export function changes(previous, trees) {
   return [...events];
 }
 
-export function collector({ root, mapping, publish, period = 5000 }) {
+export function collector({ root, mapping, publish, period = 5000, sample = inspect }) {
   const states = new Map();
+  let active = 0;
+  let queue = [];
+  function drain() {
+    while (!closed && active < 6 && queue.length) {
+      const { state, boxes } = queue.shift();
+      active++;
+      state.busy = true;
+      void poll(state, boxes);
+    }
+  }
   let events = [],
     problem = '',
     sequence = 0,
@@ -115,13 +125,14 @@ export function collector({ root, mapping, publish, period = 5000 }) {
   async function poll(state, boxes) {
     const { agent, view } = state;
     const start = Date.now();
+    state.started = start;
     try {
-      const result = await inspect(agent, boxes);
+      const result = await sample(agent, boxes);
       if (states.get(agent.name) !== state) return;
       view.status = result.status;
       if (result.trees) {
         const at = Date.now();
-        for (const kind of changes(at - view.at > 2 * period ? null : state.trees, result.trees)) {
+        for (const kind of changes(state.trees, result.trees)) {
           events.unshift({ name: agent.name, kind, at, id: ++sequence });
           events.length = Math.min(60, events.length);
         }
@@ -138,13 +149,16 @@ export function collector({ root, mapping, publish, period = 5000 }) {
       view.status = 'Probe failed';
       state.trees = null;
     } finally {
+      active--;
       state.busy = false;
       state.failures = view.status === 'Probe failed' ? Math.min(3, state.failures + 1) : 0;
-      state.next = start + period * 2 ** state.failures;
+      state.next = state.failures ? start + period * 2 ** state.failures : 0;
+      drain();
       send();
     }
   }
   async function tick() {
+    queue = [];
     try {
       const agents = inventory(
         JSON.parse(await readFile(mapping || join(root, 'team/agents.json'), 'utf8')),
@@ -175,15 +189,13 @@ export function collector({ root, mapping, publish, period = 5000 }) {
           problem = 'Sandbox inventory unavailable';
         }
       }
-      const all = [...states.values()];
-      let slots = 6 - all.filter((s) => s.busy).length;
-      for (const state of all.sort((a, b) => a.next - b.next)) {
-        if (!closed && slots && !state.busy && state.next <= Date.now()) {
-          slots--;
-          state.busy = true;
-          void poll(state, boxes);
-        }
-      }
+      // Dispatch the next island as soon as a slot frees up. Oldest first
+      // keeps large teams progressing even when a cycle exceeds the period.
+      queue = [...states.values()]
+        .filter((state) => !state.busy && state.next <= Date.now())
+        .sort((a, b) => (a.started || 0) - (b.started || 0))
+        .map((state) => ({ state, boxes }));
+      drain();
     } catch {
       problem = 'Cannot read team inventory';
       for (const state of states.values()) state.trees = null;

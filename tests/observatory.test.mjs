@@ -127,3 +127,75 @@ test('loopback server restricts origins, methods, hosts and asset paths', async 
   assert.equal(res.statusCode, 403);
   res.resume();
 });
+
+test(
+  'a seventh island joins without waiting another cycle, with at most six probes',
+  { timeout: 5000 },
+  async (t) => {
+    const mapping = join(fixture(t), 'mapping.json');
+    writeFileSync(
+      mapping,
+      JSON.stringify(
+        Object.fromEntries(
+          Array.from({ length: 9 }, (_, i) => ['Agent' + i, { host: '/fixture/' + i }]),
+        ),
+      ),
+    );
+    let active = 0,
+      peak = 0;
+    const sample = async () => {
+      peak = Math.max(peak, ++active);
+      await new Promise((done) => setTimeout(done, 15));
+      active--;
+      return { status: 'Connected', trees: [{ files: 0 }], total: 1 };
+    };
+    await new Promise((done) => {
+      const stop = collector({
+        mapping,
+        period: 10000,
+        sample,
+        publish: ({ agents }) => {
+          if (agents.length === 9 && agents.every((a) => a.at)) done();
+        },
+      });
+      t.after(stop);
+    });
+    assert.equal(peak, 6);
+  },
+);
+
+test(
+  'one broken probe leaves neighbors live and recovers without replay',
+  { timeout: 5000 },
+  async (t) => {
+    const mapping = join(fixture(t), 'mapping.json');
+    writeFileSync(mapping, JSON.stringify({ Alpha: { host: '/alpha' }, Beta: { host: '/beta' } }));
+    const counts = { Alpha: 0, Beta: 0 };
+    let failed = false;
+    await new Promise((done) => {
+      const stop = collector({
+        mapping,
+        period: 50,
+        sample: async ({ name }) => {
+          const n = ++counts[name];
+          if (name === 'Alpha' && n === 2) throw Error('private');
+          return {
+            status: 'Connected',
+            trees: [{ id: name, files: 1, head: n > 1 ? 2 : 1, commit: true }],
+            total: 1,
+          };
+        },
+        publish: ({ agents, events }) => {
+          if (agents[0]?.status === 'Probe failed') failed = true;
+          if (failed && agents[0].status === 'Connected' && counts.Beta >= 3) done(events);
+        },
+      });
+      t.after(stop);
+    }).then((events) =>
+      assert.deepEqual(
+        events.map((e) => e.name),
+        ['Beta'],
+      ),
+    );
+  },
+);
