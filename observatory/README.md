@@ -1,0 +1,86 @@
+# Olympus Observatory
+
+Watch a team as a group of floating islands. Select any island for coverage,
+the time of the last successful sample and recent activity. List gives a compact
+keyboard-accessible view. Pause motion stops the scenery and event effects.
+The initial setting follows the device's reduced motion preference.
+
+Run one command from the Olympus root with Node 22 or later.
+
+```sh
+node scripts/observatory.mjs --demo
+node scripts/observatory.mjs ../example-team
+node scripts/observatory.mjs --mapping /private/observatory.local.json
+```
+
+Open [the observatory](http://127.0.0.1:7777) on the same host. Set PORT to
+change the port. Stop with Ctrl+C. Demo generates synthetic activity offline.
+
+## A living roster
+
+Team mode watches the [enrollment](../ENROLLMENT.md) inventory at
+`team/agents.json`. Enroll as usual. On the next poll the new agent gets
+a named island. Removing a record withdraws its island and events. A changed
+record starts a fresh baseline. An empty object is a valid team. A missing
+or malformed inventory shows a warning and suspends new sampling until fixed.
+
+For an existing team, use a separate operator-owned JSON file outside the
+checkout. This replaces the inventory and enables host paths and worktree limits.
+Use distinct aliases and one entry per workspace. Update by atomic rename.
+
+```json
+{
+  "Builder": {"sandbox":"builder","sandboxId":"example-id","island":3},
+  "Observer": {"host":"/absolute/path/to/checkout","island":0,"limit":4}
+}
+```
+
+Use the exact name and ID from `sbx ls --json`. A changed ID requires
+operator verification. Island styles 0–5 are observatory, star temple, library,
+forge, amphitheatre and throne. Omit the style for a stable assignment from
+the alias. Styles repeat for larger teams. Names remain unique.
+
+## What the lamps mean
+
+Green indicates successful observation. A change count is outstanding Git
+state across sampled trees. A recent edit, clearing or local commit gets a
+temporary label and a spark. Activity holds the last 60 events in memory.
+A clean tree says nothing about whether an agent is thinking or reviewing.
+Evidence belongs to the workspace and does not establish authorship.
+
+Amber indicates missing evidence. Check the last sample time and coverage.
+After two missed intervals a connected reading becomes stale. A failed
+probe backs off up to 40 seconds. Check the configured host path or verify
+that batch SSH to the existing `<sandbox>.sbx` alias opens in the workspace
+with Git and Node available. Host key verification is mandatory. The
+collector skips stopped, missing and mismatched instances before SSH.
+It never calls `sbx exec`, enrolls users or provisions SSH.
+
+Every five seconds the host rereads the roster and starts up to six
+concurrent probes with a 12-second timeout. Large rosters can take several
+cycles. The probe checks linked worktrees including detached ones, two at
+a time. A positive limit selects the primary tree plus others by root
+directory modification time. Edits inside nested directories might not
+change that order. Omit the limit for full coverage. Failed or excluded
+trees reduce the displayed coverage. Large repositories may need a limit.
+
+The probe compares Git status, file sizes and modification times, and the
+latest HEAD reflog entry. It skips submodules and ignored files. Brief
+changes between samples, identical metadata, absent reflogs or multiple
+commits in one interval can hide activity. Checkout and fetch alone should
+not trigger commit celebrations. This is a sampled view, not an audit log.
+
+## Trust boundary
+
+Use only trusted workspaces, SSH configuration and inventory. The host
+sends the bundled probe to Node over SSH stdin. Opaque fingerprints and
+counts return to the collector. No App credentials, chats, patches or PR
+watch state are needed. The browser receives display aliases, artwork
+indices, source types, counts, timing and event labels. No external assets
+or analytics are loaded. The HTTP server is unauthenticated on IPv4 loopback.
+Other local users can read that summary. Do not expose it through a proxy.
+
+Run `npm test` for offline regression tests. To exercise discovery with
+a disposable team, add a second workspace while the page is open, edit a
+file twice, commit in a linked worktree, then remove the mapping. Check the
+activity log, island count and detail panel without reloading.
