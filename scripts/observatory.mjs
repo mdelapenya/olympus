@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { collector } from '../observatory/collector.mjs';
 
-import { soul } from '../observatory/soul.mjs';
+import { soul, portrait } from '../observatory/soul.mjs';
 
 const [mode, file, profilesFlag, profilesRoot] = process.argv.slice(2);
 const profiles =
@@ -53,14 +53,16 @@ const server = createServer(async (req, res) => {
     (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')
   )
     return res.writeHead(403).end();
-  if (req.url.startsWith('/soul/')) {
-    const name = req.url.slice(6);
+  const profile = /^\/(soul|portrait)\/([^/]+)$/.exec(req.url);
+  if (profile) {
+    const [, kind, name] = profile;
     if (!members.has(name) || req.headers['sec-fetch-site'] !== 'same-origin')
       return res.writeHead(404).end();
-    const text = await soul(profiles, name);
-    if (!text || !members.has(name)) return res.writeHead(404).end();
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-    return res.end(text);
+    const image = kind === 'portrait';
+    const content = await (image ? portrait : soul)(profiles, name);
+    if (!content || !members.has(name)) return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': image ? 'image/png' : 'text/plain; charset=utf-8' });
+    return res.end(content);
   }
   if (req.url === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });

@@ -125,7 +125,10 @@ profile.ontoggle = async () => {
     const text = await response.text();
     if (signal.aborted) return;
     // Render headings and paragraphs only. Links, images and HTML stay inert.
-    const blocks = text.trim().split(/\n(?=#)|\n\s*\n/);
+    const blocks = text
+      .replace(/^!\[[^\]\n]*\]\((?:\.\/)?portrait\.png\)\s*$/gm, '')
+      .trim()
+      .split(/\n(?=#)|\n\s*\n/);
     article.replaceChildren(
       ...blocks.map((block) => {
         const heading = /^#{1,6}\s+/.test(block);
@@ -141,6 +144,17 @@ profile.ontoggle = async () => {
 function openPanel(name) {
   resetProfile();
   profile.hidden = !name || snapshot?.demo;
+  const frame = $('#portrait');
+  frame.replaceChildren();
+  if (!profile.hidden) {
+    const photo = new Image();
+    photo.alt = name + ' portrait';
+    photo.onload = () => {
+      if (panel.open && selected === name && frame.photo === photo) frame.replaceChildren(photo);
+    };
+    frame.photo = photo;
+    photo.src = '/portrait/' + encodeURIComponent(name);
+  }
   selected = name;
   details();
   panel.showModal();

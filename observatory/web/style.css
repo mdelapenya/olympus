@@ -393,3 +393,12 @@ li {
 dialog:has(#soul[open]) {
   width: min(610px, 95vw);
 }
+
+#portrait img {
+  display: block;
+  max-width: 100%;
+  max-height: min(32svh, 260px);
+  margin: 0 auto 16px;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px #cda45e;
+}

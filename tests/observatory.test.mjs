@@ -225,16 +225,29 @@ test('soul viewer serves only enrolled local profiles and keeps the feed private
   while (!data.includes('Alpha')) data += new TextDecoder().decode((await reader.read()).value);
   await reader.cancel();
   assert.doesNotMatch(data, /private-marker/);
-  const get = async (name) => {
+  const get = async (name, kind = 'soul') => {
     const http = await import('node:http');
     const [res] = await once(
-      http.get(url + '/soul/' + name, { headers: { 'Sec-Fetch-Site': 'same-origin' } }),
+      http.get(url + '/' + kind + '/' + name, { headers: { 'Sec-Fetch-Site': 'same-origin' } }),
       'response',
     );
     let body = '';
     for await (const part of res) body += part;
     return { status: res.statusCode, type: res.headers['content-type'], body };
   };
+  const image = join(root, 'team/alpha/portrait.png');
+  const photo = () => get('Alpha', 'portrait');
+  assert.equal((await photo()).status, 404);
+  writeFileSync(image, 'invalid');
+  assert.equal((await photo()).status, 404);
+  writeFileSync(image, Buffer.from('89504e470d0a1a0a', 'hex'));
+  assert.equal((await photo()).type, 'image/png');
+  assert.equal((await get('Link', 'portrait')).status, 404);
+  assert.equal((await get('alpha', 'portrait')).status, 404);
+  assert.equal((await fetch(url + '/portrait/Alpha')).status, 404);
+  rmSync(image);
+  symlinkSync(mapping, image);
+  assert.equal((await photo()).status, 404);
   const page = await get('Alpha');
   assert.match(page.type, /text\/plain/);
   assert.match(page.body, /private-marker/);

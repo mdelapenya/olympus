@@ -42,11 +42,12 @@ the alias. Styles repeat for larger teams. Names remain unique.
 
 ## Read an island’s soul
 
-Open an island and expand **Soul** to read `team/<lowercase-alias>/soul.md`.
+Open an island to see its optional local `portrait.png` (up to 10 MiB).
+Expand **Soul** to read `team/<lowercase-alias>/soul.md`.
 Team mode uses the team root. For a private mapping, append
 `--profiles ../example-team` to the launch command. Reopen the section to
 refresh it. The viewer formats headings and paragraphs, leaving links and
-HTML inert. It skips symbolic links and files over 128 KiB.
+HTML inert. It skips symbolic links and Markdown files over 128 KiB.
 
 Profiles are served on demand to the local viewer, outside the activity
 stream. Treat them as readable by other users on this host. Keep sensitive
