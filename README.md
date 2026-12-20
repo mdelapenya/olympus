@@ -6,6 +6,13 @@ App for coordination. An operator controls enrollments, credentials, network
 rules, and deployment authority. A reviewer verifies changes against the exact
 revision under review.
 
+## Watch the islands
+
+Run `node scripts/observatory.mjs --demo` for an offline preview, or
+`node scripts/observatory.mjs ../example-team` to watch a live team at
+[127.0.0.1:7777](http://127.0.0.1:7777). Each enrollment adds a floating island.
+See [Observatory](observatory/README.md) for SSH requirements and private mappings.
+
 ## Start with one agent
 
 1. Choose a sandbox name, a role, and one GitHub repository the agent needs.

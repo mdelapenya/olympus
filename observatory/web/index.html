@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Olympus · Observatory</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 48 48"
+          width="46"
+          height="46"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linejoin="round"
+        >
+          <path d="M3 19 24 7l21 12zM9 23v14m10-14v14m10-14v14m10-14v14M5 38h38M2 43h44" />
+          <circle cx="24" cy="14" r="1" />
+        </svg>
+        <div>Olympus<small>Observatory</small></div>
+      </div>
+      <nav aria-label="View">
+        <button id="map" aria-pressed="true">Islands</button
+        ><button id="list" aria-pressed="false">List</button>
+      </nav>
+      <button id="log">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <path d="M1 12h5l4-9 4 18 4-9h5" />
+        </svg>
+        Activity
+      </button>
+    </header>
+    <p id="notice" role="status"></p>
+    <main aria-label="Team islands"></main>
+    <footer>
+      <span id="live" role="status">Connecting</span><span id="count"></span
+      ><button id="motion">Pause motion</button>
+    </footer>
+    <dialog aria-labelledby="title">
+      <button id="close" aria-label="Close">×</button>
+      <small id="source"></small>
+      <h1 id="title"></h1>
+      <div id="details"></div>
+      <details id="soul">
+        <summary>Soul <span>soul.md</span></summary>
+        <article aria-live="polite"></article>
+      </details>
+      <h2>Recent activity</h2>
+      <ol></ol>
+    </dialog>
+    <template>
+      <button class="island">
+        <span class="picture" aria-hidden="true"></span>
+        <span class="label"><strong></strong><span class="status"></span></span>
+        <span class="summary"></span>
+      </button>
+    </template>
+  </body>
+</html>
