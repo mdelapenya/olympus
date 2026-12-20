@@ -40,6 +40,18 @@ operator verification. Island styles 0–5 are observatory, star temple, library
 forge, amphitheatre and throne. Omit the style for a stable assignment from
 the alias. Styles repeat for larger teams. Names remain unique.
 
+## Read an island’s soul
+
+Open an island and expand **Soul** to read `team/<lowercase-alias>/soul.md`.
+Team mode uses the team root. For a private mapping, append
+`--profiles ../example-team` to the launch command. Reopen the section to
+refresh it. The viewer formats headings and paragraphs, leaving links and
+HTML inert. It skips symbolic links and files over 128 KiB.
+
+Profiles are served on demand to the local viewer, outside the activity
+stream. Treat them as readable by other users on this host. Keep sensitive
+information out of profiles. Omit `--profiles` in mapping mode to disable them.
+
 ## What the lamps mean
 
 Green indicates successful observation. A change count is outstanding Git
@@ -75,7 +87,7 @@ not trigger commit celebrations. This is a sampled view, not an audit log.
 Use only trusted workspaces, SSH configuration and inventory. The host
 sends the bundled probe to Node over SSH stdin. Opaque fingerprints and
 counts return to the collector. No App credentials, chats, patches or PR
-watch state are needed. The browser receives display aliases, artwork
+watch state are needed. The activity stream includes display aliases, artwork
 indices, source types, counts, timing and event labels. No external assets
 or analytics are loaded. The HTTP server is unauthenticated on IPv4 loopback.
 Other local users can read that summary. Do not expose it through a proxy.

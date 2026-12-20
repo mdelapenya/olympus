@@ -3,9 +3,22 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { collector } from '../observatory/collector.mjs';
 
-const [mode, file] = process.argv.slice(2);
+import { soul } from '../observatory/soul.mjs';
+
+const [mode, file, profilesFlag, profilesRoot] = process.argv.slice(2);
+const profiles =
+  mode === '--mapping'
+    ? profilesFlag === '--profiles'
+      ? profilesRoot
+      : null
+    : mode === '--demo'
+      ? null
+      : mode;
+let members = new Set();
 if (!mode || (mode === '--mapping' && !file)) {
-  console.error('Usage: node scripts/observatory.mjs <team-root> | --mapping <private.json> | --demo');
+  console.error(
+    'Usage: node scripts/observatory.mjs <team-root> | --mapping <private.json> [--profiles <team-root>] | --demo',
+  );
   process.exit(1);
 }
 const assets = new Map();
@@ -21,10 +34,11 @@ for (const [path, type] of Object.entries({
 const clients = new Set();
 let latest = '';
 function publish(snapshot) {
+  members = new Set(snapshot.agents.map((a) => a.name));
   latest = 'data: ' + JSON.stringify(snapshot) + '\n\n';
   for (const client of clients) if (!client.write(latest)) client.destroy();
 }
-const server = createServer((req, res) => {
+const server = createServer(async (req, res) => {
   const host = '127.0.0.1:' + server.address().port;
   res.setHeader(
     'Content-Security-Policy',
@@ -39,6 +53,15 @@ const server = createServer((req, res) => {
     (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')
   )
     return res.writeHead(403).end();
+  if (req.url.startsWith('/soul/')) {
+    const name = req.url.slice(6);
+    if (!members.has(name) || req.headers['sec-fetch-site'] !== 'same-origin')
+      return res.writeHead(404).end();
+    const text = await soul(profiles, name);
+    if (!text || !members.has(name)) return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end(text);
+  }
   if (req.url === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     clients.add(res);

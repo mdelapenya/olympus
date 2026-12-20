@@ -199,3 +199,48 @@ test(
     );
   },
 );
+
+test('soul viewer serves only enrolled local profiles and keeps the feed private', async (t) => {
+  const { mkdirSync, symlinkSync } = await import('node:fs');
+  const root = fixture(t);
+  const mapping = join(root, 'roster.json');
+  writeFileSync(mapping, JSON.stringify({ Alpha: { host: root }, Link: { host: join(root, 'team') } }));
+  mkdirSync(join(root, 'team/alpha'), { recursive: true });
+  const profile = join(root, 'team/alpha/soul.md');
+  writeFileSync(profile, '# private-marker\n<script>alert(1)</script>');
+  symlinkSync(join(root, 'team/alpha'), join(root, 'team/link'));
+  const child = spawn(
+    process.execPath,
+    ['scripts/observatory.mjs', '--mapping', mapping, '--profiles', root],
+    { env: { ...process.env, PORT: '0' } },
+  );
+  t.after(() => child.kill());
+  const url = String((await once(child.stdout, 'data'))[0])
+    .trim()
+    .split(' ')
+    .at(-1);
+  const feed = await fetch(url + '/events');
+  const reader = feed.body.getReader();
+  let data = '';
+  while (!data.includes('Alpha')) data += new TextDecoder().decode((await reader.read()).value);
+  await reader.cancel();
+  assert.doesNotMatch(data, /private-marker/);
+  const get = async (name) => {
+    const http = await import('node:http');
+    const [res] = await once(
+      http.get(url + '/soul/' + name, { headers: { 'Sec-Fetch-Site': 'same-origin' } }),
+      'response',
+    );
+    let body = '';
+    for await (const part of res) body += part;
+    return { status: res.statusCode, type: res.headers['content-type'], body };
+  };
+  const page = await get('Alpha');
+  assert.match(page.type, /text\/plain/);
+  assert.match(page.body, /private-marker/);
+  for (const name of ['alpha', 'Link', '../Alpha', 'Unknown'])
+    assert.equal((await get(name)).status, 404);
+  rmSync(profile);
+  symlinkSync(mapping, profile);
+  assert.equal((await get('Alpha')).status, 404);
+});

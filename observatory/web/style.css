@@ -367,3 +367,29 @@ li {
     padding: 10px;
   }
 }
+#soul {
+  margin: 18px 0;
+  border-block: 1px solid #dbcdb5;
+}
+#soul summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font: bold 20px Georgia;
+}
+#soul summary span {
+  float: right;
+  font: 14px monospace;
+  color: #655031;
+}
+#soul article {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+#soul h3 {
+  font: bold 19px Georgia;
+  color: #664613;
+}
+dialog:has(#soul[open]) {
+  width: min(610px, 95vw);
+}

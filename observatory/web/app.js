@@ -102,7 +102,45 @@ function details() {
   });
   $('ol').replaceChildren(...(items.length ? items : ['No changes observed this session.']));
 }
+const profile = $('#soul');
+const article = profile.querySelector('article');
+let request;
+function resetProfile() {
+  request?.abort();
+  article.replaceChildren();
+  profile.open = false;
+}
+panel.addEventListener('close', () => {
+  if (!panel.open) resetProfile();
+});
+profile.ontoggle = async () => {
+  request?.abort();
+  if (!profile.open || !selected) return;
+  request = new AbortController();
+  const { signal } = request;
+  article.textContent = 'Reading profile…';
+  try {
+    const response = await fetch('/soul/' + encodeURIComponent(selected), { signal });
+    if (!response.ok) throw Error();
+    const text = await response.text();
+    if (signal.aborted) return;
+    // Render headings and paragraphs only. Links, images and HTML stay inert.
+    const blocks = text.trim().split(/\n(?=#)|\n\s*\n/);
+    article.replaceChildren(
+      ...blocks.map((block) => {
+        const heading = /^#{1,6}\s+/.test(block);
+        const el = document.createElement(heading ? 'h3' : 'p');
+        el.textContent = block.replace(/^#{1,6}\s+/, '');
+        return el;
+      }),
+    );
+  } catch {
+    if (!signal.aborted) article.textContent = 'No soul.md available for this island.';
+  }
+};
 function openPanel(name) {
+  resetProfile();
+  profile.hidden = !name || snapshot?.demo;
   selected = name;
   details();
   panel.showModal();
