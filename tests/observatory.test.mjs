@@ -281,7 +281,8 @@ test('runtime history is opt-in and accepts only known event types, timestamps a
         { type: 'subagent', status: 'completed', at, child: 'abc123' },
         { type: 'command_execution', status: 'completed', at, command: 'private' },
         { type: 'dynamic_tool', status: 'failed', at, output: 'private' },
-        { type: 'run', status: 'private', at },
+        { type: 'turn', status: 'running', at },
+        { type: 'run', status: 'completed', at },
         { type: 'private', status: 'completed', at },
         { type: 'session', status: 'ready', at: at - 86400000 },
       ],
@@ -289,6 +290,7 @@ test('runtime history is opt-in and accepts only known event types, timestamps a
   };
   const result = await inspect(agent, [], sample);
   assert.equal(args.at(-1), 't3');
+  assert.equal(result.activity.at(-1).group, 'turn');
   assert.deepEqual(
     result.activity.map((e) => e.kind),
     [
@@ -297,6 +299,7 @@ test('runtime history is opt-in and accepts only known event types, timestamps a
       'Subagent abc123 completed',
       'Command completed',
       'Tool call failed',
+      'Turn started',
     ],
   );
   assert.doesNotMatch(JSON.stringify(result), /private/);
@@ -317,12 +320,14 @@ test('the read-only runtime query isolates projects and pairs subagent events', 
       CREATE TABLE projection_projects(project_id,workspace_root,deleted_at);
       CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,updated_at,deleted_at);
       CREATE TABLE orchestration_v2_projection_turn_items(thread_id,ordinal,type,status,updated_at);
-      CREATE TABLE orchestration_v2_projection_runs(thread_id,ordinal,status,completed_at,requested_at);
+      CREATE TABLE orchestration_v2_projection_provider_turns(thread_id,run_attempt_id,status,completed_at,started_at);
       CREATE TABLE orchestration_v2_projection_provider_sessions(thread_id,status,updated_at);
       CREATE TABLE orchestration_v2_projection_subagents(thread_id,status,started_at,completed_at,updated_at,subagent_id);
       INSERT INTO orchestration_v2_projection_threads VALUES(1,1,1,NULL),(2,2,2,NULL);
     \`);
     const now=new Date().toISOString();
+    const earlier=new Date(Date.now()-10000).toISOString();
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES(1,1,'completed',?,?),(1,1,'running',NULL,?),(2,2,'failed',?,?)").run(now,earlier,now,now,now);
     db.prepare('INSERT INTO projection_projects VALUES(1,?,NULL),(2,?,NULL)').run(process.cwd(),process.cwd()+'/other');
     db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES(1,1,'dynamic_tool','completed',?),(2,1,'command_execution','failed',?)").run(now,now);
     db.prepare("INSERT INTO orchestration_v2_projection_subagents VALUES(1,'completed',?,?,?,'private-id')").run(now,now,now);
@@ -342,7 +347,16 @@ test('the read-only runtime query isolates projects and pairs subagent events', 
       env: { ...process.env, HOME: cwd },
     }),
   );
-  assert.deepEqual(result.activity.map((e) => e.type).sort(), ['dynamic_tool', 'subagent', 'subagent']);
+  assert.deepEqual(result.activity.map((e) => e.type).sort(), [
+    'dynamic_tool',
+    'subagent',
+    'subagent',
+    'turn',
+    'turn',
+  ]);
+  const turns = result.activity.filter((e) => e.type === 'turn');
+  assert.deepEqual(turns.map((e) => e.status).sort(), ['completed', 'running']);
+  assert.equal(turns[0].at, turns[1].at);
   const children = result.activity.filter((e) => e.type === 'subagent');
   assert.match(children[0].child, /^[a-f0-9]{6}$/);
   assert.equal(children[0].child, children[1].child);

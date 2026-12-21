@@ -57,14 +57,17 @@ information out of profiles. Omit `--profiles` in mapping mode to disable them.
 
 In a private mapping, add `"t3": true` to each agent whose runtime history
 you want to see. The island displays the latest event and its age. Open
-**Activity** or an island to filter by sessions, runs, tool calls, subagents
-or Git changes. Subagent labels link starts to outcomes within the workspace.
+**Activity** or an island to filter by sessions, turns, tool calls, subagents
+or repository changes. Each turn represents one provider execution in T3.
+A run can have zero, one or several turns. Observatory shows each sampled
+turn’s latest status and uses its completion time when available, otherwise
+its start time. Subagent labels link starts to outcomes within the workspace.
 A start records an observation and does not guarantee a task is still running.
 
 The probe queries the local T3 statev2 database read-only, scoped to the
 exact workspace root. It uses Node SQLite from Node 22.13 or the sqlite3 CLI
 on earlier Node 22 releases. Each refresh samples the eight most recently
-updated threads, up to 16 items and three runs per thread, and keeps up to
+updated threads, up to 16 items and three provider turns per thread, and keeps up to
 12 records per event type within 24 hours. Session rows show the last state
 update. This sample can miss events. A missing or incompatible database
 leaves Git monitoring available. Only allowlisted event categories, outcomes,

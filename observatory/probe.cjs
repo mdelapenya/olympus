@@ -61,10 +61,10 @@ function recentActivity() {
           WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 16)
     )
     UNION ALL
-    SELECT 'run', r.status, COALESCE(r.completed_at,r.requested_at), NULL
-    FROM recent t JOIN orchestration_v2_projection_runs r
-      ON r.rowid IN (SELECT rowid FROM orchestration_v2_projection_runs
-        WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 3)
+    SELECT 'turn', p.status, COALESCE(p.completed_at,p.started_at), NULL
+    FROM recent t JOIN orchestration_v2_projection_provider_turns p
+      ON p.rowid IN (SELECT rowid FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id=t.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 3)
     UNION ALL
     SELECT 'session', s.status, s.updated_at, NULL
     FROM recent t JOIN orchestration_v2_projection_provider_sessions s USING(thread_id)
@@ -77,7 +77,7 @@ function recentActivity() {
     WHERE a.status NOT IN ('running','started')
   ), ranked AS (
   SELECT type,status,stamp,child,row_number() OVER (PARTITION BY type ORDER BY stamp DESC) AS position FROM observations
-  WHERE type IN ('run','command_execution','file_change','dynamic_tool','todo_list','web_search','session','subagent','mcp_tool_call')
+  WHERE type IN ('turn','command_execution','file_change','dynamic_tool','todo_list','web_search','session','subagent','mcp_tool_call')
     AND status IN ('completed','running','failed','waiting','cancelled','started','ready','stopped','interrupted','queued','starting')
     AND stamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')
   ) SELECT type,status,stamp,child FROM ranked WHERE position<=12 ORDER BY stamp DESC`;
