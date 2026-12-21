@@ -9,8 +9,9 @@ revision under review.
 ## Watch the islands
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
-inhabitants, 60 conversations and 360 live events. Use
-`node scripts/observatory.mjs ../example-team` to watch a live team at
+inhabitants, 60 conversations and 360 live events. The demo uses Go 1.25.6.
+Run `scripts/build-observatory-go.sh`, then use
+`build/olympus/olympus observatory serve ../example-team` to watch a live team at
 [127.0.0.1:7777](http://127.0.0.1:7777). Each enrollment adds a floating island.
 See [Observatory](observatory/README.md) for SSH requirements and private mappings.
 
@@ -44,3 +45,6 @@ your sandbox installation.
 Run `npm test` for offline tests. Install `jq` and either `shasum` or `sha256sum` for the PR
 watcher tests. The tests use synthetic credentials and fixtures. The setup is designed for local Docker Sandboxes. The GitHub App
 credentials and Slack workspace are provisioned by each operator.
+
+The native Observatory can be built with `scripts/build-observatory-go.sh`; see
+[its guide](observatory/README.md#native-observatory) for commands and deployment assumptions.
