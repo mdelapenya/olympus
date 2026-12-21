@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n"
 
 type Deps struct {
 	AttachContext context.Context
@@ -44,14 +44,21 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if args[0] == "doctor" {
 		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
-	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" {
+	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" && args[0] != "setup" {
 		return errors.New("Unknown command. See factory --help.")
 	}
 	count := 1
 	if args[0] == "verify" || args[0] == "run" {
 		count = 2
 	}
-	positionals, err := factoryPositionals(args[1:], count)
+	var positionals []string
+	var setupInput SetupInput
+	var err error
+	if args[0] == "setup" {
+		positionals, setupInput, err = parseSetup(args[1:])
+	} else {
+		positionals, err = factoryPositionals(args[1:], count)
+	}
 	if err != nil {
 		return err
 	}
@@ -63,6 +70,13 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	service := Service{FactoryRoot: root, Runner: deps.Runner}
+	if args[0] == "setup" {
+		pin, err := service.Setup(ctx, positionals[0], setupInput)
+		if err != nil {
+			return err
+		}
+		return writeOutput(stdout, "Wrote factory.json with upstream revision "+pin+"\n")
+	}
 	if args[0] == "run" {
 		attachContext := deps.AttachContext
 		if attachContext == nil {
