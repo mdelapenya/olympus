@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -45,6 +46,8 @@ func (commandRunner) Run(ctx context.Context, program string, args []string, opt
 	cmd.Env = opts.Env
 	cmd.Stdin = opts.Stdin
 	if opts.Inherit {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = 5 * time.Second
 		cmd.Stdout, cmd.Stderr = opts.Stdout, opts.Stderr
 		if err := cmd.Run(); err != nil {
 			return nil, errors.New(opts.Failure)

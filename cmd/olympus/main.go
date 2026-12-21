@@ -11,14 +11,17 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	termination, stopTermination := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(termination, os.Interrupt)
 	args := os.Args[1:]
 	var code int
 	if len(args) > 0 && args[0] == "factory" {
-		code = factory.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, factory.Deps{})
+		// During attach, the terminal delivers Ctrl+C directly to the foreground child.
+		code = factory.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, factory.Deps{AttachContext: termination})
 	} else {
 		code = observatory.Run(ctx, args, os.Stdout, os.Stderr)
 	}
 	stop()
+	stopTermination()
 	os.Exit(code)
 }

@@ -126,7 +126,7 @@ node scripts/factory.mjs run ../example-team builder
 
 `verify` checks the enrolled sandbox and its effective identities. `roster`
 outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
-The native equivalents include `olympus factory doctor`, `olympus factory roster TEAM` and `olympus factory verify TEAM NAME`. The native doctor checks Git, sandbox inventory and sandbox command availability without requiring Node.js. Olympus searches for
+The native equivalents include `olympus factory doctor`, `olympus factory roster TEAM`, `olympus factory verify TEAM NAME` and `olympus factory run TEAM NAME`. The native doctor checks Git, sandbox inventory and sandbox command availability without requiring Node.js. Olympus searches for
 the factory checkout above its executable and then above the working directory.
 Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
 binary from elsewhere. Go emits a stable order matching the Node CLI under

@@ -15,15 +15,16 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n"
 
 type Deps struct {
-	FactoryRoot string
-	Runner      Runner
+	AttachContext context.Context
+	FactoryRoot   string
+	Runner        Runner
 }
 
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps Deps) int {
-	if err := run(ctx, args, stdout, deps); err != nil {
+	if err := run(ctx, args, stdin, stdout, stderr, deps); err != nil {
 		message := strings.Map(func(r rune) rune {
 			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 				return ' '
@@ -36,18 +37,18 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	return 0
 }
 
-func run(ctx context.Context, args []string, stdout io.Writer, deps Deps) error {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps Deps) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		return writeOutput(stdout, usage)
 	}
 	if args[0] == "doctor" {
 		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
-	if args[0] != "roster" && args[0] != "verify" {
+	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" {
 		return errors.New("Unknown command. See factory --help.")
 	}
 	count := 1
-	if args[0] == "verify" {
+	if args[0] == "verify" || args[0] == "run" {
 		count = 2
 	}
 	positionals, err := factoryPositionals(args[1:], count)
@@ -62,6 +63,13 @@ func run(ctx context.Context, args []string, stdout io.Writer, deps Deps) error 
 		}
 	}
 	service := Service{FactoryRoot: root, Runner: deps.Runner}
+	if args[0] == "run" {
+		attachContext := deps.AttachContext
+		if attachContext == nil {
+			attachContext = ctx
+		}
+		return service.Launch(ctx, attachContext, positionals[0], positionals[1], stdin, stdout, stderr)
+	}
 	if args[0] == "verify" {
 		if err := service.Verify(ctx, positionals[0], positionals[1]); err != nil {
 			return err
