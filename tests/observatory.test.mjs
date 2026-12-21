@@ -405,3 +405,31 @@ test('village history starts full, advances, and leads to nested errands', async
   assert.equal(village.snapshot().events[0].id, before + 1);
   assert.equal(events.length, 360);
 });
+
+test('macOS reader requires the exact client socket under the server account', async () => {
+  const { sameLogin } = await import('../observatory/local-reader.mjs');
+  const socket = {
+    localPort: 7777,
+    remotePort: 51000,
+    localAddress: '127.0.0.1',
+    remoteAddress: '127.0.0.1',
+  };
+  const server = 'n127.0.0.1:7777->127.0.0.1:51000';
+  const client = 'n127.0.0.1:51000->127.0.0.1:7777';
+  const lookup = (stdout) => async (bin, args) => {
+    assert.equal(bin, '/usr/sbin/lsof');
+    assert.ok(args.includes('-a'));
+    assert.equal(args[args.indexOf('-u') + 1], String(process.getuid()));
+    return { stdout };
+  };
+  assert.equal(await sameLogin(socket, lookup(server)), false);
+  assert.equal(await sameLogin(socket, lookup(server + '\n' + client)), true);
+  assert.equal(await sameLogin({ ...socket, remotePort: 51001 }, lookup(client)), false);
+  assert.equal(await sameLogin({ ...socket, destroyed: true }, lookup(client)), false);
+  assert.equal(
+    await sameLogin(socket, async () => {
+      throw Error();
+    }),
+    false,
+  );
+});

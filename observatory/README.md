@@ -92,6 +92,13 @@ Select Browse conversations on an island or select a runtime event.
 Choose the key file in the local viewer. Lock or reload to clear the in-memory
 key. To rotate it, restart with a fresh key path.
 
+On macOS, set `OLYMPUS_MAC_READER=1` alongside the key file to allow
+same-login access. This trusts all local processes running under the
+server account. The server checks the client socket owner with
+`/usr/sbin/lsof` on each read and still requires a same-origin request.
+If verification fails, the key picker remains available. Disable the
+option and restart to require the key on this Mac again.
+
 The archive lists project conversations beyond the sampled feed, newest
 first in pages of 20. A session opens its conversation, which can span
 multiple sessions. Select a turn to narrow it down, or a tool to fetch
