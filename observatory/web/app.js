@@ -26,7 +26,7 @@ function status(a) {
   const recent = snapshot.events.find((e) => e.name === a.name && Date.now() - e.at < 30000);
   return (
     recent?.kind ||
-    (!a.checked ? 'Git unavailable' : '') ||
+    (!a.checked ? 'Repository unavailable' : '') ||
     (a.files
       ? a.files + ' changed file' + (a.files === 1 ? '' : 's')
       : a.checked < a.total

@@ -52,7 +52,7 @@ function command(bin, args, input, cwd, timeout = 12000) {
 
 const kinds = new Map([
   ['session', 'Session'],
-  ['run', 'Run'],
+  ['turn', 'Turn'],
   ['subagent', 'Subagent'],
   ['command_execution', 'Command'],
   ['dynamic_tool', 'Tool call'],
@@ -87,7 +87,7 @@ function timeline(rows) {
       at > now + 60000
     )
       return [];
-    const group = ['session', 'run', 'subagent'].includes(type) ? type : 'tool';
+    const group = ['session', 'turn', 'subagent'].includes(type) ? type : 'tool';
     const label =
       type === 'subagent' && typeof child === 'string' && /^[a-f0-9]{6}$/.test(child)
         ? 'Subagent ' + child
