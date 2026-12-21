@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
+
+test('reader follows only the visible island, respects history and stops when locked', async (t) => {
+  class Element {
+    children = [];
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    isEqualNode(other) { return this === other; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.onclose(); }
+  }
+  const elements = new Map();
+  const select = (name) => {
+    if (!elements.has(name)) elements.set(name, new Element());
+    return elements.get(name);
+  };
+  select('#reader').querySelector = select;
+  const original = globalThis.fetch;
+  t.after(() => {
+    delete globalThis.document;
+    globalThis.fetch = original;
+  });
+  globalThis.document = { querySelector: select, createElement: () => new Element() };
+  const requests = [];
+  let forbidden = false;
+  let rows = [];
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    if (forbidden) return { status: 403 };
+    return { ok: true, json: async () => ({ title: 'Session', rows, more: true }) };
+  };
+  const { browse, follow } = await import('../observatory/web/browse.js');
+  const sample = (at, other = 1) => follow([
+    { name: 'A', at, status: 'Connected' },
+    { name: 'B', at: other, status: 'Connected' },
+  ]);
+  sample(1);
+  browse('A', 'session', 7, null, true);
+  await setImmediate();
+  const first = select('section').children;
+  sample(1, 2);
+  assert.equal(requests.length, 1);
+  sample(2);
+  sample(3);
+  await setImmediate();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].url, '/read/A/session/7/0');
+  assert.equal(requests[1].options.headers['X-Olympus-Reader'], 'local');
+  assert.equal(select('section').children, first);
+  rows = [{ title: 'Assistant', text: 'New message' }];
+  sample(4);
+  await setImmediate();
+  assert.equal(select('section').children[1].children[1].textContent, 'New message');
+  select('section').children.at(-1).onclick();
+  await setImmediate();
+  sample(5);
+  assert.equal(requests.length, 4);
+  assert.equal(select('.follow').textContent, 'History');
+  select('section').children.at(-2).onclick();
+  await setImmediate();
+  follow(null);
+  assert.equal(select('.follow').textContent, 'Reconnecting');
+  forbidden = true;
+  sample(5);
+  await setImmediate();
+  assert.equal(select('section').children.length, 0);
+  assert.equal(select('.unlock').hidden, false);
+  sample(5);
+  assert.equal(requests.length, 6);
+  select('#reader').close();
+  sample(6);
+  assert.equal(requests.length, 6);
+});

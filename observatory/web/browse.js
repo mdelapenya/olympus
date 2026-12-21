@@ -1,6 +1,9 @@
 const panel = document.querySelector('#reader');
 const body = panel.querySelector('section');
 const keyInput = panel.querySelector('input');
+const followStatus = panel.querySelector('.follow');
+let samples = new Map();
+let previous;
 let local = false,
   key = '',
   controller,
@@ -23,7 +26,27 @@ function navigate(entry) {
 function link(name, item) {
   return button(item.title + ' ›', () => navigate({ name, kind: item.kind, ref: item.ref, page: 0 }));
 }
-async function load() {
+// Each probe publishes the whole fleet. Read only on a new sample of this island.
+export function follow(agents) {
+  const prior = samples;
+  samples = new Map(agents?.map((agent) => [agent.name, agent.at]));
+  const entry = history.at(-1);
+  if (!panel.open || !entry || entry.page || (!village && !local && !key)) return;
+  if (!agents) {
+    followStatus.textContent = 'Reconnecting';
+    return;
+  }
+  const agent = agents.find((a) => a.name === entry.name);
+  if (!agent) return panel.close();
+  if (!village && agent.status !== 'Connected') {
+    followStatus.textContent = 'Waiting for island';
+    return;
+  }
+  if (document.hidden || controller || prior.get(entry.name) === agent.at) return;
+  load(true);
+}
+
+async function load(background = false) {
   controller?.abort();
   controller = new AbortController();
   const { signal } = controller;
@@ -33,10 +56,17 @@ async function load() {
   panel.querySelector('.back').hidden = history.length < 2;
   panel.querySelector('.unlock').hidden = !!village || local || !!key;
   panel.querySelector('.lock').hidden = !!village || !key;
-  body.replaceChildren();
-  panel.scrollTop = 0;
-  if (!village && !local && !key) return;
-  body.textContent = 'Reading…';
+  if (!background) {
+    previous = undefined;
+    body.replaceChildren();
+    panel.scrollTop = 0;
+    followStatus.textContent = '';
+    if (!village && !local && !key) {
+      controller = undefined;
+      return;
+    }
+    body.textContent = 'Reading…';
+  }
   try {
     let data;
     if (village) data = village.read(name, kind, ref, page);
@@ -47,14 +77,22 @@ async function load() {
       );
       if (signal.aborted) return;
       if (response.status === 403) {
+        previous = undefined;
+        body.replaceChildren();
+        followStatus.textContent = '';
+        panel.querySelector('.lock').hidden = true;
         local = false;
         key = '';
         panel.querySelector('.unlock').hidden = false;
+        return;
       }
       if (!response.ok) throw Error();
       data = await response.json();
     }
     if (signal.aborted) return;
+    followStatus.textContent = page ? 'History' : village ? 'Simulated live' : 'Live';
+    const version = JSON.stringify(data);
+    if (background && version === previous) return;
     const nodes = [element('h2', data.title)];
     for (const item of data.links || []) nodes.push(link(name, item));
     if (!data.rows.length) nodes.push(element('p', 'No entries available.'));
@@ -88,9 +126,25 @@ async function load() {
           load();
         }),
       );
+    // Newest entries come first. Keep the current row in view when reading below it.
+    const top = panel.scrollTop;
+    const anchor = top && [...body.children].find(
+      (row) => row.getBoundingClientRect().bottom > followStatus.getBoundingClientRect().bottom,
+    );
+    const offset = anchor && anchor.getBoundingClientRect().top;
+    const replacement = anchor && nodes.find((node) => node.isEqualNode(anchor));
+    const focused = nodes.find((node) => node.isEqualNode(document.activeElement));
     body.replaceChildren(...nodes);
+    previous = version;
+    focused?.focus({ preventScroll: true });
+    if (replacement) panel.scrollTop += replacement.getBoundingClientRect().top - offset;
+    else panel.scrollTop = top;
   } catch {
-    if (!signal.aborted) body.textContent = 'Could not read this entry. Check access or refresh.';
+    if (signal.aborted) return;
+    if (!previous) body.textContent = 'Could not read this entry.';
+    followStatus.textContent = page ? 'Unavailable' : 'Retrying…';
+  } finally {
+    if (!signal.aborted) controller = undefined;
   }
 }
 export function browse(name, kind, ref, demo, macReader = false) {
@@ -117,13 +171,13 @@ panel.querySelector('.back').onclick = () => {
   load();
 };
 panel.querySelector('.exit').onclick = () => panel.close();
-panel.querySelector('.refresh').onclick = load;
 panel.querySelector('.lock').onclick = () => {
   key = '';
   panel.close();
 };
 panel.onclose = () => {
   controller?.abort();
+  controller = previous = undefined;
   body.replaceChildren();
   history = [];
 };
