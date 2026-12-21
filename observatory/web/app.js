@@ -15,6 +15,10 @@ stream.onerror = () => {
   render();
 };
 const time = (at) => new Date(at).toLocaleTimeString();
+function age(at) {
+  const mins = Math.floor((Date.now() - at) / 60000);
+  return mins < 1 ? 'just now' : mins < 60 ? mins + 'm ago' : Math.floor(mins / 60) + 'h ago';
+}
 function status(a) {
   if (!online) return 'Disconnected';
   if (a.status !== 'Connected') return a.status;
@@ -22,6 +26,7 @@ function status(a) {
   const recent = snapshot.events.find((e) => e.name === a.name && Date.now() - e.at < 30000);
   return (
     recent?.kind ||
+    (!a.checked ? 'Git unavailable' : '') ||
     (a.files
       ? a.files + ' changed file' + (a.files === 1 ? '' : 's')
       : a.checked < a.total
@@ -60,8 +65,11 @@ function render() {
     card.querySelector('.summary').textContent = a.source + ' · ' + coverage(a);
     card.classList.toggle('dim', label === a.status || label === 'Stale' || !online);
     const latest = events.find((e) => e.name === a.name);
-    if (latest && latest.id !== card.lastEvent) {
-      if (card.lastEvent !== undefined && !document.body.classList.contains('paused')) {
+    card.querySelector('.last').textContent = latest
+      ? (label === latest.kind ? '' : latest.kind + ' · ') + age(latest.at)
+      : a.runtime || '';
+    if (latest && latest.id !== card.lastEvent && Date.now() - latest.at < snapshot.period * 2) {
+      if (card.lastEvent !== undefined && card.sampled && !document.body.classList.contains('paused')) {
         const star = document.createElement('span');
         star.className = 'spark';
         star.textContent = latest.kind === 'Local commit' ? '✦' : '✧';
@@ -71,6 +79,7 @@ function render() {
       }
     }
     card.lastEvent = latest?.id ?? null;
+    card.sampled = !!a.at;
   }
   if (panel.open) details();
 }
@@ -83,6 +92,7 @@ function details() {
     ? [
         status(agent),
         coverage(agent),
+        agent.runtime && agent.runtime + (agent.runtime === 'T3' ? ' · recent activity over 24h' : ''),
         agent.at &&
           'Last sample · ' +
             time(agent.at) +
@@ -94,13 +104,17 @@ function details() {
         .filter(Boolean)
         .join('\n')
     : '';
-  const rows = (snapshot?.events || []).filter((e) => !selected || e.name === selected);
+  const filter = $('#filter').value;
+  const rows = (snapshot?.events || []).filter(
+    (e) => (!selected || e.name === selected) && (filter === 'all' || (e.group || 'git') === filter),
+  );
   const items = rows.map((e) => {
     const li = document.createElement('li');
-    li.textContent = time(e.at) + '  ·  ' + (selected ? '' : e.name + '  ·  ') + e.kind;
+    li.textContent =
+      age(e.at) + ' · ' + time(e.at) + '  ·  ' + (selected ? '' : e.name + '  ·  ') + e.kind;
     return li;
   });
-  $('ol').replaceChildren(...(items.length ? items : ['No changes observed this session.']));
+  $('ol').replaceChildren(...(items.length ? items : ['No matching activity observed.']));
 }
 const profile = $('#soul');
 const article = profile.querySelector('article');
@@ -141,7 +155,9 @@ profile.ontoggle = async () => {
     if (!signal.aborted) article.textContent = 'No soul.md available for this island.';
   }
 };
+$('#filter').onchange = details;
 function openPanel(name) {
+  $('#filter').value = 'all';
   resetProfile();
   profile.hidden = !name || snapshot?.demo;
   const frame = $('#portrait');

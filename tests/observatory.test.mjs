@@ -265,3 +265,86 @@ test('soul viewer serves only enrolled local profiles and keeps the feed private
   symlinkSync(mapping, profile);
   assert.equal((await get('Alpha')).status, 404);
 });
+
+test('runtime history is opt-in and accepts only known event types, timestamps and opaque subagent labels', async () => {
+  const agent = inventory({ One: { host: '/fixture', t3: true } }, true)[0];
+  const at = Date.now() - 1000;
+  let args;
+  const sample = async (_, argv) => {
+    args = argv;
+    return {
+      trees: [],
+      total: 0,
+      activity: [
+        { type: 'session', status: 'ready', at },
+        { type: 'subagent', status: 'started', at, child: 'abc123' },
+        { type: 'subagent', status: 'completed', at, child: 'abc123' },
+        { type: 'command_execution', status: 'completed', at, command: 'private' },
+        { type: 'dynamic_tool', status: 'failed', at, output: 'private' },
+        { type: 'run', status: 'private', at },
+        { type: 'private', status: 'completed', at },
+        { type: 'session', status: 'ready', at: at - 86400000 },
+      ],
+    };
+  };
+  const result = await inspect(agent, [], sample);
+  assert.equal(args.at(-1), 't3');
+  assert.deepEqual(
+    result.activity.map((e) => e.kind),
+    [
+      'Session ready',
+      'Subagent abc123 started',
+      'Subagent abc123 completed',
+      'Command completed',
+      'Tool call failed',
+    ],
+  );
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  await assert.rejects(inspect({ ...agent, t3: false }, [], sample));
+  assert.equal(args.at(-1), 'git');
+});
+
+test('the read-only runtime query isolates projects and pairs subagent events', async (t) => {
+  const root = fixture(t);
+  const { mkdirSync, realpathSync } = await import('node:fs');
+  const dbDir = join(root, '.t3/userdata');
+  mkdirSync(dbDir, { recursive: true });
+  const cwd = realpathSync(root);
+  const setup = `
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync('.t3/userdata/statev2.sqlite');
+    db.exec(\`
+      CREATE TABLE projection_projects(project_id,workspace_root,deleted_at);
+      CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,updated_at,deleted_at);
+      CREATE TABLE orchestration_v2_projection_turn_items(thread_id,ordinal,type,status,updated_at);
+      CREATE TABLE orchestration_v2_projection_runs(thread_id,ordinal,status,completed_at,requested_at);
+      CREATE TABLE orchestration_v2_projection_provider_sessions(thread_id,status,updated_at);
+      CREATE TABLE orchestration_v2_projection_subagents(thread_id,status,started_at,completed_at,updated_at,subagent_id);
+      INSERT INTO orchestration_v2_projection_threads VALUES(1,1,1,NULL),(2,2,2,NULL);
+    \`);
+    const now=new Date().toISOString();
+    db.prepare('INSERT INTO projection_projects VALUES(1,?,NULL),(2,?,NULL)').run(process.cwd(),process.cwd()+'/other');
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES(1,1,'dynamic_tool','completed',?),(2,1,'command_execution','failed',?)").run(now,now);
+    db.prepare("INSERT INTO orchestration_v2_projection_subagents VALUES(1,'completed',?,?,?,'private-id')").run(now,now,now);
+    db.close();`;
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  const old = major === 22 && minor < 13;
+  if (
+    old &&
+    (minor < 5 || (await import('node:child_process')).spawnSync('sqlite3', ['-version']).status !== 0)
+  ) {
+    return t.skip('SQLite unavailable on this Node release');
+  }
+  execFileSync(process.execPath, [...(old ? ['--experimental-sqlite'] : []), '-e', setup], { cwd });
+  const result = JSON.parse(
+    execFileSync(process.execPath, [join(process.cwd(), 'observatory/probe.cjs'), '0', 't3'], {
+      cwd,
+      env: { ...process.env, HOME: cwd },
+    }),
+  );
+  assert.deepEqual(result.activity.map((e) => e.type).sort(), ['dynamic_tool', 'subagent', 'subagent']);
+  const children = result.activity.filter((e) => e.type === 'subagent');
+  assert.match(children[0].child, /^[a-f0-9]{6}$/);
+  assert.equal(children[0].child, children[1].child);
+  assert.doesNotMatch(JSON.stringify(result), /private-id/);
+});
