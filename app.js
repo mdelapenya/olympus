@@ -1,4 +1,4 @@
-import { browse } from './browse.js';
+import { browse, follow } from './browse.js';
 import { createVillage, villageLabels } from './demo.js';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 const $ = (selector) => document.querySelector(selector);
@@ -9,6 +9,7 @@ let snapshot,
   online = false;
 function receive(data) {
   snapshot = data;
+  follow(data.agents);
   online = true;
   render();
 }
@@ -32,6 +33,7 @@ function start() {
   stream.onmessage = (event) => receive(JSON.parse(event.data));
   stream.onerror = () => {
     online = false;
+    follow(null);
     render();
   };
 }
@@ -154,7 +156,7 @@ function details() {
       const open = document.createElement('button');
       open.className = 'open-event';
       open.append(icon, label);
-      open.onclick = () => browse(e.name, e.group, e.ref, village);
+      open.onclick = () => browse(e.name, e.group, e.ref, village, snapshot.macReader);
       open.dataset.event = JSON.stringify([e.name, e.id, e.ref]);
       li.append(open);
     } else li.append(icon, label);
@@ -250,6 +252,6 @@ function motion(paused) {
 }
 motion(matchMedia('(prefers-reduced-motion: reduce)').matches);
 $('#motion').onclick = () => motion(!document.body.classList.contains('paused'));
-$('#archive').onclick = () => browse(selected, 'threads', 0, village);
+$('#archive').onclick = () => browse(selected, 'threads', 0, village, snapshot.macReader);
 start();
 setInterval(render, 2000);
