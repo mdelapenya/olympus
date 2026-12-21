@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n"
 
 type Deps struct {
 	FactoryRoot string
@@ -43,10 +43,14 @@ func run(ctx context.Context, args []string, stdout io.Writer, deps Deps) error 
 	if args[0] == "doctor" {
 		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
-	if args[0] != "roster" {
+	if args[0] != "roster" && args[0] != "verify" {
 		return errors.New("Unknown command. See factory --help.")
 	}
-	team, err := rosterTeam(args[1:])
+	count := 1
+	if args[0] == "verify" {
+		count = 2
+	}
+	positionals, err := factoryPositionals(args[1:], count)
 	if err != nil {
 		return err
 	}
@@ -58,7 +62,13 @@ func run(ctx context.Context, args []string, stdout io.Writer, deps Deps) error 
 		}
 	}
 	service := Service{FactoryRoot: root, Runner: deps.Runner}
-	result, err := service.Roster(ctx, team)
+	if args[0] == "verify" {
+		if err := service.Verify(ctx, positionals[0], positionals[1]); err != nil {
+			return err
+		}
+		return writeOutput(stdout, "Verified GitHub and Slack in "+positionals[1]+".\n")
+	}
+	result, err := service.Roster(ctx, positionals[0])
 	if err != nil {
 		return err
 	}
@@ -72,7 +82,7 @@ func writeOutput(out io.Writer, value string) error {
 	return nil
 }
 
-func rosterTeam(args []string) (string, error) {
+func factoryPositionals(args []string, count int) ([]string, error) {
 	var positionals []string
 	afterSeparator := false
 	for _, arg := range args {
@@ -84,22 +94,22 @@ func rosterTeam(args []string) (string, error) {
 			if option == "--" {
 				option = arg
 			}
-			return "", unknownOption(option)
+			return nil, unknownOption(option)
 		case !afterSeparator && strings.HasPrefix(arg, "-") && len(arg) > 1:
 			r, size := utf8.DecodeRuneInString(arg[1:])
 			if r > 0xFFFF {
 				lead, _ := utf16.EncodeRune(r)
-				return "", unknownOptionDiagnostic("-�", fmt.Sprintf(`"-\u%04x"`, lead))
+				return nil, unknownOptionDiagnostic("-�", fmt.Sprintf(`"-\u%04x"`, lead))
 			}
-			return "", unknownOption(arg[:1+size])
+			return nil, unknownOption(arg[:1+size])
 		default:
 			positionals = append(positionals, arg)
 		}
 	}
-	if len(positionals) != 1 {
-		return "", errors.New("See factory --help for the positional arguments.")
+	if len(positionals) != count {
+		return nil, errors.New("See factory --help for the positional arguments.")
 	}
-	return positionals[0], nil
+	return positionals, nil
 }
 
 func unknownOption(option string) error {

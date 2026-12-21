@@ -126,7 +126,7 @@ node scripts/factory.mjs run ../example-team builder
 
 `verify` checks the enrolled sandbox and its effective identities. `roster`
 outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
-The native equivalents are `olympus factory doctor` and `olympus factory roster TEAM`. The native doctor checks Git, sandbox inventory and sandbox command availability without requiring Node.js. Olympus searches for
+The native equivalents include `olympus factory doctor`, `olympus factory roster TEAM` and `olympus factory verify TEAM NAME`. The native doctor checks Git, sandbox inventory and sandbox command availability without requiring Node.js. Olympus searches for
 the factory checkout above its executable and then above the working directory.
 Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
 binary from elsewhere. Go emits a stable order matching the Node CLI under
@@ -135,6 +135,10 @@ Node CLI uses the process locale and can produce a different order in locales
 such as Thai. Use a team checkout and parent directories you trust. Olympus
 opens the agent inventory relative to the verified checkout and rejects
 symlinked inventory directories and files.
+Native verification uses `sh`, `curl` and `jq` inside the existing sandbox
+to check the scoped Slack bindings. It reports missing `curl` or `jq`
+separately from failed Slack verification. Existing GitHub credential providers
+still use their enrolled implementation, which can require Node.js.
 
 The kit exposes the pinned team instructions through `factory-context.mjs`.
 Record who can authorize work in the team norms and choose a receiving session

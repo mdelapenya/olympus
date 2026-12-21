@@ -12,7 +12,7 @@ import (
 
 func doctor(ctx context.Context, args []string, out io.Writer, runner Runner) error {
 	// Reuse the parser's option handling; doctor has no positional arguments.
-	_, err := rosterTeam(args)
+	_, err := factoryPositionals(args, 1)
 	if err != nil && err.Error() != "See factory --help for the positional arguments." {
 		return err
 	}
