@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en" data-demo>
+  <head><meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Olympus · Observatory</title>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 48 48"
+          width="46"
+          height="46"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.6"
+          stroke-linejoin="round"
+        >
+          <path d="M3 19 24 7l21 12zM9 23v14m10-14v14m10-14v14m10-14v14M5 38h38M2 43h44" />
+          <circle cx="24" cy="14" r="1" />
+        </svg>
+        <div>Olympus<small>Observatory</small></div>
+      </div>
+      <nav aria-label="View">
+        <button id="map" aria-pressed="true">Islands</button
+        ><button id="list" aria-pressed="false">List</button>
+      </nav>
+      <button id="log">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <path d="M1 12h5l4-9 4 18 4-9h5" />
+        </svg>
+        Activity
+      </button>
+    </header>
+    <p id="notice" role="status"></p>
+    <main aria-label="Team islands"></main>
+    <footer>
+      <span id="live" role="status">Connecting</span><span id="count"></span
+      ><button id="motion">Pause motion</button>
+    </footer>
+    <dialog aria-labelledby="title">
+      <button id="close" aria-label="Close">×</button>
+      <div id="portrait"></div>
+      <small id="source"></small>
+      <h1 id="title"></h1>
+      <div id="details"></div>
+      <details id="soul">
+        <summary>Soul <span>soul.md</span></summary>
+        <article aria-live="polite"></article>
+      </details>
+      <button id="archive" hidden>Browse conversations ›</button>
+      <h2>Recent activity</h2>
+      <div role="group" aria-label="Filter activity" id="filter">
+        <button data-group="all">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5Z" /></svg
+          >All<span></span></button
+        ><button data-group="session">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v12H9l-5 4Z M8 8h8M8 12h5" /></svg
+          >Sessions<span></span></button
+        ><button data-group="turn">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M3 5h13a5 5 0 0 1 0 10H4m5-5-5 5 5 5" /></svg
+          >Turns<span></span></button
+        ><button data-group="tool">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18" /></svg
+          >Tool calls<span></span></button
+        ><button data-group="subagent">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M9 3h6v6H9zM3 16h6v6H3zM15 16h6v6h-6zM12 9v4M6 16v-3h12v3" /></svg
+          >Subagents<span></span></button
+        ><button data-group="git">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M6 9v7M6 16c0-6 12 0 12-7M3 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 19a3 3 0 1 0 6 0a3 3 0 1 0-6 0"
+            /></svg
+          >Repository changes<span></span>
+        </button>
+      </div>
+      <ol></ol>
+    </dialog>
+    <dialog id="reader" aria-label="Activity reader">
+      <div class="actions">
+        <button class="back">‹ Back</button><button class="refresh">Refresh</button>
+        <button class="lock">Lock</button><button class="exit" aria-label="Close reader">×</button>
+      </div>
+      <small></small>
+      <div class="unlock" hidden>
+        <h2>Private activity</h2>
+        <p>
+          Choose your local Observatory key file to read transcripts and tool details. The reader stays
+          unlocked in this tab until you lock it or reload.
+        </p>
+        <input aria-label="Observatory key" type="file" />
+      </div>
+      <section aria-live="polite"></section>
+    </dialog>
+    <template>
+      <button class="island">
+        <span class="picture" aria-hidden="true"></span>
+        <span class="label"
+          ><strong></strong><span class="status"></span><span class="last"></span
+        ></span>
+        <span class="summary"></span>
+      </button>
+    </template>
+  </body>
+</html>
