@@ -43,44 +43,8 @@ async function sample(cwd) {
   };
 }
 
-// Fixed, metadata-only query. No thread titles, item bodies or command output.
-function recentActivity() {
+function query(sql) {
   const path = require('node:path').join(require('node:os').homedir(), '.t3/userdata/statev2.sqlite');
-  const root = Buffer.from(process.cwd()).toString('hex');
-  const sql = `WITH recent AS MATERIALIZED (
-    SELECT t.thread_id FROM orchestration_v2_projection_threads t
-    JOIN projection_projects p USING(project_id)
-    WHERE p.workspace_root=CAST(X'${root}' AS TEXT)
-      AND p.deleted_at IS NULL AND t.deleted_at IS NULL
-    ORDER BY t.updated_at DESC LIMIT 8
-  ), observations AS (
-    SELECT i.type, i.status, i.updated_at AS stamp, NULL AS child
-    FROM orchestration_v2_projection_turn_items i WHERE i.rowid IN (
-      SELECT j.rowid FROM recent t JOIN orchestration_v2_projection_turn_items j
-        ON j.rowid IN (SELECT rowid FROM orchestration_v2_projection_turn_items
-          WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 16)
-    )
-    UNION ALL
-    SELECT 'turn', p.status, COALESCE(p.completed_at,p.started_at), NULL
-    FROM recent t JOIN orchestration_v2_projection_provider_turns p
-      ON p.rowid IN (SELECT rowid FROM orchestration_v2_projection_provider_turns
-        WHERE thread_id=t.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 3)
-    UNION ALL
-    SELECT 'session', s.status, s.updated_at, NULL
-    FROM recent t JOIN orchestration_v2_projection_provider_sessions s USING(thread_id)
-    UNION ALL
-    SELECT 'subagent', 'started', a.started_at, a.subagent_id
-    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
-    UNION ALL
-    SELECT 'subagent', a.status, COALESCE(a.completed_at,a.updated_at), a.subagent_id
-    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
-    WHERE a.status NOT IN ('running','started')
-  ), ranked AS (
-  SELECT type,status,stamp,child,row_number() OVER (PARTITION BY type ORDER BY stamp DESC) AS position FROM observations
-  WHERE type IN ('turn','command_execution','file_change','dynamic_tool','todo_list','web_search','session','subagent','mcp_tool_call')
-    AND status IN ('completed','running','failed','waiting','cancelled','started','ready','stopped','interrupted','queued','starting')
-    AND stamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')
-  ) SELECT type,status,stamp,child FROM ranked WHERE position<=12 ORDER BY stamp DESC`;
   let db;
   try {
     const [major, minor] = process.versions.node.split('.').map(Number);
@@ -92,20 +56,71 @@ function recentActivity() {
       const out = require('node:child_process').execFileSync(
         'sqlite3',
         ['-init', '/dev/null', '-readonly', '-json', path],
-        { input: sql + ';', timeout: 1500, stdio: ['pipe', 'pipe', 'ignore'] },
+        {
+          input: sql + ';',
+          maxBuffer: 8 * 1024 * 1024,
+          timeout: 5000,
+          stdio: ['pipe', 'pipe', 'ignore'],
+        },
       );
       rows = JSON.parse(out.toString() || '[]');
     }
-    return rows.map(({ type, status, stamp, child }) => ({
+    return rows;
+  } finally {
+    db?.close();
+  }
+}
+
+// Fixed, metadata-only query. No thread titles, item bodies or command output.
+function recentActivity() {
+  const root = Buffer.from(process.cwd()).toString('hex');
+  const sql = `WITH recent AS MATERIALIZED (
+    SELECT t.thread_id FROM orchestration_v2_projection_threads t
+    JOIN projection_projects p USING(project_id)
+    WHERE p.workspace_root=CAST(X'${root}' AS TEXT)
+      AND p.deleted_at IS NULL AND t.deleted_at IS NULL
+    ORDER BY t.updated_at DESC LIMIT 8
+  ), observations AS (
+    SELECT i.type, i.status, i.updated_at AS stamp, NULL AS child, i.rowid AS ref,
+      CASE WHEN i.type IN ('dynamic_tool','mcp_tool_call') THEN json_extract(i.payload_json,'$.toolName') END AS tool
+    FROM orchestration_v2_projection_turn_items i WHERE i.rowid IN (
+      SELECT j.rowid FROM recent t JOIN orchestration_v2_projection_turn_items j
+        ON j.rowid IN (SELECT rowid FROM orchestration_v2_projection_turn_items
+          WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 16)
+    )
+    UNION ALL
+    SELECT 'turn', p.status, COALESCE(p.completed_at,p.started_at), NULL,p.rowid,NULL
+    FROM recent t JOIN orchestration_v2_projection_provider_turns p
+      ON p.rowid IN (SELECT rowid FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id=t.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 3)
+    UNION ALL
+    SELECT 'session', s.status, s.updated_at, NULL,s.rowid,NULL
+    FROM recent t JOIN orchestration_v2_projection_provider_sessions s USING(thread_id)
+    UNION ALL
+    SELECT 'subagent', 'started', a.started_at, a.subagent_id,a.rowid,NULL
+    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
+    UNION ALL
+    SELECT 'subagent', a.status, COALESCE(a.completed_at,a.updated_at), a.subagent_id,a.rowid,NULL
+    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
+    WHERE a.status NOT IN ('running','started')
+  ), ranked AS (
+  SELECT type,status,stamp,child,ref,tool,row_number() OVER (PARTITION BY type ORDER BY stamp DESC) AS position FROM observations
+  WHERE type IN ('turn','command_execution','file_change','dynamic_tool','todo_list','web_search','session','subagent','mcp_tool_call')
+    AND status IN ('completed','running','failed','waiting','cancelled','started','ready','stopped','interrupted','queued','starting')
+    AND stamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')
+  ) SELECT type,status,stamp,child,ref,tool FROM ranked WHERE position<=12 ORDER BY stamp DESC`;
+  try {
+    const rows = query(sql);
+    return rows.map(({ type, status, stamp, child, ref, tool }) => ({
       type,
       status,
       at: Date.parse(stamp),
+      ref,
+      tool: typeof tool === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(tool) ? tool : undefined,
       child: child ? hash(root + child).slice(0, 6) : undefined,
     }));
   } catch {
     return null;
-  } finally {
-    db?.close();
   }
 }
 
@@ -152,6 +167,7 @@ async function main() {
   if (!trees.length && !activity?.length) throw Error();
   console.log(JSON.stringify({ trees, skipped, total, activity }));
 }
-main().catch(() => {
-  process.exitCode = 1;
-});
+if (process.argv[2] !== 'read')
+  main().catch(() => {
+    process.exitCode = 1;
+  });

@@ -1,19 +1,40 @@
+import { browse } from './browse.js';
+import { createVillage, villageLabels } from './demo.js';
+const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 const $ = (selector) => document.querySelector(selector);
 const panel = $('dialog');
 const cards = new Map();
 let snapshot,
   selected,
   online = false;
-const stream = new EventSource('/events');
-stream.onmessage = (event) => {
-  snapshot = JSON.parse(event.data);
+function receive(data) {
+  snapshot = data;
   online = true;
   render();
-};
-stream.onerror = () => {
-  online = false;
-  render();
-};
+}
+function start() {
+  if (village) {
+    for (const b of filters) {
+      const label = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
+      label.textContent = villageLabels[b.dataset.group];
+    }
+    $('#log').lastChild.textContent = ' Village life';
+    $('#archive').textContent = 'Village chronicles ›';
+    $('#title').parentElement.querySelector('h2').textContent = 'Village life';
+    receive(village.snapshot());
+    setInterval(() => {
+      village.advance(Date.now());
+      receive(village.snapshot());
+    }, 4000);
+    return;
+  }
+  const stream = new EventSource('/events');
+  stream.onmessage = (event) => receive(JSON.parse(event.data));
+  stream.onerror = () => {
+    online = false;
+    render();
+  };
+}
 const time = (at) => new Date(at).toLocaleTimeString();
 function age(at) {
   const mins = Math.floor((Date.now() - at) / 60000);
@@ -23,6 +44,7 @@ function status(a) {
   if (!online) return 'Disconnected';
   if (a.status !== 'Connected') return a.status;
   if (Date.now() - a.at > snapshot.period * 2) return 'Stale';
+  if (village) return a.source;
   const recent = snapshot.events.find((e) => e.name === a.name && Date.now() - e.at < 30000);
   return (
     recent?.kind ||
@@ -35,6 +57,7 @@ function status(a) {
   );
 }
 function coverage(a) {
+  if (village) return a.place;
   return a.at ? a.checked + ' of ' + a.total + ' worktrees checked' : 'No observation yet';
 }
 function render() {
@@ -43,7 +66,8 @@ function render() {
   if (!snapshot) return;
   const { agents, problem, events } = snapshot;
   $('#notice').textContent = problem || (!agents.length ? 'Waiting for the first enrollment' : '');
-  $('#count').textContent = agents.length + ' agent' + (agents.length === 1 ? '' : 's');
+  $('#count').textContent =
+    agents.length + (village ? ' villager' : ' agent') + (agents.length === 1 ? '' : 's');
   for (const [name, card] of cards) {
     if (!agents.some((a) => a.name === name)) {
       card.remove();
@@ -93,7 +117,8 @@ function details() {
         status(agent),
         coverage(agent),
         agent.runtime && agent.runtime + (agent.runtime === 'T3' ? ' · recent activity over 24h' : ''),
-        agent.at &&
+        !village &&
+          agent.at &&
           'Last sample · ' +
             time(agent.at) +
             ' · ' +
@@ -104,6 +129,7 @@ function details() {
         .filter(Boolean)
         .join('\n')
     : '';
+  $('#archive').hidden = !selected || !snapshot.reader || (!village && !agent?.runtime);
   const activity = (snapshot?.events || []).filter((e) => !selected || e.name === selected);
   for (const button of filters) {
     const group = button.dataset.group;
@@ -124,10 +150,23 @@ function details() {
     when.dateTime = new Date(e.at).toISOString();
     when.textContent = age(e.at) + ' · ' + time(e.at);
     label.append(when);
-    li.append(icon, label);
+    if (snapshot.reader && e.ref) {
+      const open = document.createElement('button');
+      open.className = 'open-event';
+      open.append(icon, label);
+      open.onclick = () => browse(e.name, e.group, e.ref, village);
+      open.dataset.event = JSON.stringify([e.name, e.id, e.ref]);
+      li.append(open);
+    } else li.append(icon, label);
     return li;
   });
+  const focused = document.activeElement?.dataset.event;
   $('ol').replaceChildren(...(items.length ? items : ['No matching activity observed.']));
+  if (focused)
+    items
+      .map((li) => li.querySelector('button'))
+      .find((b) => b?.dataset.event === focused)
+      ?.focus({ preventScroll: true });
 }
 const profile = $('#soul');
 const article = profile.querySelector('article');
@@ -211,4 +250,6 @@ function motion(paused) {
 }
 motion(matchMedia('(prefers-reduced-motion: reduce)').matches);
 $('#motion').onclick = () => motion(!document.body.classList.contains('paused'));
+$('#archive').onclick = () => browse(selected, 'threads', 0, village);
+start();
 setInterval(render, 2000);

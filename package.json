@@ -6,6 +6,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test tests/*.test.mjs kits/slack-socket-mode/test.mjs scripts/pr-watch-team.test.mjs && sh scripts/pr-approvals.test.sh && sh scripts/pr-watch.test.sh"
+    "test": "node --test tests/*.test.mjs kits/slack-socket-mode/test.mjs scripts/pr-watch-team.test.mjs && sh scripts/pr-approvals.test.sh && sh scripts/pr-watch.test.sh",
+    "demo": "node scripts/observatory.mjs --demo",
+    "build:demo": "node scripts/build-observatory-demo.mjs"
   }
 }

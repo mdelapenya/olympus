@@ -122,7 +122,7 @@ main {
 }
 .picture {
   display: block;
-  width: min(28vw, 30vh, 300px);
+  width: min(28vw, 27vh, 300px);
   aspect-ratio: 1;
   background: url(islands.png) 0 0/300% 200%;
   filter: drop-shadow(0 18px 12px #163a7644);
@@ -500,4 +500,85 @@ li time {
   #filter svg {
     display: none;
   }
+}
+.open-event {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  min-width: 0;
+}
+.open-event:after {
+  content: '›';
+  font: 22px Georgia;
+  margin-left: auto;
+  color: #8f5c1a;
+}
+.open-event:hover,
+#reader button:hover,
+#archive:hover {
+  color: #8e550a;
+  text-decoration: underline;
+}
+#archive,
+#reader button {
+  font-weight: 650;
+  color: #214d7a;
+  padding: 8px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#reader {
+  width: min(760px, 96vw);
+  max-height: 88svh;
+  overflow-wrap: anywhere;
+}
+#reader .actions {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  position: sticky;
+  top: -2px;
+  background: #fffaf0;
+  border-bottom: 1px solid #dbcdb5;
+  margin-bottom: 16px;
+}
+#reader .exit {
+  margin-left: auto;
+  font-size: 26px;
+}
+#reader article {
+  padding: 14px 0;
+  border-top: 1px solid #dbcdb5;
+}
+#reader h3 {
+  margin: 0 0 4px;
+  font: bold 18px Georgia;
+}
+#reader time {
+  display: block;
+  font-size: 12px;
+  color: #425675;
+}
+#reader p {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+#reader section > button {
+  margin-right: 16px;
+}
+#reader input {
+  max-width: 100%;
+}
+.island .label,
+.open-event div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.island .status,
+.island .last {
+  max-width: 100%;
+  min-width: 0;
 }

@@ -70,9 +70,47 @@ on earlier Node 22 releases. Each refresh samples the eight most recently
 updated threads, up to 16 items and three provider turns per thread, and keeps up to
 12 records per event type within 24 hours. Session rows show the last state
 update. This sample can miss events. A missing or incompatible database
-leaves Git monitoring available. Only allowlisted event categories, outcomes,
-timestamps and short hashed subagent labels are shared. No prompts, commands,
-arguments, raw IDs or results are sent. Other local users can see this history.
+leaves Git monitoring available. The feed includes categories, statuses,
+timestamps, tool names where available, short hashed subagent labels and
+numeric references. Shell commands have a generic label. Other local users
+can see this summary. Prompts, arguments and results stay out of the feed.
+
+## Private conversation reader
+
+Enable only for trusted projects and users. Private transcripts and tool
+inputs and outputs may contain secrets. Use a private directory outside the
+repository and never share the key.
+
+```sh
+mkdir -p "$HOME/.config/olympus"
+OLYMPUS_READER_KEY_FILE="$HOME/.config/olympus/reader.key" \
+  node scripts/observatory.mjs --mapping /private/observatory.local.json
+```
+
+Use a mapping entry with `"t3": true`. The server creates an owner-only key.
+Select Browse conversations on an island or select a runtime event.
+Choose the key file in the local viewer. Lock or reload to clear the in-memory
+key. To rotate it, restart with a fresh key path.
+
+The archive lists project conversations beyond the sampled feed, newest
+first in pages of 20. A session opens its conversation, which can span
+multiple sessions. Select a turn to narrow it down, or a tool to fetch
+its stored details. Subagents link to their assignment, result, parent and
+available child transcript in the same project. Refresh reads the current
+page again. The reader shows recorded user and assistant messages and skips
+hidden reasoning, attachment binaries and secret-request records. Individual
+responses over 8 MiB may be unavailable. Git observations have no transcript.
+
+## Village demo
+
+Run `npm run demo` and open Village life. Follow a messenger on an errand,
+open a workshop record, or visit an island’s chronicles. The browser builds
+60 fictional conversations with 360 events and adds another event every
+four seconds. No sandbox connection, credentials or profile data are used.
+
+`npm run build:demo` writes a standalone browser bundle to
+`dist/olympus/`. The static page blocks network connections to data sources.
+Neither command publishes a website.
 
 ## What the lamps mean
 
@@ -111,7 +149,7 @@ sends the bundled probe to Node over SSH stdin. Opaque fingerprints and
 counts return to the collector. No App credentials, chats, patches or PR
 watch state are needed. The activity stream includes display aliases, artwork
 indices, source types, counts, timing and event labels. No external assets
-or analytics are loaded. The HTTP server is unauthenticated on IPv4 loopback.
+or analytics are loaded. The summary is unauthenticated on IPv4 loopback.
 Other local users can read that summary. Do not expose it through a proxy.
 
 Run `npm test` for offline regression tests. To exercise discovery with
