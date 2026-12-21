@@ -256,6 +256,7 @@ test('soul viewer serves only enrolled local profiles and keeps the feed private
   rmSync(image);
   symlinkSync(mapping, image);
   assert.equal((await photo()).status, 404);
+  assert.equal((await fetch(url + '/read/Alpha/threads/0/0')).status, 403);
   const page = await get('Alpha');
   assert.match(page.type, /text\/plain/);
   assert.match(page.body, /private-marker/);
@@ -318,19 +319,19 @@ test('the read-only runtime query isolates projects and pairs subagent events', 
     const db = new DatabaseSync('.t3/userdata/statev2.sqlite');
     db.exec(\`
       CREATE TABLE projection_projects(project_id,workspace_root,deleted_at);
-      CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,updated_at,deleted_at);
-      CREATE TABLE orchestration_v2_projection_turn_items(thread_id,ordinal,type,status,updated_at);
+      CREATE TABLE orchestration_v2_projection_threads(thread_id,project_id,updated_at,deleted_at,title);
+      CREATE TABLE orchestration_v2_projection_turn_items(thread_id,ordinal,type,status,updated_at,payload_json);
       CREATE TABLE orchestration_v2_projection_provider_turns(thread_id,run_attempt_id,status,completed_at,started_at);
       CREATE TABLE orchestration_v2_projection_provider_sessions(thread_id,status,updated_at);
-      CREATE TABLE orchestration_v2_projection_subagents(thread_id,status,started_at,completed_at,updated_at,subagent_id);
-      INSERT INTO orchestration_v2_projection_threads VALUES(1,1,1,NULL),(2,2,2,NULL);
+      CREATE TABLE orchestration_v2_projection_subagents(thread_id,status,started_at,completed_at,updated_at,subagent_id,payload_json,child_thread_id);
+      INSERT INTO orchestration_v2_projection_threads VALUES(1,1,1,NULL,'Fixture'),(2,2,2,NULL,'Other');
     \`);
     const now=new Date().toISOString();
     const earlier=new Date(Date.now()-10000).toISOString();
     db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES(1,1,'completed',?,?),(1,1,'running',NULL,?),(2,2,'failed',?,?)").run(now,earlier,now,now,now);
     db.prepare('INSERT INTO projection_projects VALUES(1,?,NULL),(2,?,NULL)').run(process.cwd(),process.cwd()+'/other');
-    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES(1,1,'dynamic_tool','completed',?),(2,1,'command_execution','failed',?)").run(now,now);
-    db.prepare("INSERT INTO orchestration_v2_projection_subagents VALUES(1,'completed',?,?,?,'private-id')").run(now,now,now);
+    db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES(1,1,'dynamic_tool','completed',?,json_object('toolName','read_file','input','private-id')),(2,1,'command_execution','failed',?,NULL)").run(now,now);
+    db.prepare("INSERT INTO orchestration_v2_projection_subagents VALUES(1,'completed',?,?,?,'private-id',json_object('prompt','exercise','result','verification'),2)").run(now,now,now);
     db.close();`;
   const [major, minor] = process.versions.node.split('.').map(Number);
   const old = major === 22 && minor < 13;
@@ -354,11 +355,53 @@ test('the read-only runtime query isolates projects and pairs subagent events', 
     'turn',
     'turn',
   ]);
+  assert.equal(result.activity.find((e) => e.type === 'dynamic_tool').tool, 'read_file');
   const turns = result.activity.filter((e) => e.type === 'turn');
   assert.deepEqual(turns.map((e) => e.status).sort(), ['completed', 'running']);
   assert.equal(turns[0].at, turns[1].at);
   const children = result.activity.filter((e) => e.type === 'subagent');
   assert.match(children[0].child, /^[a-f0-9]{6}$/);
   assert.equal(children[0].child, children[1].child);
-  assert.doesNotMatch(JSON.stringify(result), /private-id/);
+  assert.doesNotMatch(JSON.stringify(result), /private-id|exercise|verification/);
+  const { readFileSync } = await import('node:fs');
+  const input = ['probe', 'reader']
+    .map((name) => readFileSync('observatory/' + name + '.cjs', 'utf8'))
+    .join('\n');
+  const browse = (kind, ref) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['-', 'read', kind, String(ref), '0'], {
+        input,
+        cwd,
+        env: { ...process.env, HOME: cwd },
+      }),
+    );
+  const child = browse('subagent', 1);
+  assert.equal(child.rows[0].text, 'exercise');
+  assert.equal(child.rows[1].text, 'verification');
+  assert.equal(child.links.length, 1);
+  assert.equal(browse('threads', 0).rows.length, 1);
+  const row = browse('thread', 1).rows[0];
+  assert.equal(row.title, 'read_file');
+  assert.equal(row.kind, 'tool');
+  assert.equal(row.text, null);
+  assert.match(browse(row.kind, row.ref).rows[0].text, /private-id/);
+  assert.throws(() => browse('thread', 2));
+});
+
+test('village history starts full, advances, and leads to nested errands', async () => {
+  const { createVillage } = await import('../observatory/web/demo.js');
+  const village = createVillage(100000000);
+  const { agents, events } = village.snapshot();
+  assert.equal(agents.length, 6);
+  assert.equal(events.length, 360);
+  for (const event of events) assert.ok(village.read(event.name, event.group, event.ref, 0).rows.length);
+  const errand = events.find((e) => e.group === 'subagent');
+  const step = village
+    .read(errand.name, errand.group, errand.ref, 0)
+    .rows.find((r) => r.kind === 'children');
+  assert.ok(village.read(errand.name, step.kind, step.ref, 0).rows.length);
+  const before = events[0].id;
+  village.advance(100004000);
+  assert.equal(village.snapshot().events[0].id, before + 1);
+  assert.equal(events.length, 360);
 });

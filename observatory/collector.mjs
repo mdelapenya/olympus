@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import { join, isAbsolute } from 'node:path';
 
 const probe = await readFile(new URL('probe.cjs', import.meta.url), 'utf8');
+const reader = probe + '\n' + (await readFile(new URL('reader.cjs', import.meta.url), 'utf8'));
 const validName = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 const check = (ok) => {
   if (!ok) throw Error('Invalid observation');
@@ -37,7 +38,7 @@ export function inventory(data, local = false) {
 
 function command(bin, args, input, cwd, timeout = 12000) {
   return new Promise((resolve, reject) => {
-    const child = execFile(bin, args, { timeout, cwd }, (err, stdout) => {
+    const child = execFile(bin, args, { timeout, cwd, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
       if (err) return reject(err);
       try {
         resolve(JSON.parse(stdout));
@@ -78,7 +79,7 @@ const outcomes = new Set([
 function timeline(rows) {
   if (!Array.isArray(rows)) return null;
   const now = Date.now();
-  return rows.slice(0, 108).flatMap(({ type, status, at, child }) => {
+  return rows.slice(0, 108).flatMap(({ type, status, at, child, tool, ref }) => {
     if (
       !kinds.has(type) ||
       !outcomes.has(status) ||
@@ -92,22 +93,23 @@ function timeline(rows) {
       type === 'subagent' && typeof child === 'string' && /^[a-f0-9]{6}$/.test(child)
         ? 'Subagent ' + child
         : kinds.get(type);
-    const kind = label + ' ' + (status === 'running' ? 'started' : status);
-    return [{ at, kind, group }];
+    const named = group === 'tool' && typeof tool === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(tool);
+    const kind = (named ? tool : label) + ' ' + (status === 'running' ? 'started' : status);
+    return [{ at, kind, group, ref: Number.isSafeInteger(ref) && ref > 0 ? ref : undefined }];
   });
 }
 
-export async function inspect(agent, boxes, run = command) {
-  const { sandbox, sandboxId, host, limit } = agent;
+async function execute(agent, boxes, run, script, params) {
+  const { sandbox, sandboxId, host } = agent;
   if (!host) {
     const box = boxes.find((b) => b.name === sandbox);
     if (!box || box.id !== sandboxId) return { status: box ? 'Identity changed' : 'Unavailable' };
     if (box.status !== 'running')
       return { status: box.status === 'stopped' ? 'Stopped' : 'Unavailable' };
   }
-  const args = ['-', String(limit), agent.t3 ? 't3' : 'git'];
+  const args = ['-', ...params];
   const result = host
-    ? await run(process.execPath, args, probe, host)
+    ? await run(process.execPath, args, script, host)
     : await run(
         'ssh',
         [
@@ -119,8 +121,32 @@ export async function inspect(agent, boxes, run = command) {
           'node',
           ...args,
         ],
-        probe,
+        script,
       );
+  return result;
+}
+
+export async function readActivity(mapping, name, kind, ref, page) {
+  check(['threads', 'thread', 'session', 'turn', 'subagent', 'tool', 'children'].includes(kind));
+  check([ref, page].every((n) => Number.isSafeInteger(n) && n >= 0));
+  const agent = inventory(JSON.parse(await readFile(mapping, 'utf8')), true).find(
+    (a) => a.name === name,
+  );
+  check(agent?.t3);
+  const boxes = agent.host ? [] : await command('sbx', ['ls', '--json'], null, undefined, 3000);
+  const result = await execute(agent, boxes, command, reader, ['read', kind, String(ref), String(page)]);
+  check(Array.isArray(result.rows));
+  return result;
+}
+
+export async function inspect(agent, boxes, run = command) {
+  const result = await execute(agent, boxes, run, probe, [String(agent.limit), agent.t3 ? 't3' : 'git']);
+  if (result.status && !result.trees)
+    return {
+      status: ['Unavailable', 'Stopped', 'Identity changed'].includes(result.status)
+        ? result.status
+        : 'Unavailable',
+    };
   const activity = agent.t3 ? timeline(result.activity) : undefined;
   check(
     Array.isArray(result.trees) &&

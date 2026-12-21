@@ -1,7 +1,9 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { writeFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { collector } from '../observatory/collector.mjs';
+import { collector, readActivity } from '../observatory/collector.mjs';
 
 import { soul, portrait } from '../observatory/soul.mjs';
 
@@ -14,6 +16,18 @@ const profiles =
     : mode === '--demo'
       ? null
       : mode;
+const keyFile = mode === '--mapping' && process.env.OLYMPUS_READER_KEY_FILE;
+let secret;
+if (keyFile) {
+  try {
+    await writeFile(keyFile, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  if ((await stat(keyFile)).mode & 0o077) throw Error('Reader key must be owner-only');
+  secret = (await readFile(keyFile, 'utf8')).trim();
+  if (!/^[a-f0-9]{64}$/.test(secret)) throw Error('Invalid reader key');
+}
 let members = new Set();
 if (!mode || (mode === '--mapping' && !file)) {
   console.error(
@@ -24,6 +38,8 @@ if (!mode || (mode === '--mapping' && !file)) {
 const assets = new Map();
 for (const [path, type] of Object.entries({
   'index.html': 'text/html',
+  'demo.js': 'text/javascript',
+  'browse.js': 'text/javascript',
   'app.js': 'text/javascript',
   'style.css': 'text/css',
   'islands.png': 'image/png',
@@ -31,11 +47,15 @@ for (const [path, type] of Object.entries({
 })) {
   assets.set('/' + path, [type, await readFile(new URL('../observatory/web/' + path, import.meta.url))]);
 }
+if (mode === '--demo') {
+  const html = assets.get('/index.html');
+  html[1] = Buffer.from(html[1].toString().replace('<html lang="en">', '<html lang="en" data-demo>'));
+}
 const clients = new Set();
 let latest = '';
 function publish(snapshot) {
   members = new Set(snapshot.agents.map((a) => a.name));
-  latest = 'data: ' + JSON.stringify(snapshot) + '\n\n';
+  latest = 'data: ' + JSON.stringify({ ...snapshot, reader: !!secret }) + '\n\n';
   for (const client of clients) if (!client.write(latest)) client.destroy();
 }
 const server = createServer(async (req, res) => {
@@ -54,6 +74,27 @@ const server = createServer(async (req, res) => {
     (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/')
   )
     return res.writeHead(403).end();
+  if (req.url.startsWith('/read/')) {
+    const match = /^\/read\/([A-Za-z0-9_-]+)\/([a-z]+)\/(\d+)\/(\d+)$/.exec(req.url);
+    const auth = Buffer.from(req.headers.authorization || '');
+    const expected = Buffer.from('Bearer ' + secret);
+    if (
+      !secret ||
+      !match ||
+      req.headers['sec-fetch-site'] !== 'same-origin' ||
+      auth.length !== expected.length ||
+      !timingSafeEqual(auth, expected) ||
+      !members.has(match[1])
+    )
+      return res.writeHead(403).end();
+    try {
+      const data = await readActivity(file, match[1], match[2], Number(match[3]), Number(match[4]));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(data));
+    } catch {
+      return res.writeHead(404).end();
+    }
+  }
   const profile = /^\/(soul|portrait)\/([^/]+)$/.exec(req.url);
   if (profile) {
     const [, kind, name] = profile;
@@ -82,31 +123,4 @@ server.listen(Number(process.env.PORT ?? 7777), '127.0.0.1', () => {
     collector({ root: resolve(mode), mapping: mode === '--mapping' && resolve(file), publish });
     return;
   }
-  const agents = ['Luna', 'Iris', 'Atlas', 'Helios', 'Lyra'].map((name, art) => ({
-    name,
-    art,
-    source: 'Demo',
-    checked: 2,
-    total: 2,
-    files: art,
-    status: 'Connected',
-  }));
-  const events = [];
-  let id = 0;
-  function simulate() {
-    const at = Date.now();
-    for (const agent of agents) agent.at = at;
-    const agent = agents[id % agents.length];
-    agent.files = agent.files ? 0 : 2;
-    events.unshift({
-      name: agent.name,
-      at,
-      id: ++id,
-      kind: agent.files ? 'Workspace edited' : 'Local commit',
-    });
-    publish({ demo: true, agents, events: events.slice(0, 60), period: 5000 });
-    events.length = Math.min(events.length, 60);
-  }
-  simulate();
-  setInterval(simulate, 5000);
 });

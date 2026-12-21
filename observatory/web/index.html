@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Olympus · Observatory</title>
-    <link rel="stylesheet" href="/style.css" />
-    <script type="module" src="/app.js"></script>
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./app.js"></script>
   </head>
   <body>
     <header>
@@ -60,6 +60,7 @@
         <summary>Soul <span>soul.md</span></summary>
         <article aria-live="polite"></article>
       </details>
+      <button id="archive" hidden>Browse conversations ›</button>
       <h2>Recent activity</h2>
       <div role="group" aria-label="Filter activity" id="filter">
         <button data-group="all">
@@ -90,6 +91,22 @@
         </button>
       </div>
       <ol></ol>
+    </dialog>
+    <dialog id="reader" aria-label="Activity reader">
+      <div class="actions">
+        <button class="back">‹ Back</button><button class="refresh">Refresh</button>
+        <button class="lock">Lock</button><button class="exit" aria-label="Close reader">×</button>
+      </div>
+      <small></small>
+      <div class="unlock" hidden>
+        <h2>Private activity</h2>
+        <p>
+          Choose your local Observatory key file to read transcripts and tool details. The reader stays
+          unlocked in this tab until you lock it or reload.
+        </p>
+        <input aria-label="Observatory key" type="file" />
+      </div>
+      <section aria-live="polite"></section>
     </dialog>
     <template>
       <button class="island">
