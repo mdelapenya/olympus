@@ -53,11 +53,29 @@ Profiles are served on demand to the local viewer, outside the activity
 stream. Treat them as readable by other users on this host. Keep sensitive
 information out of profiles. Omit `--profiles` in mapping mode to disable them.
 
+## Sessions, tools and subagents
+
+In a private mapping, add `"t3": true` to each agent whose runtime history
+you want to see. The island displays the latest event and its age. Open
+**Activity** or an island to filter by sessions, runs, tool calls, subagents
+or Git changes. Subagent labels link starts to outcomes within the workspace.
+A start records an observation and does not guarantee a task is still running.
+
+The probe queries the local T3 statev2 database read-only, scoped to the
+exact workspace root. It uses Node SQLite from Node 22.13 or the sqlite3 CLI
+on earlier Node 22 releases. Each refresh samples the eight most recently
+updated threads, up to 16 items and three runs per thread, and keeps up to
+12 records per event type within 24 hours. Session rows show the last state
+update. This sample can miss events. A missing or incompatible database
+leaves Git monitoring available. Only allowlisted event categories, outcomes,
+timestamps and short hashed subagent labels are shared. No prompts, commands,
+arguments, raw IDs or results are sent. Other local users can see this history.
+
 ## What the lamps mean
 
 Green indicates successful observation. A change count is outstanding Git
 state across sampled trees. A recent edit, clearing or local commit gets a
-temporary label and a spark. Activity holds the last 60 events in memory.
+temporary label and a spark. Git history holds the last 60 events in memory.
 A clean tree says nothing about whether an agent is thinking or reviewing.
 Evidence belongs to the workspace and does not establish authorship.
 

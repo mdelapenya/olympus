@@ -31,7 +31,7 @@ export function inventory(data, local = false) {
       check(!seen.has(key));
       seen.add(key);
     }
-    return { name, sandbox, sandboxId, host, limit, art };
+    return { name, sandbox, sandboxId, host, limit, art, t3: local && row.t3 === true };
   });
 }
 
@@ -50,6 +50,53 @@ function command(bin, args, input, cwd, timeout = 12000) {
   });
 }
 
+const kinds = new Map([
+  ['session', 'Session'],
+  ['run', 'Run'],
+  ['subagent', 'Subagent'],
+  ['command_execution', 'Command'],
+  ['dynamic_tool', 'Tool call'],
+  ['mcp_tool_call', 'MCP call'],
+  ['todo_list', 'Plan'],
+  ['web_search', 'Search'],
+  ['file_change', 'File change'],
+]);
+const outcomes = new Set([
+  'completed',
+  'running',
+  'failed',
+  'waiting',
+  'cancelled',
+  'started',
+  'ready',
+  'stopped',
+  'interrupted',
+  'queued',
+  'starting',
+]);
+
+function timeline(rows) {
+  if (!Array.isArray(rows)) return null;
+  const now = Date.now();
+  return rows.slice(0, 108).flatMap(({ type, status, at, child }) => {
+    if (
+      !kinds.has(type) ||
+      !outcomes.has(status) ||
+      !Number.isSafeInteger(at) ||
+      at < now - 86400000 ||
+      at > now + 60000
+    )
+      return [];
+    const group = ['session', 'run', 'subagent'].includes(type) ? type : 'tool';
+    const label =
+      type === 'subagent' && typeof child === 'string' && /^[a-f0-9]{6}$/.test(child)
+        ? 'Subagent ' + child
+        : kinds.get(type);
+    const kind = label + ' ' + (status === 'running' ? 'started' : status);
+    return [{ at, kind, group }];
+  });
+}
+
 export async function inspect(agent, boxes, run = command) {
   const { sandbox, sandboxId, host, limit } = agent;
   if (!host) {
@@ -58,7 +105,7 @@ export async function inspect(agent, boxes, run = command) {
     if (box.status !== 'running')
       return { status: box.status === 'stopped' ? 'Stopped' : 'Unavailable' };
   }
-  const args = ['-', String(limit)];
+  const args = ['-', String(limit), agent.t3 ? 't3' : 'git'];
   const result = host
     ? await run(process.execPath, args, probe, host)
     : await run(
@@ -74,9 +121,10 @@ export async function inspect(agent, boxes, run = command) {
         ],
         probe,
       );
+  const activity = agent.t3 ? timeline(result.activity) : undefined;
   check(
     Array.isArray(result.trees) &&
-      result.trees.length &&
+      (result.trees.length || activity?.length) &&
       Number.isSafeInteger(result.total) &&
       result.total >= result.trees.length,
   );
@@ -84,7 +132,7 @@ export async function inspect(agent, boxes, run = command) {
     check([t.id, t.head, t.fingerprint].every((s) => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s)));
     check(Number.isSafeInteger(t.files) && t.files >= 0 && typeof t.commit === 'boolean');
   }
-  return { status: 'Connected', trees: result.trees, total: result.total };
+  return { status: 'Connected', trees: result.trees, total: result.total, activity };
 }
 
 export function changes(previous, trees) {
@@ -120,7 +168,12 @@ export function collector({ root, mapping, publish, period = 5000, sample = insp
     timer;
   function send() {
     const agents = [...states.values()].map(({ view }) => view);
-    publish({ agents, events, problem, period });
+    const runtime = [...states.values()].flatMap(({ agent, activity }) =>
+      (activity || []).map((e) => ({ ...e, name: agent.name, id: e.kind + '-' + e.at })),
+    );
+    const cutoff = Date.now() - 86400000;
+    const combined = [...events, ...runtime.filter((e) => e.at >= cutoff)].sort((a, b) => b.at - a.at);
+    publish({ agents, events: combined, problem, period });
   }
   async function poll(state, boxes) {
     const { agent, view } = state;
@@ -132,6 +185,10 @@ export function collector({ root, mapping, publish, period = 5000, sample = insp
       view.status = result.status;
       if (result.trees) {
         const at = Date.now();
+        if (agent.t3) {
+          view.runtime = result.activity ? 'T3' : 'T3 unavailable';
+          if (result.activity) state.activity = result.activity;
+        }
         for (const kind of changes(state.trees, result.trees)) {
           events.unshift({ name: agent.name, kind, at, id: ++sequence });
           events.length = Math.min(60, events.length);

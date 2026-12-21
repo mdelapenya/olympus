@@ -43,8 +43,75 @@ async function sample(cwd) {
   };
 }
 
+// Fixed, metadata-only query. No thread titles, item bodies or command output.
+function recentActivity() {
+  const path = require('node:path').join(require('node:os').homedir(), '.t3/userdata/statev2.sqlite');
+  const root = Buffer.from(process.cwd()).toString('hex');
+  const sql = `WITH recent AS MATERIALIZED (
+    SELECT t.thread_id FROM orchestration_v2_projection_threads t
+    JOIN projection_projects p USING(project_id)
+    WHERE p.workspace_root=CAST(X'${root}' AS TEXT)
+      AND p.deleted_at IS NULL AND t.deleted_at IS NULL
+    ORDER BY t.updated_at DESC LIMIT 8
+  ), observations AS (
+    SELECT i.type, i.status, i.updated_at AS stamp, NULL AS child
+    FROM orchestration_v2_projection_turn_items i WHERE i.rowid IN (
+      SELECT j.rowid FROM recent t JOIN orchestration_v2_projection_turn_items j
+        ON j.rowid IN (SELECT rowid FROM orchestration_v2_projection_turn_items
+          WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 16)
+    )
+    UNION ALL
+    SELECT 'run', r.status, COALESCE(r.completed_at,r.requested_at), NULL
+    FROM recent t JOIN orchestration_v2_projection_runs r
+      ON r.rowid IN (SELECT rowid FROM orchestration_v2_projection_runs
+        WHERE thread_id=t.thread_id ORDER BY ordinal DESC LIMIT 3)
+    UNION ALL
+    SELECT 'session', s.status, s.updated_at, NULL
+    FROM recent t JOIN orchestration_v2_projection_provider_sessions s USING(thread_id)
+    UNION ALL
+    SELECT 'subagent', 'started', a.started_at, a.subagent_id
+    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
+    UNION ALL
+    SELECT 'subagent', a.status, COALESCE(a.completed_at,a.updated_at), a.subagent_id
+    FROM recent t JOIN orchestration_v2_projection_subagents a USING(thread_id)
+    WHERE a.status NOT IN ('running','started')
+  ), ranked AS (
+  SELECT type,status,stamp,child,row_number() OVER (PARTITION BY type ORDER BY stamp DESC) AS position FROM observations
+  WHERE type IN ('run','command_execution','file_change','dynamic_tool','todo_list','web_search','session','subagent','mcp_tool_call')
+    AND status IN ('completed','running','failed','waiting','cancelled','started','ready','stopped','interrupted','queued','starting')
+    AND stamp >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours')
+  ) SELECT type,status,stamp,child FROM ranked WHERE position<=12 ORDER BY stamp DESC`;
+  let db;
+  try {
+    const [major, minor] = process.versions.node.split('.').map(Number);
+    let rows;
+    if (major > 22 || (major === 22 && minor >= 13)) {
+      db = new (require('node:sqlite').DatabaseSync)(path, { readOnly: true });
+      rows = db.prepare(sql).all();
+    } else {
+      const out = require('node:child_process').execFileSync(
+        'sqlite3',
+        ['-init', '/dev/null', '-readonly', '-json', path],
+        { input: sql + ';', timeout: 1500, stdio: ['pipe', 'pipe', 'ignore'] },
+      );
+      rows = JSON.parse(out.toString() || '[]');
+    }
+    return rows.map(({ type, status, stamp, child }) => ({
+      type,
+      status,
+      at: Date.parse(stamp),
+      child: child ? hash(root + child).slice(0, 6) : undefined,
+    }));
+  } catch {
+    return null;
+  } finally {
+    db?.close();
+  }
+}
+
 async function main() {
-  const list = await git('.', 'worktree', 'list', '--porcelain', '-z');
+  const activity = process.argv[3] === 't3' ? recentActivity() : undefined;
+  const list = await git('.', 'worktree', 'list', '--porcelain', '-z').catch(() => '');
   const paths = list
     .split('\0\0')
     .filter((x) => x.startsWith('worktree ') && !x.includes('\0prunable '))
@@ -81,8 +148,9 @@ async function main() {
     }
   }
   await Promise.all([worker(), worker()]);
-  if (!trees.length) throw Error();
-  console.log(JSON.stringify({ trees, skipped, total }));
+
+  if (!trees.length && !activity?.length) throw Error();
+  console.log(JSON.stringify({ trees, skipped, total, activity }));
 }
 main().catch(() => {
   process.exitCode = 1;

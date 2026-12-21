@@ -251,7 +251,7 @@ footer button:hover {
 dialog {
   background: #fffaf0;
   color: inherit;
-  width: min(420px, 95vw);
+  width: min(550px, 95vw);
   padding: 30px;
   border: 3px double #cda45e;
   border-radius: 24px;
@@ -401,4 +401,103 @@ dialog:has(#soul[open]) {
   margin: 0 auto 16px;
   border-radius: 14px;
   box-shadow: 0 0 0 2px #cda45e;
+}
+.last {
+  font-size: 12px;
+  color: #425675;
+}
+.last:empty {
+  display: none;
+}
+
+#filter {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+#filter button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  border-radius: 22px;
+  border: 1px solid #d6bd8b;
+  padding: 6px 10px;
+  font-weight: 600;
+  font-size: 13px;
+  background: #fffdf6;
+}
+#filter button:hover {
+  border-color: #906331;
+  background: #ffedc7;
+}
+#filter button[aria-pressed='true'] {
+  color: #fffaf0;
+  background: #18385f;
+  border-color: #18385f;
+  box-shadow: 0 3px 7px #18385f26;
+}
+#filter span {
+  margin-left: auto;
+  background: #ede5d4;
+  border-radius: 14px;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#filter [aria-pressed='true'] span {
+  background: #ffdf98;
+  color: #173353;
+}
+dialog svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#filter [aria-pressed='true'] svg {
+  color: #ffdf98;
+}
+li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+li svg {
+  color: #84602b;
+  background: #f7ecd5;
+  border-radius: 50%;
+  box-sizing: content-box;
+  padding: 8px;
+}
+li time {
+  display: block;
+  color: #54657b;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+@media (max-width: 550px) {
+  dialog {
+    padding: 18px;
+  }
+  #filter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  #filter button {
+    font-size: 12px;
+    padding: 6px 8px;
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  #filter svg {
+    display: none;
+  }
 }
