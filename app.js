@@ -129,7 +129,7 @@ function details() {
         .filter(Boolean)
         .join('\n')
     : '';
-  $('#archive').hidden = !selected || !snapshot.reader;
+  $('#archive').hidden = !selected || !snapshot.reader || (!village && !agent?.runtime);
   const activity = (snapshot?.events || []).filter((e) => !selected || e.name === selected);
   for (const button of filters) {
     const group = button.dataset.group;
@@ -155,14 +155,18 @@ function details() {
       open.className = 'open-event';
       open.append(icon, label);
       open.onclick = () => browse(e.name, e.group, e.ref, village);
+      open.dataset.event = JSON.stringify([e.name, e.id, e.ref]);
       li.append(open);
     } else li.append(icon, label);
     return li;
   });
-  const focused = document.activeElement?.closest('li');
-  const index = focused ? [...$('ol').children].indexOf(focused) : -1;
+  const focused = document.activeElement?.dataset.event;
   $('ol').replaceChildren(...(items.length ? items : ['No matching activity observed.']));
-  if (index >= 0) items[index]?.querySelector('button')?.focus({ preventScroll: true });
+  if (focused)
+    items
+      .map((li) => li.querySelector('button'))
+      .find((b) => b?.dataset.event === focused)
+      ?.focus({ preventScroll: true });
 }
 const profile = $('#soul');
 const article = profile.querySelector('article');
