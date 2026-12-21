@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  roster TEAM\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n"
 
 type Deps struct {
 	FactoryRoot string
@@ -23,7 +25,7 @@ type Deps struct {
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps Deps) int {
 	if err := run(ctx, args, stdout, deps); err != nil {
 		message := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 				return ' '
 			}
 			return r
@@ -37,6 +39,9 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 func run(ctx context.Context, args []string, stdout io.Writer, deps Deps) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" {
 		return writeOutput(stdout, usage)
+	}
+	if args[0] == "doctor" {
+		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
 	if args[0] != "roster" {
 		return errors.New("Unknown command. See factory --help.")
@@ -76,9 +81,16 @@ func rosterTeam(args []string) (string, error) {
 			afterSeparator = true
 		case !afterSeparator && strings.HasPrefix(arg, "--"):
 			option, _, _ := strings.Cut(arg, "=")
+			if option == "--" {
+				option = arg
+			}
 			return "", unknownOption(option)
 		case !afterSeparator && strings.HasPrefix(arg, "-") && len(arg) > 1:
-			_, size := utf8.DecodeRuneInString(arg[1:])
+			r, size := utf8.DecodeRuneInString(arg[1:])
+			if r > 0xFFFF {
+				lead, _ := utf16.EncodeRune(r)
+				return "", unknownOptionDiagnostic("-�", fmt.Sprintf(`"-\u%04x"`, lead))
+			}
 			return "", unknownOption(arg[:1+size])
 		default:
 			positionals = append(positionals, arg)
@@ -91,7 +103,14 @@ func rosterTeam(args []string) (string, error) {
 }
 
 func unknownOption(option string) error {
-	quoted, _ := json.Marshal(option)
+	var quoted bytes.Buffer
+	encoder := json.NewEncoder(&quoted)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(option)
+	return unknownOptionDiagnostic(option, nodeQuotedOption.Replace(strings.TrimSuffix(quoted.String(), "\n")))
+}
+
+func unknownOptionDiagnostic(option, quoted string) error {
 	return fmt.Errorf("Unknown option '%s'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- %s", option, quoted)
 }
 
@@ -119,3 +138,6 @@ func discoverFactoryRoot() (string, error) {
 	}
 	return "", errors.New("Could not find the factory checkout. Set OLYMPUS_FACTORY_ROOT.")
 }
+
+// Node JSON.stringify leaves Unicode separators literal and still escapes backslashes.
+var nodeQuotedOption = strings.NewReplacer("\\\\", "\\\\", "\\u2028", "\u2028", "\\u2029", "\u2029")

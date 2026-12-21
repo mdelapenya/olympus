@@ -51,9 +51,9 @@ func (commandRunner) Run(ctx context.Context, program string, args []string, opt
 		}
 		return nil, nil
 	}
-	out := &capture{}
-	cmd.Stdout = out
-	if err := cmd.Run(); err != nil || out.overflow {
+	out, stderr := &capture{}, &capture{}
+	cmd.Stdout, cmd.Stderr = out, stderr
+	if err := cmd.Run(); err != nil || out.overflow || stderr.overflow {
 		return nil, errors.New(opts.Failure)
 	}
 	return out.data, nil

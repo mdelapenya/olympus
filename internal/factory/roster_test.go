@@ -89,7 +89,6 @@ func TestRosterRejectsInventory(t *testing.T) {
 func TestRosterArgumentsAndCheckout(t *testing.T) {
 	team, deps := fixture(t)
 	runCLI(t, deps, nil, 0, usage, "")
-	runCLI(t, deps, []string{"doctor"}, 1, "", "factory: Unknown command. See factory --help.\n")
 	runCLI(t, deps, []string{"roster"}, 1, "", "factory: See factory --help for the positional arguments.\n")
 	runCLI(t, deps, []string{"roster", team, "--unexpected=private"}, 1, "", "factory: Unknown option '--unexpected'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--unexpected\"\n")
 	runCLI(t, deps, []string{"roster", deps.FactoryRoot}, 1, "", "factory: Use a separate Git checkout for team metadata.\n")
@@ -233,4 +232,19 @@ func TestRosterRejectsCaseAliasedCheckouts(t *testing.T) {
 		deps.FactoryRoot = paths[0]
 		runCLI(t, deps, []string{"roster", paths[1]}, 1, "", "factory: Use a separate Git checkout for team metadata.\n")
 	}
+}
+
+func TestRosterPreservesNELInCheckoutPath(t *testing.T) {
+	team, deps := fixture(t)
+	named := team + "\u0085"
+	if err := os.Rename(team, named); err != nil {
+		t.Fatal(err)
+	}
+	deps.Runner = RunnerFunc(func(_ context.Context, _ string, args []string, _ ExecOptions) ([]byte, error) {
+		if args[1] != named {
+			t.Fatalf("checkout path = %q, want %q", args[1], named)
+		}
+		return []byte(named + "\n"), nil
+	})
+	runCLI(t, deps, []string{"roster", named}, 0, "member\tapp\n", "")
 }

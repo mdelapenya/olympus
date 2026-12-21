@@ -123,7 +123,7 @@ func (s Service) verifyTeamRoot(ctx context.Context, checkout *os.File) error {
 	if err != nil {
 		return errors.New(failure)
 	}
-	top := strings.TrimSpace(string(out))
+	top := trimProbeOutput(decodeProbeOutput(out))
 	absolute, err := canonicalPath(top)
 	if !filepath.IsAbs(top) || err != nil || absolute != root {
 		return errors.New("Pass the root of the team Git checkout.")
