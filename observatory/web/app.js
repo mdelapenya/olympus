@@ -1,4 +1,4 @@
-import { browse } from './browse.js';
+import { browse, follow } from './browse.js';
 import { createVillage, villageLabels } from './demo.js';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 const $ = (selector) => document.querySelector(selector);
@@ -9,6 +9,7 @@ let snapshot,
   online = false;
 function receive(data) {
   snapshot = data;
+  follow(data.agents);
   online = true;
   render();
 }
@@ -32,6 +33,7 @@ function start() {
   stream.onmessage = (event) => receive(JSON.parse(event.data));
   stream.onerror = () => {
     online = false;
+    follow(null);
     render();
   };
 }

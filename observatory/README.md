@@ -103,8 +103,10 @@ The archive lists project conversations beyond the sampled feed, newest
 first in pages of 20. A session opens its conversation, which can span
 multiple sessions. Select a turn to narrow it down, or a tool to fetch
 its stored details. Subagents link to their assignment, result, parent and
-available child transcript in the same project. Refresh reads the current
-page again. The reader shows recorded user and assistant messages and skips
+available child transcript in the same project. The newest page follows the island’s samples
+automatically, normally every five seconds. Older pages stay fixed until you
+return with Newer. Server-Sent Events carry observation metadata only.
+The open reader fetches details separately with its existing authorization. The reader shows recorded user and assistant messages and skips
 hidden reasoning, attachment binaries and secret-request records. Individual
 responses over 8 MiB may be unavailable. Git observations have no transcript.
 
