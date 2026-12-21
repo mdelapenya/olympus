@@ -104,14 +104,27 @@ function details() {
         .filter(Boolean)
         .join('\n')
     : '';
-  const filter = $('#filter').value;
-  const rows = (snapshot?.events || []).filter(
-    (e) => (!selected || e.name === selected) && (filter === 'all' || (e.group || 'git') === filter),
-  );
+  const activity = (snapshot?.events || []).filter((e) => !selected || e.name === selected);
+  for (const button of filters) {
+    const group = button.dataset.group;
+    button.setAttribute('aria-pressed', group === filter);
+    button.querySelector('span').textContent =
+      group === 'all' ? activity.length : activity.filter((e) => (e.group || 'git') === group).length;
+  }
+  const rows = activity.filter((e) => filter === 'all' || (e.group || 'git') === filter);
   const items = rows.map((e) => {
     const li = document.createElement('li');
-    li.textContent =
-      age(e.at) + ' · ' + time(e.at) + '  ·  ' + (selected ? '' : e.name + '  ·  ') + e.kind;
+    const icon = filters
+      .find((b) => b.dataset.group === (e.group || 'git'))
+      .querySelector('svg')
+      .cloneNode(true);
+    const label = document.createElement('div');
+    label.textContent = (selected ? '' : e.name + ' · ') + e.kind;
+    const when = document.createElement('time');
+    when.dateTime = new Date(e.at).toISOString();
+    when.textContent = age(e.at) + ' · ' + time(e.at);
+    label.append(when);
+    li.append(icon, label);
     return li;
   });
   $('ol').replaceChildren(...(items.length ? items : ['No matching activity observed.']));
@@ -155,9 +168,15 @@ profile.ontoggle = async () => {
     if (!signal.aborted) article.textContent = 'No soul.md available for this island.';
   }
 };
-$('#filter').onchange = details;
+let filter = 'all';
+const filters = [...document.querySelectorAll('#filter button')];
+for (const button of filters)
+  button.onclick = () => {
+    filter = button.dataset.group;
+    details();
+  };
 function openPanel(name) {
-  $('#filter').value = 'all';
+  filter = 'all';
   resetProfile();
   profile.hidden = !name || snapshot?.demo;
   const frame = $('#portrait');
