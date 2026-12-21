@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { collector, readActivity } from '../observatory/collector.mjs';
 
+import { sameLogin } from '../observatory/local-reader.mjs';
 import { soul, portrait } from '../observatory/soul.mjs';
 
 const [mode, file, profilesFlag, profilesRoot] = process.argv.slice(2);
@@ -17,6 +18,7 @@ const profiles =
       ? null
       : mode;
 const keyFile = mode === '--mapping' && process.env.OLYMPUS_READER_KEY_FILE;
+const macReader = !!keyFile && process.platform === 'darwin' && process.env.OLYMPUS_MAC_READER === '1';
 let secret;
 if (keyFile) {
   try {
@@ -55,7 +57,7 @@ const clients = new Set();
 let latest = '';
 function publish(snapshot) {
   members = new Set(snapshot.agents.map((a) => a.name));
-  latest = 'data: ' + JSON.stringify({ ...snapshot, reader: !!secret }) + '\n\n';
+  latest = 'data: ' + JSON.stringify({ ...snapshot, reader: !!secret, macReader }) + '\n\n';
   for (const client of clients) if (!client.write(latest)) client.destroy();
 }
 const server = createServer(async (req, res) => {
@@ -78,15 +80,20 @@ const server = createServer(async (req, res) => {
     const match = /^\/read\/([A-Za-z0-9_-]+)\/([a-z]+)\/(\d+)\/(\d+)$/.exec(req.url);
     const auth = Buffer.from(req.headers.authorization || '');
     const expected = Buffer.from('Bearer ' + secret);
-    if (
-      !secret ||
-      !match ||
-      req.headers['sec-fetch-site'] !== 'same-origin' ||
-      auth.length !== expected.length ||
-      !timingSafeEqual(auth, expected) ||
-      !members.has(match[1])
-    )
+    if (!secret || !match || req.headers['sec-fetch-site'] !== 'same-origin' || !members.has(match[1]))
       return res.writeHead(403).end();
+    const authenticated = auth.length === expected.length && timingSafeEqual(auth, expected);
+    if (
+      !authenticated &&
+      !(
+        macReader &&
+        !auth.length &&
+        req.headers['x-olympus-reader'] === 'local' &&
+        (await sameLogin(req.socket))
+      )
+    ) {
+      return res.writeHead(403).end();
+    }
     try {
       const data = await readActivity(file, match[1], match[2], Number(match[3]), Number(match[4]));
       res.writeHead(200, { 'Content-Type': 'application/json' });
