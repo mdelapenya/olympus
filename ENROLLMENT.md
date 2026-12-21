@@ -126,6 +126,16 @@ node scripts/factory.mjs run ../example-team builder
 
 `verify` checks the enrolled sandbox and its effective identities. `roster`
 outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
+The native equivalent is `olympus factory roster TEAM`. Olympus searches for
+the factory checkout above its executable and then above the working directory.
+Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
+binary from elsewhere. Go emits a stable order matching the Node CLI under
+`en-US` for handles with lowercase ASCII letters, digits and hyphens. The
+Node CLI uses the process locale and can produce a different order in locales
+such as Thai. Use a team checkout and parent directories you trust. Olympus
+opens the agent inventory relative to the verified checkout and rejects
+symlinked inventory directories and files.
+
 The kit exposes the pinned team instructions through `factory-context.mjs`.
 Record who can authorize work in the team norms and choose a receiving session
 for each app before arming the PR watch or Slack listener.
