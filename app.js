@@ -1,5 +1,5 @@
-import { browse, follow } from './browse.js';
-import { createVillage, villageLabels } from './demo.js';
+import { browse, follow } from './browse.js?v=c4be11808721b42a';
+import { createVillage, villageLabels } from './demo.js?v=c4be11808721b42a';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 const $ = (selector) => document.querySelector(selector);
 const panel = $('dialog');
