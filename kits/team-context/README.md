@@ -14,7 +14,7 @@ creation. Inside the sandbox, the kit lives at
 | `pr-approvals.sh OWNER/REPO NUMBER HEAD REVIEWER...` | Check required reviews at the exact head |
 | `wt.sh work BRANCH DESTINATION [BASE]` | Create a worktree from a verified base |
 | `olympus-agent team context EXTENSION-DIR ROLE [MEMBER]` | Read a team extension against its pinned factory checkout |
-| `slack-post.mjs CHANNEL-ID [THREAD-TS]` | Explicitly post a message supplied on stdin |
+| `/usr/share/sandbox/kit/team-context/olympus-agent slack post CHANNEL-ID [THREAD-TS]` | Post a message supplied on stdin with `SLACK_BOT_TOKEN` set in the environment |
 
 The kit includes `gh` and Node.js 22 for the remaining JavaScript commands.
 The workload provides Git, and the PR watchers also need `jq` and either

@@ -304,8 +304,17 @@ its scoped credential, or from the host with the private Slack environment
 file. Supply the returned Slack timestamp as the optional second argument to
 reply in the same thread.
 
+Inside a sandbox with the team kit:
+
 ```sh
-node --env-file=/private/path/slack.env slack/post.mjs CEXAMPLE < handoff.txt
+/usr/share/sandbox/kit/team-context/olympus-agent slack post CEXAMPLE < handoff.txt
+```
+
+On the host with a native `olympus-agent` on your PATH:
+
+```sh
+set -a; . /private/path/slack.env; set +a # Only source a trusted shell-compatible file.
+olympus-agent slack post CEXAMPLE < handoff.txt
 ```
 
 See [Docker Sandboxes credential management](https://docs.docker.com/ai/sandboxes/configuration/credentials/)

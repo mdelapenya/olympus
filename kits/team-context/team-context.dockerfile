@@ -17,7 +17,6 @@ COPY --chmod=0755 \
   scripts/pr-approvals.sh \
   scripts/pr-watch.sh \
   scripts/pr-watch-team.mjs \
-  scripts/slack-post.mjs \
   scripts/whoami.sh \
   scripts/wt.sh \
   /usr/share/sandbox/kit/team-context/scripts/
