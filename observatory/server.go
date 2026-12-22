@@ -6,10 +6,8 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,22 +36,16 @@ var (
 type ServerConfig struct {
 	Demo                        bool
 	ProfilesRoot, ReaderKeyFile string
-	MacReader                   bool
-	SameLogin                   func(context.Context, net.Addr, net.Addr) bool
+	Login                       bool
 	ReadActivity                func(context.Context, string, string, int64, int64) (json.RawMessage, error)
 }
 
-type connectionKey struct{}
-
-type connectionAddresses struct {
-	local, remote net.Addr
-}
-
 type Server struct {
-	config    ServerConfig
-	port      string
-	secret    string
-	macReader bool
+	config                    ServerConfig
+	port                      string
+	secret                    string
+	ticket, session           string
+	ticketUntil, sessionUntil time.Time
 
 	mu         sync.Mutex
 	members    map[string]uint64
@@ -71,9 +63,9 @@ func NewServer(config ServerConfig, port int) (*Server, error) {
 			return nil, fmt.Errorf("reader key unavailable")
 		}
 	}
-	s.macReader = s.secret != "" && config.MacReader && runtime.GOOS == "darwin"
-	if config.SameLogin == nil {
-		s.config.SameLogin = sameLogin
+	if config.Login && !config.Demo {
+		s.ticket = randomToken()
+		s.ticketUntil = time.Now().Add(5 * time.Minute)
 	}
 	return s, nil
 }
@@ -81,9 +73,9 @@ func NewServer(config ServerConfig, port int) (*Server, error) {
 func (s *Server) Publish(snapshot Snapshot) {
 	data, err := json.Marshal(struct {
 		Snapshot
-		Reader    bool `json:"reader"`
-		MacReader bool `json:"macReader"`
-	}{snapshot, s.secret != "", s.macReader})
+		Reader   bool `json:"reader"`
+		LinkOnly bool `json:"linkOnly,omitempty"`
+	}{snapshot, s.readerEnabled(), s.readerEnabled() && s.secret == ""})
 	if err != nil {
 		return
 	}
@@ -141,11 +133,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target := r.RequestURI
 	origin := r.Header.Values("Origin")
 	site := r.Header.Get("Sec-Fetch-Site")
-	if r.Method != http.MethodGet ||
+	if (r.Method != http.MethodGet && !(target == "/login" && r.Method == http.MethodPost)) ||
 		(r.Host != "127.0.0.1:"+s.port && r.Host != "localhost:"+s.port) ||
 		len(origin) > 1 || (len(origin) == 1 && origin[0] != "" && origin[0] != "http://"+r.Host) ||
 		(site == "cross-site" && target != "/") {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if target == "/login" && r.Method == http.MethodPost {
+		s.login(w, r)
 		return
 	}
 	if strings.HasPrefix(target, "/read/") {
@@ -214,7 +210,7 @@ func parseSafeDecimal(raw string) (int64, bool) {
 
 func (s *Server) serveRead(w http.ResponseWriter, r *http.Request) {
 	match := readRoute.FindStringSubmatch(r.RequestURI)
-	if s.secret == "" || match == nil || !exactHeader(r, "Sec-Fetch-Site", "same-origin") {
+	if !s.readerEnabled() || match == nil || !exactHeader(r, "Sec-Fetch-Site", "same-origin") {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -225,13 +221,7 @@ func (s *Server) serveRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth := r.Header.Values("Authorization")
-	authenticated := len(auth) == 1 && validBearer(auth[0], s.secret)
-	if !authenticated && s.macReader && (len(auth) == 0 || len(auth) == 1 && auth[0] == "") && exactHeader(r, "X-Olympus-Reader", "local") {
-		if addresses, ok := r.Context().Value(connectionKey{}).(connectionAddresses); ok {
-			authenticated = s.config.SameLogin(r.Context(), addresses.local, addresses.remote)
-		}
-	}
-	if !authenticated {
+	if len(auth) != 1 || !s.authorized(auth[0]) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

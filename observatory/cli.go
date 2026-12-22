@@ -16,7 +16,7 @@ import (
 
 const cliUsage = `Usage:
   olympus observatory serve [--probe-dir DIR] TEAM_ROOT
-  olympus observatory serve [--probe-dir DIR] --mapping FILE [--profiles TEAM_ROOT]
+  olympus observatory serve [--probe-dir DIR] --mapping FILE [--login] [--profiles TEAM_ROOT]
   olympus observatory demo
   olympus observatory export [OUTPUT-DIR]
   olympus observatory probe observe LIMIT git|t3
@@ -107,6 +107,12 @@ func parseServe(args []string) (ServerConfig, Collection, error) {
 		args = args[1:]
 		var dest *string
 		switch current {
+		case "--login":
+			if cfg.Login {
+				return cfg, collection, invalid
+			}
+			cfg.Login = true
+			continue
 		case "--profiles":
 			dest = &profiles
 		case "--mapping":
@@ -125,7 +131,7 @@ func parseServe(args []string) (ServerConfig, Collection, error) {
 		}
 		*dest, args = args[0], args[1:]
 	}
-	if (collection.Root == "") == (collection.Mapping == "") || (collection.Mapping == "" && profiles != "") {
+	if (collection.Root == "") == (collection.Mapping == "") || (collection.Mapping == "" && (profiles != "" || cfg.Login)) {
 		return cfg, collection, invalid
 	}
 	if collection.ProbeDir == "" {
@@ -147,7 +153,6 @@ func parseServe(args []string) (ServerConfig, Collection, error) {
 	if collection.Mapping != "" {
 		cfg.ProfilesRoot = profiles
 		cfg.ReaderKeyFile = os.Getenv("OLYMPUS_READER_KEY_FILE")
-		cfg.MacReader = os.Getenv("OLYMPUS_MAC_READER") == "1"
 		cfg.ReadActivity = collection.ReadActivity
 	} else {
 		cfg.ProfilesRoot = collection.Root
@@ -181,11 +186,11 @@ func runHTTP(ctx context.Context, config ServerConfig, collection Collection, st
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
-		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			return context.WithValue(ctx, connectionKey{}, connectionAddresses{conn.LocalAddr(), conn.RemoteAddr()})
-		},
 	}
 	fmt.Fprintf(stdout, "Olympus Observatory · http://127.0.0.1:%d\n", actual)
+	if handler.ticket != "" {
+		fmt.Fprintf(stdout, "Private reader (one use, expires in 5 minutes) · http://127.0.0.1:%d/#login=%s\n", actual, handler.ticket)
+	}
 	collected := make(chan struct{})
 	go func() {
 		defer close(collected)

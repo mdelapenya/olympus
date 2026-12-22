@@ -4,8 +4,7 @@ const keyInput = panel.querySelector('input');
 const followStatus = panel.querySelector('.follow');
 let samples = new Map();
 let previous;
-let local = false,
-  key = '',
+let key = '',
   controller,
   history = [],
   village;
@@ -31,7 +30,7 @@ export function follow(agents) {
   const prior = samples;
   samples = new Map(agents?.map((agent) => [agent.name, agent.at]));
   const entry = history.at(-1);
-  if (!panel.open || !entry || entry.page || (!village && !local && !key)) return;
+  if (!panel.open || !entry || entry.page || (!village && !key)) return;
   if (!agents) {
     followStatus.textContent = 'Reconnecting';
     return;
@@ -54,14 +53,14 @@ async function load(background = false) {
   const { name, kind, ref, page } = entry;
   panel.querySelector('small').textContent = name;
   panel.querySelector('.back').hidden = history.length < 2;
-  panel.querySelector('.unlock').hidden = !!village || local || !!key;
+  panel.querySelector('.unlock').hidden = !!village || !!key;
   panel.querySelector('.lock').hidden = !!village || !key;
   if (!background) {
     previous = undefined;
     body.replaceChildren();
     panel.scrollTop = 0;
     followStatus.textContent = '';
-    if (!village && !local && !key) {
+    if (!village && !key) {
       controller = undefined;
       return;
     }
@@ -73,7 +72,7 @@ async function load(background = false) {
     else {
       const response = await fetch(
         '/read/' + encodeURIComponent(name) + '/' + kind + '/' + ref + '/' + page,
-        { headers: key ? { Authorization: 'Bearer ' + key } : { 'X-Olympus-Reader': 'local' }, signal },
+        { headers: { Authorization: 'Bearer ' + key }, signal },
       );
       if (signal.aborted) return;
       if (response.status === 403) {
@@ -81,7 +80,6 @@ async function load(background = false) {
         body.replaceChildren();
         followStatus.textContent = '';
         panel.querySelector('.lock').hidden = true;
-        local = false;
         key = '';
         panel.querySelector('.unlock').hidden = false;
         return;
@@ -147,8 +145,25 @@ async function load(background = false) {
     if (!signal.aborted) controller = undefined;
   }
 }
-export function browse(name, kind, ref, demo, macReader = false) {
-  local = macReader;
+export async function login(ticket) {
+  if (!/^[a-f0-9]{64}$/.test(ticket)) return false;
+  try {
+    const res = await fetch('/login', {
+      method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer ' + ticket },
+    });
+    if (!res.ok) return false;
+    const token = await res.text();
+    if (!/^[a-f0-9]{64}$/.test(token)) return false;
+    key = token;
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function browse(name, kind, ref, demo, linkOnly = false) {
+  keyInput.hidden = linkOnly;
+  panel.querySelector('.key-help').hidden = linkOnly;
+  panel.querySelector('.link-help').hidden = !linkOnly;
   village = demo;
   history = [];
   panel.showModal();

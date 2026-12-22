@@ -1,17 +1,14 @@
 package observatory
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"io"
-	"net"
+	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -64,36 +61,36 @@ func validBearer(value, secret string) bool {
 	return subtle.ConstantTimeCompare([]byte(value), []byte("Bearer "+secret)) == 1
 }
 
-func sameLogin(ctx context.Context, local, remote net.Addr) bool {
-	return verifyLoginSocket(ctx, local, remote, exec.CommandContext)
+func randomToken() string {
+	var b [32]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
-func verifyLoginSocket(ctx context.Context, local, remote net.Addr, command func(context.Context, string, ...string) *exec.Cmd) bool {
-	server, okServer := local.(*net.TCPAddr)
-	client, okClient := remote.(*net.TCPAddr)
-	if !okServer || !okClient || server.IP.String() != "127.0.0.1" || client.IP.String() != "127.0.0.1" || server.Port <= 0 || client.Port <= 0 {
-		return false
+func (s *Server) readerEnabled() bool {
+	return s.secret != "" || (s.config.Login && !s.config.Demo)
+}
+
+func (s *Server) authorized(auth string) bool {
+	if s.secret != "" && validBearer(auth, s.secret) {
+		return true
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	cmd := command(ctx, "/usr/sbin/lsof", "-nP", "-a", "-u", strconv.Itoa(os.Getuid()), "-iTCP:"+strconv.Itoa(server.Port), "-sTCP:ESTABLISHED", "-Fn")
-	pipe, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return false
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.session != "" && time.Now().Before(s.sessionUntil) && validBearer(auth, s.session)
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auth := r.Header.Values("Authorization")
+	if !exactHeader(r, "Sec-Fetch-Site", "same-origin") || !exactHeader(r, "Origin", "http://"+r.Host) || len(auth) != 1 || s.ticket == "" || !time.Now().Before(s.ticketUntil) || !validBearer(auth[0], s.ticket) {
+		w.WriteHeader(http.StatusForbidden)
+		return
 	}
-	const limit = 1024 * 1024
-	output, readErr := io.ReadAll(io.LimitReader(pipe, limit+1))
-	if readErr != nil || len(output) > limit {
-		cancel()
-	}
-	if cmd.Wait() != nil || ctx.Err() != nil || readErr != nil || len(output) > limit {
-		return false
-	}
-	expected := "n" + client.String() + "->" + server.String()
-	for _, line := range strings.Split(string(output), "\n") {
-		if line == expected {
-			return true
-		}
-	}
-	return false
+	s.ticket = ""
+	s.session = randomToken()
+	s.sessionUntil = time.Now().Add(8 * time.Hour)
+	w.Header().Set("Content-Type", "text/plain")
+	io.WriteString(w, s.session)
 }

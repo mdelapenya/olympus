@@ -94,12 +94,19 @@ Select Browse conversations on an island or select a runtime event.
 Choose the key file in the local viewer. Lock or reload to clear the in-memory
 key. To rotate it, restart with a fresh key path.
 
-On macOS, set `OLYMPUS_MAC_READER=1` alongside the key file to allow
-same-login access. This trusts all local processes running under the
-server account. The server checks the client socket owner with
-`/usr/sbin/lsof` on each read and still requires a same-origin request.
-If verification fails, the key picker remains available. Disable the
-option and restart to require the key on this Mac again.
+For a one-time login without a key file, run the server in a private terminal.
+
+```sh
+olympus observatory serve --mapping /path/to/observatory.local.json --login
+```
+
+Open the private link within five minutes. Anyone with the unused link can
+read private activity, so keep it out of shared logs. The browser removes
+the fragment and exchanges it once for an eight-hour session held in tab
+memory. Lock or reload to forget it. Restart the server to revoke it or
+issue a fresh link. The existing key file can also be enabled as a fallback.
+This replaces the macOS same-login option. The listener remains restricted
+to loopback. For a trusted local forward use the same local port.
 
 The archive lists project conversations beyond the sampled feed, newest
 first in pages of 20. A session opens its conversation, which can span
