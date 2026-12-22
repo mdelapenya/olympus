@@ -1,41 +1,45 @@
-// Fictional village. No network, runtime database or live roster.
+// The first field selects the island in the sprite sheet, left to right, top row first.
 const village = [
   [
-    'Selene',
-    'Keeper of the night watch',
-    'Moon terrace',
+    0,
+    'Astreo',
+    'God of dusk and stars',
+    'Star observatory',
     'Brass sight',
-    'Trimmed the beacon wicks',
-    'The western beacon vanished. Was that cloud or smoke?',
-    'Cloud. I could see the lighthouse again before the water clock emptied.',
-    'Mark the safe channel with two lamps.',
-    'Both lamps are burning. The fishing boats have turned for home.',
+    'Charted the evening star',
+    'The fishing boats are late. Which light will guide them past the reef?',
+    'Look west. The first star hangs above the gap in the cliffs.',
+    'Light the beacon when the star touches the ridge.',
+    'Three sails just slipped through the gap.',
   ],
   [
-    'Asteria',
-    'Keeper of the shrine',
-    'Laurel court',
-    'Offering bowl',
-    'Counted the garlands',
-    'The procession reaches us at dusk. Have we enough laurel?',
-    'Enough for the doorposts, if the dancers wear olive leaves.',
-    'Take the spare wreaths to the fountain.',
-    'The children have woven ribbons through them.',
+    1,
+    'Atenea',
+    'Goddess of wisdom',
+    'Temple of counsel',
+    'Parchment scroll',
+    'Drew a plan for the aqueduct',
+    'Both hillsides need the spring. Which one should drink first?',
+    'Neither. See where the channel forks on my scroll? Put a stone there to split the stream.',
+    'Float an olive leaf down each branch.',
+    'Both leaves reached the fields before the bell.',
   ],
   [
-    'Urania',
-    'Village scribe',
-    'Hall of accounts',
-    'Wax tablet',
-    'Sealed the grain tally',
-    'Why are there two marks beside the widow’s barley?',
-    'One is her share. The other belongs to her sister across the ridge.',
-    'Compare the seals before the grain is divided.',
-    'The dolphin seal belongs to the sister. Both shares are set aside.',
+    2,
+    'Hermes',
+    'Messenger of the gods',
+    'Hall of maps',
+    'Bronze globe',
+    'Traced a route to Naxos',
+    'How can the olive merchant reach the ship before it sails?',
+    'The market road is packed. Follow the old salt track behind the library.',
+    'Take my winged sandals and mark the turn with a white stone.',
+    'The merchant is aboard. How do I get these sandals to stop?',
   ],
   [
-    'Orion',
-    'Bronzesmith',
+    3,
+    'Hefesto',
+    'God of the forge',
     'Forge by the spring',
     'Bronze tongs',
     'Quenched a hinge',
@@ -45,26 +49,28 @@ const village = [
     'It swings at a touch. Even the smallest shepherd can open it.',
   ],
   [
-    'Vega',
-    'Lyre player',
+    4,
+    'Erato',
+    'Muse of love poetry',
     'Hillside theatre',
-    'Seven-string lyre',
-    'Rehearsed the chorus',
-    'The last row cannot hear the flutes. Where shall we stand?',
-    'By the stone steps. The wall there sends the sound uphill.',
-    'Listen from the highest bench during the refrain.',
-    'Every word carried. The swallows joined in at the end.',
+    'Golden lyre',
+    'Composed a wedding song',
+    'The bride wants a song about the day they met. What rhymes with figs?',
+    'Sing the first line to me. A pause can do more than a rhyme.',
+    'Ask the groom to sing the last verse from the highest bench.',
+    'He forgot the words, but she sang them back to him.',
   ],
   [
-    'Damon',
-    'Potter',
-    'Red clay workshop',
-    'Potter’s wheel',
-    'Stamped the amphorae',
-    'Will the oil jars be ready for the ship?',
-    'The clay is dry, but a fast fire will split the handles.',
-    'Check the kiln mouth and bring a test shard.',
-    'The shard rang like a bell. We can unload at sunrise.',
+    5,
+    'Zeus',
+    'God of thunder',
+    'Throne of Olympus',
+    'Thunderbolt',
+    'Called rain over the ridge',
+    'The cistern is empty. Can you spare a cloud for the village?',
+    'One small cloud. The threshing floor must stay dry until the grain is in.',
+    'Ring the bronze bell when the last sack is indoors.',
+    'The bell rang, the sky cracked, and now the cistern is singing.',
   ],
 ];
 const occasions = [
@@ -125,7 +131,7 @@ export const villageLabels = {
   git: 'Records',
 };
 export function createVillage(start = Date.now()) {
-  const agents = village.map(([name, source, place], art) => ({
+  const agents = village.map(([art, name, source, place]) => ({
     name,
     source,
     place,
@@ -138,9 +144,9 @@ export function createVillage(start = Date.now()) {
   const phases = ['session', 'turn', 'subagent', 'tool', 'subagent', 'git'];
   let seq = 0;
   function story(index, round) {
-    const [name, role, place, tool, record, question, answer, task, result] = village[index];
+    const [, name, role, place, tool, record, question, answer, task, result] = village[index];
     const [occasion, problem, solution] = occasions[round % occasions.length];
-    const neighbor = village[(index + 1 + (round % 5)) % village.length][0];
+    const neighbor = agents[(index + 1 + (round % (agents.length - 1))) % agents.length].name;
     const helper = helpers[(index + round) % helpers.length];
     const title = occasion + ' · ' + place;
     const ref = round + 1;
@@ -200,7 +206,7 @@ export function createVillage(start = Date.now()) {
       phase = cycle % phases.length,
       round = Math.floor(cycle / phases.length);
     const index = seq % village.length,
-      name = village[index][0];
+      name = agents[index].name;
     const kind = story(index, round)[phase];
     events.unshift({ id: ++seq, name, at, kind, group: phases[phase], ref: round + 1 });
     if (events.length > 360) events.pop();

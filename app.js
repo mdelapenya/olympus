@@ -1,5 +1,5 @@
-import { browse, follow } from './browse.js?v=c4be11808721b42a';
-import { createVillage, villageLabels } from './demo.js?v=c4be11808721b42a';
+import { browse, follow } from './browse.js?v=0ffd62eca79e6211';
+import { createVillage, villageLabels } from './demo.js?v=0ffd62eca79e6211';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 const $ = (selector) => document.querySelector(selector);
 const panel = $('dialog');
@@ -69,7 +69,7 @@ function render() {
   const { agents, problem, events } = snapshot;
   $('#notice').textContent = problem || (!agents.length ? 'Waiting for the first enrollment' : '');
   $('#count').textContent =
-    agents.length + (village ? ' villager' : ' agent') + (agents.length === 1 ? '' : 's');
+    agents.length + (village ? ' deities' : agents.length === 1 ? ' agent' : ' agents');
   for (const [name, card] of cards) {
     if (!agents.some((a) => a.name === name)) {
       card.remove();
