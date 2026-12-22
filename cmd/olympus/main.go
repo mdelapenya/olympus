@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/mdelapenya/olympus/internal/factory"
+	"github.com/mdelapenya/olympus/internal/slacklisten"
 	"github.com/mdelapenya/olympus/internal/slackpost"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
 	"github.com/mdelapenya/olympus/internal/teamwatch"
@@ -18,7 +19,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(termination, os.Interrupt)
 	args := os.Args[1:]
 	var code int
-	if len(args) > 1 && args[0] == "slack" && args[1] == "post" {
+	if len(args) > 1 && args[0] == "slack" && args[1] == "listen" {
+		code = slacklisten.Run(ctx, args[2:], os.Stdout, os.Stderr, slacklisten.Dependencies{})
+	} else if len(args) > 1 && args[0] == "slack" && args[1] == "post" {
 		code = slackpost.Run(ctx, args[2:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 	} else if len(args) > 1 && args[0] == "team" && args[1] == "watch" {
 		code = teamwatch.Run(ctx, args[2:], os.Stdout, os.Stderr, teamwatch.Dependencies{})

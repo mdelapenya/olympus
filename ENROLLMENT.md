@@ -308,7 +308,8 @@ bot's identity with the app installed in Slack before posting. The same
 listener can be run on the host instead:
 
 ```sh
-node --env-file=/private/path/slack.env kits/slack-socket-mode/slack-listen.mjs 300 CEXAMPLE
+set -a; . /private/path/slack.env; set +a # Only source a trusted shell-compatible file.
+olympus slack listen 300 CEXAMPLE
 ```
 
 To send a handoff as the enrolled bot, run the post tool from the sandbox with

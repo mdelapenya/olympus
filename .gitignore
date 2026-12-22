@@ -10,3 +10,5 @@ node_modules/
 /dist/olympus/
 /kits/team-context/olympus-agent
 /kits/team-context/.agent-build.*/
+/kits/slack-socket-mode/olympus-agent
+/kits/slack-socket-mode/.agent-build.*/

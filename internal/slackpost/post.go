@@ -14,9 +14,10 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+
+	"github.com/mdelapenya/olympus/internal/slackwire"
 )
 
-var channelRE = regexp.MustCompile(`^[CG][A-Z0-9]+$`)
 var tsRE = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 
 type Dependencies struct {
@@ -26,7 +27,7 @@ type Dependencies struct {
 }
 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, d Dependencies) int {
-	if len(args) < 1 || !channelRE.MatchString(args[0]) || (len(args) > 1 && args[1] != "" && !tsRE.MatchString(args[1])) || d.Token == "" {
+	if len(args) < 1 || !slackwire.ValidChannel(args[0]) || (len(args) > 1 && args[1] != "" && !tsRE.MatchString(args[1])) || d.Token == "" {
 		fmt.Fprintln(errOut, "usage: SLACK_BOT_TOKEN=… olympus slack post CHANNEL-ID [THREAD-TS] < message.txt")
 		return 2
 	}
@@ -59,11 +60,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	}
 	req.Header.Set("Authorization", "Bearer "+d.Token)
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{}
-	if d.Client != nil {
-		client = *d.Client
-	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	client := slackwire.Client(d.Client)
 	if ctx.Err() != nil {
 		return fail()
 	}
@@ -76,7 +73,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		OK bool   `json:"ok"`
 		TS string `json:"ts"`
 	}
-	response, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	response, readErr := slackwire.ReadResponse(resp.Body, 1<<20)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || readErr != nil || json.Unmarshal(response, &result) != nil || !result.OK || !tsRE.MatchString(result.TS) {
 		return fail()
 	}

@@ -33,3 +33,8 @@ sbx env create --force --skip-host-commands "$template"
 sbx exec "$name" -- /usr/share/sandbox/kit/team-context/olympus-agent team context /workspace/factory-team engineer "$name" > "$root/context"
 grep -q '^# Factory context$' "$root/context"
 sbx exec "$name" -- sh -c 'test "$FACTORY_ROLE" = engineer && test "$FACTORY_SLACK_CHANNEL" = CEXAMPLE && gh --version >/dev/null'
+sbx exec "$name" -- sh -c '
+  status=0
+  /usr/share/sandbox/kit/slack-socket-mode/olympus-agent slack-listen 0 CEXAMPLE || status=$?
+  test "$status" -eq 2
+'
