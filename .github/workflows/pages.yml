@@ -1,0 +1,59 @@
+name: Publish Observatory demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'observatory/web/**'
+      - 'scripts/build-observatory-demo.mjs'
+      - 'package.json'
+      - 'observatory/export*.go'
+      - 'observatory/testdata/export/**'
+      - 'observatory/cli.go'
+      - 'observatory/server.go'
+      - 'cmd/olympus/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'scripts/publish-observatory-demo.sh'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: sh scripts/publish-observatory-demo.test.sh
+
+  publish:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: observatory-gh-pages
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: refs/heads/main
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: hashFiles('go.mod') != ''
+        with:
+          go-version-file: go.mod
+      - run: npm run build:demo
+      - run: GITHUB_SHA="$(git rev-parse HEAD)" sh scripts/publish-observatory-demo.sh dist/olympus
+        env:
+          GH_TOKEN: ${{ github.token }}
