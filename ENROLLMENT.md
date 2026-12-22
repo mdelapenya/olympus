@@ -204,7 +204,7 @@ Generate a permission profile to use when creating the app in your GitHub
 organization's settings.
 
 ```sh
-node scripts/manifest.mjs github example-factory-builder https://example.com/factory
+olympus manifest github example-factory-builder https://example.com/factory
 ```
 
 In **Organization settings → Developer settings → GitHub Apps**, create a
@@ -243,7 +243,7 @@ and [scoping installation tokens](https://docs.github.com/en/apps/creating-githu
 ### 2. Register a Slack App
 
 ```sh
-node scripts/manifest.mjs slack example-builder
+olympus manifest slack example-builder
 ```
 
 Paste the generated JSON into [Slack's Create from a manifest flow](https://api.slack.com/apps).

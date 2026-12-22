@@ -21,6 +21,8 @@ func main() {
 		code = slackpost.Run(ctx, args[2:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 	} else if len(args) > 0 && args[0] == "team" {
 		code = teamcontext.RunTeam(ctx, "olympus", args[1:], os.Stdout, os.Stderr, teamcontext.Dependencies{})
+	} else if len(args) > 0 && args[0] == "manifest" {
+		code = factory.RunManifest(args[1:], os.Stdout, os.Stderr)
 	} else if len(args) > 0 && args[0] == "factory-github-provider" {
 		code = factory.RunGitHubProvider(ctx, args[1:], os.Stdout, os.Stderr)
 	} else if len(args) > 0 && args[0] == "factory" {
