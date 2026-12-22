@@ -97,6 +97,13 @@ func (s Service) Verify(ctx context.Context, directory, name string) error {
 	if err := s.verifySandboxID(ctx, name, verifyString(record, "sandboxId")); err != nil {
 		return err
 	}
+	if err := s.verifyGitHub(ctx, name, app, repo); err != nil {
+		return err
+	}
+	return s.verifySlack(ctx, name, settings, bot)
+}
+
+func (s Service) verifyGitHub(ctx context.Context, name, app, repo string) error {
 	const execFailure = "sbx exec failed. Check ENROLLMENT.md for recovery."
 	if _, err := s.runSandbox(ctx, execFailure, "exec", name, "--", "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", app); err != nil {
 		return err
@@ -104,6 +111,10 @@ func (s Service) Verify(ctx context.Context, directory, name string) error {
 	if _, err := s.runSandbox(ctx, execFailure, "exec", name, "--", "gh", "api", "repos/"+repo, "--silent"); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (s Service) verifySlack(ctx context.Context, name string, settings verifySettings, bot string) error {
 	env, err := s.slackEnv(ctx, name)
 	if err != nil {
 		return err
@@ -139,27 +150,35 @@ func (s Service) runSandbox(ctx context.Context, failure string, args ...string)
 }
 
 func (s Service) verifySandboxID(ctx context.Context, name, expected string) error {
-	out, err := s.runSandbox(ctx, "sbx ls failed. Check ENROLLMENT.md for recovery.", "ls", "--format", "json")
+	id, err := s.enrollmentSandbox(ctx, name)
 	if err != nil {
 		return err
 	}
+	if id == "" || id != expected {
+		return errors.New("The enrolled sandbox is missing or has been replaced.")
+	}
+	return nil
+}
+
+func (s Service) enrollmentSandbox(ctx context.Context, name string) (string, error) {
+	out, err := s.runSandbox(ctx, "sbx ls failed. Check ENROLLMENT.md for recovery.", "ls", "--format", "json")
+	if err != nil {
+		return "", err
+	}
 	var inventory []map[string]json.RawMessage
 	if json.Unmarshal(out, &inventory) != nil || inventory == nil {
-		return errors.New("Could not read the local sandbox inventory.")
+		return "", errors.New("Could not read the local sandbox inventory.")
 	}
 	for _, entry := range inventory {
 		if verifyString(entry, "name") == name {
 			id := verifyString(entry, "id")
 			if id == "" {
-				return errors.New("Could not identify the sandbox.")
+				return "", errors.New("Could not identify the sandbox.")
 			}
-			if id == expected {
-				return nil
-			}
-			break
+			return id, nil
 		}
 	}
-	return errors.New("The enrolled sandbox is missing or has been replaced.")
+	return "", nil
 }
 
 func (s Service) slackEnv(ctx context.Context, name string) ([]string, error) {

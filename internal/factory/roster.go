@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,6 +28,8 @@ var (
 type Service struct {
 	FactoryRoot string
 	Runner      Runner
+	HTTPClient  *http.Client
+	Clock       func() time.Time
 }
 
 func canonicalPath(path string) (string, error) {

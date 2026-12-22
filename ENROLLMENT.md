@@ -140,6 +140,20 @@ to check the scoped Slack bindings. It reports missing `curl` or `jq`
 separately from failed Slack verification. Existing GitHub credential providers
 still use their enrolled implementation, which can require Node.js.
 
+Use `olympus factory onboard TEAM NAME --repo REPO --workspace CHECKOUT`
+to generate the registration links and Slack manifest. Add the same
+`--apply` options shown above to enroll with Olympus. Apply copies the
+host executable into the private credential directory so credential refresh
+can use a stable path independently of where you installed Olympus. The
+enrollment checks use the sandbox's shell tools, including Git, `curl` and
+`jq`. The kit's existing context-rendering command still uses Node.js.
+
+When Olympus resumes a compatible journal with a Node provider, it stages
+the native provider alongside the existing provider and binds the sandbox
+to the new launcher. The private key and configuration must match the
+recorded provider. Already published enrollments keep their existing
+provider until an operator changes the binding.
+
 The kit exposes the pinned team instructions through `factory-context.mjs`.
 Record who can authorize work in the team norms and choose a receiving session
 for each app before arming the PR watch or Slack listener.
@@ -151,6 +165,8 @@ replaced or creation finished before its ID was recorded, inspect it with
 `sbx inspect` and reconcile it before continuing. For an interrupted provider
 installation, inspect the private enrollment directory before retrying.
 Keep the journal, PEM and Slack token files outside all mounted checkouts.
+Olympus checks filesystem identity for credential paths and their ancestors,
+including alternate capitalization on case-insensitive volumes.
 
 For ongoing operation, run `verify` after credential rotation or policy
 changes. Use the [revocation procedure](SECURITY.md) for offboarding and

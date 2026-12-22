@@ -15,7 +15,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(termination, os.Interrupt)
 	args := os.Args[1:]
 	var code int
-	if len(args) > 0 && args[0] == "factory" {
+	if len(args) > 0 && args[0] == "factory-github-provider" {
+		code = factory.RunGitHubProvider(ctx, args[1:], os.Stdout, os.Stderr)
+	} else if len(args) > 0 && args[0] == "factory" {
 		// During attach, the terminal delivers Ctrl+C directly to the foreground child.
 		code = factory.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, factory.Deps{AttachContext: termination})
 	} else {
