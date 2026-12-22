@@ -3,6 +3,7 @@ package factory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -115,5 +116,37 @@ func TestProvisionSlackGuidedPendingAndSuccessfulSave(t *testing.T) {
 	plan.SlackWorkspace = "T999"
 	if _, err := s.ProvisionSlack(ctx, plan, credentials, ""); err == nil {
 		t.Fatal("accepted state for another workspace")
+	}
+}
+
+func TestProvisionSlackLostResponseRequiresReconciliation(t *testing.T) {
+	team, workspace, deps := onboardFixture(t)
+	credentials := filepath.Join(filepath.Dir(team), "credentials")
+	if err := os.Mkdir(credentials, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(credentials, "config.token")
+	if err := os.WriteFile(config, []byte("fixture-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(credentials, "builder-apps", "slack.pending.json")
+	calls := 0
+	deps.HTTPClient = &http.Client{Transport: onboardTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		var marker SlackRegistration
+		data, err := readEnrollmentFile(pending, true)
+		if err != nil || json.Unmarshal(data, &marker) != nil ||
+			marker != (SlackRegistration{Workspace: "T123", Repository: "example/service"}) {
+			t.Fatal("invalid pending marker before request")
+		}
+		return nil, errors.New("fixture response lost")
+	})}
+	args := []string{"provision-slack", team, "builder", "--repo=service", "--workspace", workspace,
+		"--credentials-dir", credentials, "--config-token-file", config}
+	const reconcile = "factory: Slack app creation did not finish. Reconcile slack.pending.json with the workspace app list before retrying.\n"
+	runCLI(t, deps, args, 1, "", reconcile)
+	runCLI(t, deps, args, 1, "", reconcile)
+	if calls != 1 {
+		t.Fatalf("made %d requests following an uncertain Slack registration", calls)
 	}
 }

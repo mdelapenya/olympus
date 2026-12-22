@@ -73,3 +73,21 @@ test('reader follows only the visible island, respects history and stops when lo
   sample(6);
   assert.equal(requests.length, 6);
 });
+
+test('village history starts full, advances, and leads to nested errands', async () => {
+  const { createVillage } = await import('../observatory/web/demo.js');
+  const village = createVillage(100000000);
+  const { agents, events } = village.snapshot();
+  assert.equal(agents.length, 6);
+  assert.equal(events.length, 360);
+  for (const event of events) assert.ok(village.read(event.name, event.group, event.ref, 0).rows.length);
+  const errand = events.find((e) => e.group === 'subagent');
+  const step = village
+    .read(errand.name, errand.group, errand.ref, 0)
+    .rows.find((r) => r.kind === 'children');
+  assert.ok(village.read(errand.name, step.kind, step.ref, 0).rows.length);
+  const before = events[0].id;
+  village.advance(100004000);
+  assert.equal(village.snapshot().events[0].id, before + 1);
+  assert.equal(events.length, 360);
+});

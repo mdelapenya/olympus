@@ -191,3 +191,60 @@ func TestServerEmptySoulReturnsNotFound(t *testing.T) {
 		t.Fatalf("empty soul returned %d, want %d", res.Code, http.StatusNotFound)
 	}
 }
+
+func TestServerPrivateProfileDelivery(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(root, "team", "agent")
+	if err := os.MkdirAll(alias, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const soul = "# private-marker\n<script>alert(1)</script>"
+	if err := os.WriteFile(filepath.Join(alias, "soul.md"), []byte(soul), 0600); err != nil {
+		t.Fatal(err)
+	}
+	png := "\x89PNG\r\n\x1a\n"
+	if err := os.WriteFile(filepath.Join(alias, "portrait.png"), []byte(png), 0600); err != nil {
+		t.Fatal(err)
+	}
+	listener := httptest.NewUnstartedServer(nil)
+	defer listener.Close()
+	port := listener.Listener.Addr().(*net.TCPAddr).Port
+	s, err := NewServer(ServerConfig{ProfilesRoot: root}, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Publish(Snapshot{Agents: []View{{Name: "Agent"}}})
+	listener.Config.Handler = s
+	listener.Start()
+	for _, tc := range []struct {
+		path, site, mime, body string
+		code                   int
+	}{
+		{"/soul/Agent", "same-origin", "text/plain; charset=utf-8", soul, 200},
+		{"/portrait/Agent", "same-origin", "image/png", png, 200},
+		{"/soul/agent", "same-origin", "", "", 404},
+		{"/soul/Other", "same-origin", "", "", 404},
+		{"/portrait/Agent", "", "", "", 404},
+		{"/read/Agent/threads/0/0", "same-origin", "", "", 403},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Host = "127.0.0.1:" + s.port
+		req.Header.Set("Sec-Fetch-Site", tc.site)
+		res := httptest.NewRecorder()
+		s.ServeHTTP(res, req)
+		if res.Code != tc.code || res.Header().Get("Content-Type") != tc.mime || res.Body.String() != tc.body {
+			t.Errorf("%s returned status %d and MIME %q", tc.path, res.Code, res.Header().Get("Content-Type"))
+		}
+	}
+	client := listener.Client()
+	client.Timeout = 2 * time.Second
+	stream, err := client.Get(listener.URL + "/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	line, err := bufio.NewReader(stream.Body).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, `data: {"agents":[{"name":"Agent"`) || strings.Contains(line, "private-marker") {
+		t.Fatalf("unexpected public event: %q, %v", line, err)
+	}
+}

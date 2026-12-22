@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n  provision-slack TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR --config-token-file FILE [--github-app SLUG]\n  provision TEAM NAME --env-file FILE\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n  provision-slack TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR --config-token-file FILE [--github-app SLUG]\n  provision TEAM NAME --env-file FILE\n  install-github-provider CONFIG KEY DESTINATION\n  bind-slack SANDBOX APP_TOKEN_FILE BOT_TOKEN_FILE\n  sandbox-template TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--runtime codex|claude] [--github-app SLUG]\n"
 
 type Deps struct {
 	AttachContext         context.Context
@@ -51,7 +51,21 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if args[0] == "doctor" {
 		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
-	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" && args[0] != "setup" && args[0] != "onboard" && args[0] != "provision-github" && args[0] != "provision-slack" && args[0] != "provision" {
+	switch args[0] {
+	case "install-github-provider":
+		paths, err := factoryPositionals(args[1:], 3)
+		if err != nil {
+			return err
+		}
+		return installManualProvider(paths, stdout)
+	case "bind-slack":
+		paths, err := factoryPositionals(args[1:], 3)
+		if err != nil {
+			return err
+		}
+		return (Service{Runner: deps.Runner}).bindManualSlack(ctx, paths[0], paths[1:])
+	}
+	if args[0] != "sandbox-template" && args[0] != "roster" && args[0] != "verify" && args[0] != "run" && args[0] != "setup" && args[0] != "onboard" && args[0] != "provision-github" && args[0] != "provision-slack" && args[0] != "provision" {
 		return errors.New("Unknown command. See factory --help.")
 	}
 	count := 1
@@ -65,6 +79,10 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var err error
 	if args[0] == "onboard" {
 		positionals, onboardValues, apply, err = parseOnboard(args[1:])
+	} else if args[0] == "sandbox-template" {
+		required := []string{"--repo", "--workspace", "--credentials-dir"}
+		options := []string{"--repo", "--workspace", "--credentials-dir", "--role", "--runtime", "--github-app"}
+		positionals, onboardValues, _, err = parseFactoryOptions(args[1:], options, false, required)
 	} else if args[0] == "provision-github" || args[0] == "provision-slack" {
 		positionals, onboardValues, _, err = parseEnrollmentOptions(args[1:], false, args[0] == "provision-slack")
 	} else if args[0] == "provision" {
@@ -86,6 +104,18 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	service := Service{FactoryRoot: root, Runner: deps.Runner, HTTPClient: deps.HTTPClient, Clock: deps.Clock, GitHubListen: deps.GitHubListen, GitHubApprovalTimeout: deps.GitHubApprovalTimeout}
+	if args[0] == "sandbox-template" {
+		values := onboardValues
+		plan, err := service.Plan(ctx, positionals[0], positionals[1], PlanInput{Repo: values["--repo"], Workspace: values["--workspace"], Runtime: values["--runtime"], Role: values["--role"], App: values["--github-app"]})
+		if err != nil {
+			return err
+		}
+		path, err := WriteSandboxEnvironment(plan, values["--credentials-dir"])
+		if err != nil {
+			return err
+		}
+		return writeOutput(stdout, path+"\n")
+	}
 	if args[0] == "provision" {
 		return service.Provision(ctx, positionals[0], positionals[1], onboardValues["--env-file"], stdout)
 	}
@@ -186,9 +216,9 @@ func discoverFactoryRoot() (string, error) {
 	}
 	for _, start := range []string{executable, working} {
 		for dir := start; dir != ""; dir = filepath.Dir(dir) {
-			script, scriptErr := os.Stat(filepath.Join(dir, "scripts", "factory.mjs"))
+			source, sourceErr := os.Stat(filepath.Join(dir, "cmd", "olympus", "main.go"))
 			profile, profileErr := os.Stat(filepath.Join(dir, "github", "examples", "provider.json"))
-			if scriptErr == nil && profileErr == nil && script.Mode().IsRegular() && profile.Mode().IsRegular() {
+			if sourceErr == nil && profileErr == nil && source.Mode().IsRegular() && profile.Mode().IsRegular() {
 				return dir, nil
 			}
 			if filepath.Dir(dir) == dir {

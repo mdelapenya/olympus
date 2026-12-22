@@ -65,6 +65,10 @@ func validBearer(value, secret string) bool {
 }
 
 func sameLogin(ctx context.Context, local, remote net.Addr) bool {
+	return verifyLoginSocket(ctx, local, remote, exec.CommandContext)
+}
+
+func verifyLoginSocket(ctx context.Context, local, remote net.Addr, command func(context.Context, string, ...string) *exec.Cmd) bool {
 	server, okServer := local.(*net.TCPAddr)
 	client, okClient := remote.(*net.TCPAddr)
 	if !okServer || !okClient || server.IP.String() != "127.0.0.1" || client.IP.String() != "127.0.0.1" || server.Port <= 0 || client.Port <= 0 {
@@ -72,7 +76,7 @@ func sameLogin(ctx context.Context, local, remote net.Addr) bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-u", strconv.Itoa(os.Getuid()), "-iTCP:"+strconv.Itoa(server.Port), "-sTCP:ESTABLISHED", "-Fn")
+	cmd := command(ctx, "/usr/sbin/lsof", "-nP", "-a", "-u", strconv.Itoa(os.Getuid()), "-iTCP:"+strconv.Itoa(server.Port), "-sTCP:ESTABLISHED", "-Fn")
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
 		return false
@@ -82,7 +86,7 @@ func sameLogin(ctx context.Context, local, remote net.Addr) bool {
 	if readErr != nil || len(output) > limit {
 		cancel()
 	}
-	if cmd.Wait() != nil || ctx.Err() != nil {
+	if cmd.Wait() != nil || ctx.Err() != nil || readErr != nil || len(output) > limit {
 		return false
 	}
 	expected := "n" + client.String() + "->" + server.String()

@@ -42,6 +42,16 @@ func TestProvisionCLI(t *testing.T) {
 	runCLI(t, Deps{}, []string{"provision", "team", "builder", "--env-file="}, 1, "", "factory: Missing options --env-file\n")
 	runCLI(t, Deps{}, []string{"provision", "team", "builder", "--apply"}, 1, "", "factory: "+unknownOption("--apply").Error()+"\n")
 	runCLI(t, Deps{}, []string{"provision", "--", "team", "builder", "--env-file=file"}, 1, "", "factory: See factory --help for the positional arguments.\n")
+	unconfigured, _, unconfiguredDeps, _ := setupFixture(t)
+	runtimeFile := filepath.Join(filepath.Dir(unconfigured), "empty-runtime.env")
+	if err := os.WriteFile(runtimeFile, []byte("FACTORY_RUNTIME=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, unconfiguredDeps, []string{"provision", unconfigured, "builder", "--env-file", runtimeFile}, 1, "",
+		"factory: Choose a coding agent in the env file: FACTORY_RUNTIME=codex or FACTORY_RUNTIME=claude.\n")
+	if _, err := os.Stat(filepath.Join(unconfigured, "factory.json")); !os.IsNotExist(err) {
+		t.Fatal("missing runtime must leave team configuration unwritten")
+	}
 	team, workspace, deps := onboardFixture(t)
 	file := filepath.Join(team, "enrollment.env")
 	env := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_ORG=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE=%q\nFACTORY_CREDENTIALS_DIR=/unused\nFACTORY_SLACK_WORKSPACE=T123\n", workspace)

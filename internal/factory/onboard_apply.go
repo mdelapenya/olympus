@@ -221,11 +221,8 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 		if err = s.verifyGitHub(ctx, p.Name, p.GitHubApp, p.Repository); err != nil {
 			return err
 		}
-		for i, key := range []string{"SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"} {
-			if err = s.enrollmentCommand(ctx, ExecOptions{Stdin: bytes.NewReader(data[i+1]), Failure: "Slack credential binding failed. Check ENROLLMENT.md for recovery."},
-				"secret", "set-custom", "--sandbox", p.Name, "--host", "slack.com", "--header", "Authorization", "--env", key, "--value-stdin"); err != nil {
-				return err
-			}
+		if err = s.bindSlackTokens(ctx, p.Name, data[1], data[2]); err != nil {
+			return err
 		}
 		if err = s.verifySlack(ctx, p.Name, settings, botUser); err != nil {
 			return err
@@ -249,6 +246,17 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 	return record, err
 }
 
+func (s Service) bindSlackTokens(ctx context.Context, sandbox string, app, bot []byte) error {
+	for i, token := range [][]byte{app, bot} {
+		key := [2]string{"SLACK_APP_TOKEN", "SLACK_BOT_TOKEN"}[i]
+		if err := s.enrollmentCommand(ctx, ExecOptions{Stdin: bytes.NewReader(token), Failure: "Slack credential binding failed. Check ENROLLMENT.md for recovery."},
+			"secret", "set-custom", "--sandbox", sandbox, "--host", "slack.com", "--header", "Authorization", "--env", key, "--value-stdin"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s Service) enrollmentCommand(ctx context.Context, options ExecOptions, args ...string) error {
 	runner := s.Runner
 	if runner == nil {
@@ -261,10 +269,10 @@ func (s Service) enrollmentCommand(ctx context.Context, options ExecOptions, arg
 }
 
 func installNativeProvider(state string, config GitHubConfig, key []byte, mounts []string) (string, error) {
-	return installProviderDirectory(filepath.Join(state, "github"), config, key, true, mounts)
+	return installProviderDirectory(filepath.Join(state, "github"), config, key, true, false, mounts)
 }
 
-func installProviderDirectory(dir string, config GitHubConfig, key []byte, allowLegacy bool, mounts []string) (string, error) {
+func installProviderDirectory(dir string, config GitHubConfig, key []byte, allowLegacy, exclusive bool, mounts []string) (string, error) {
 	provider := filepath.Join(dir, "provider")
 	fail := errors.New("Provider setup failed. Use private input files and a new private destination outside sandbox mounts.")
 	for _, path := range []string{dir, provider, filepath.Join(dir, "config.json"), filepath.Join(dir, "app.pem"), filepath.Join(dir, "olympus"), filepath.Join(dir, "provider.mjs")} {
@@ -274,7 +282,7 @@ func installProviderDirectory(dir string, config GitHubConfig, key []byte, allow
 	}
 	existing, err := os.Lstat(dir)
 	if err == nil {
-		if !existing.IsDir() || !ownedPrivate(existing) {
+		if exclusive || !existing.IsDir() || !ownedPrivate(existing) {
 			return "", fail
 		}
 		if info, err := os.Lstat(provider); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o100 != 0 {
@@ -296,7 +304,7 @@ func installProviderDirectory(dir string, config GitHubConfig, key []byte, allow
 					return "", err
 				}
 				// Leave the legacy path available to any sandbox still using it until binding succeeds.
-				return installProviderDirectory(filepath.Join(filepath.Dir(dir), "github-native"), config, key, false, mounts)
+				return installProviderDirectory(filepath.Join(filepath.Dir(dir), "github-native"), config, key, false, false, mounts)
 			}
 			return "", errors.New("Existing enrollment uses an unrecognized provider. Reconcile the private provider before retrying.")
 		}
@@ -334,8 +342,22 @@ func installProviderDirectory(dir string, config GitHubConfig, key []byte, allow
 	if writeEnrollmentJSON(filepath.Join(stage, "config.json"), config) != nil || os.WriteFile(filepath.Join(stage, "app.pem"), key, 0o600) != nil {
 		return "", fail
 	}
-	launcher := "#!/bin/sh\nexec /usr/bin/env -i " + filepath.Join(dir, "olympus") + " factory-github-provider " + filepath.Join(dir, "config.json") + " " + filepath.Join(dir, "app.pem") + "\n"
-	if os.WriteFile(filepath.Join(stage, "provider"), []byte(launcher), 0o700) != nil || os.Rename(stage, dir) != nil {
+	quote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
+	launcher := "#!/bin/sh\nexec /usr/bin/env -i " + quote(filepath.Join(dir, "olympus")) + " factory-github-provider " + quote(filepath.Join(dir, "config.json")) + " " + quote(filepath.Join(dir, "app.pem")) + "\n"
+	if os.WriteFile(filepath.Join(stage, "provider"), []byte(launcher), 0o700) != nil {
+		return "", fail
+	}
+	if exclusive {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return "", fail
+		}
+		for _, name := range []string{"olympus", "config.json", "app.pem", "provider"} {
+			if err := os.Rename(filepath.Join(stage, name), filepath.Join(dir, name)); err != nil {
+				_ = os.RemoveAll(dir)
+				return "", fail
+			}
+		}
+	} else if os.Rename(stage, dir) != nil {
 		return "", fail
 	}
 	return provider, nil

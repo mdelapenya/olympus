@@ -1,11 +1,11 @@
 # Contributing
 
-Run `npm test` before opening a change. For changes to a sandbox mixin, run
+Run `go build ./...`, `go test ./...`, `go test -race ./...`, `go vet ./...`, and `npm test` before opening a change. For changes to a sandbox mixin, run
 `sbx kit validate ./kits/team-context` or
 `sbx kit validate ./kits/slack-socket-mode` as applicable. Record the command,
 result, and revision tested in the pull request.
 
-The Test workflow runs `npm test` on pull requests and pushes to `main`.
+The Test workflow runs Go build, tests, race tests, vet, and `npm test` on pull requests and pushes to `main`.
 The Sandbox test workflow runs for pull requests targeting `main` and can
 also be dispatched from `main`. Its live job creates a disposable sandbox
 from the generated environment file on same-repository PRs. Set

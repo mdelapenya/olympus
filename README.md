@@ -38,14 +38,13 @@ See [Observatory](observatory/README.md) for SSH requirements and private mappin
 
 Factory commands require a host with Docker Sandboxes (`sbx`) and Git.
 Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
-`build/olympus/olympus` on your PATH. The compatible `node scripts/factory.mjs`
-launcher requires Node.js 22 or later.
+`build/olympus/olympus` on your PATH.
 Follow Docker's [installation and sign-in guide](https://docs.docker.com/ai/sandboxes/install/).
 The team kit includes Node.js and `gh` for context and identity checks. The setup targets
 GitHub.com and a Slack workspace. Choose the assistant runtime supported by
 your sandbox installation.
 
-Run `npm test` for offline tests. Install `jq` and either `shasum` or `sha256sum` for the PR
+Run `go test ./...` and `npm test` for offline tests. Install `jq` and either `shasum` or `sha256sum` for the PR
 watcher tests. The tests use synthetic credentials and fixtures. The setup is designed for local Docker Sandboxes. The GitHub App
 credentials and Slack workspace are provisioned by each operator.
 

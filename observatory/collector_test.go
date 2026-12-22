@@ -2,10 +2,12 @@ package observatory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,5 +238,135 @@ func TestCollectorDiscardsLateSandboxSuccess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCollectorSeventhProbeInSameCycle(t *testing.T) {
+	mapping := filepath.Join(t.TempDir(), "mapping.json")
+	if err := os.WriteFile(mapping, []byte(`{"a":{"host":"/a"},"b":{"host":"/b"},"c":{"host":"/c"},"d":{"host":"/d"},"e":{"host":"/e"},"f":{"host":"/f"},"g":{"host":"/g"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	started := make(chan string, 7)
+	release := make(chan struct{})
+	var active atomic.Int32
+	c := Collection{Mapping: mapping, Period: time.Hour, Sample: func(ctx context.Context, a Agent, _ []Box) (string, ProbeResult, error) {
+		if active.Add(1) > 6 {
+			t.Error("exceeded six active probes")
+		}
+		defer active.Add(-1)
+		started <- a.Name
+		select {
+		case <-ctx.Done():
+		case <-release:
+		}
+		return "Unavailable", ProbeResult{}, nil
+	}}
+	done := make(chan struct{})
+	go func() { defer close(done); c.Collect(ctx, func(Snapshot) {}) }()
+	defer func() { cancel(); <-done }()
+	seen := map[string]bool{}
+	for i := range 7 {
+		select {
+		case name := <-started:
+			if seen[name] {
+				t.Fatalf("repeated probe for %s", name)
+			}
+			seen[name] = true
+		case <-ctx.Done():
+			t.Fatalf("only started %d probes in the first cycle", i)
+		}
+		if i == 5 {
+			release <- struct{}{}
+		}
+	}
+}
+
+func TestCollectorProbeRecoveryDoesNotReplayCommits(t *testing.T) {
+	mapping := filepath.Join(t.TempDir(), "mapping.json")
+	if err := os.WriteFile(mapping, []byte(`{"Alpha":{"host":"/alpha"},"Beta":{"host":"/beta"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var alpha, beta atomic.Int32
+	first := strings.Repeat("a", 64)
+	second := strings.Repeat("b", 64)
+	c := Collection{Mapping: mapping, Period: 15 * time.Millisecond, Sample: func(_ context.Context, a Agent, _ []Box) (string, ProbeResult, error) {
+		count := &beta
+		if a.Name == "Alpha" {
+			count = &alpha
+		}
+		n := count.Add(1)
+		if a.Name == "Alpha" && n == 2 {
+			return "", ProbeResult{}, errors.New("private failure")
+		}
+		head := first
+		if n > 1 {
+			head = second
+		}
+		return "Connected", ProbeResult{Trees: []Tree{{ID: first, Head: head, Fingerprint: head, Commit: true}}, Total: 1}, nil
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	failed, recovered := false, false
+	c.Collect(ctx, func(s Snapshot) {
+		if s.Agents[0].Status == "Probe failed" && s.Agents[1].Status == "Connected" {
+			failed = true
+		}
+		if !failed || s.Agents[0].Status != "Connected" || len(s.Events) == 0 {
+			return
+		}
+		recovered = true
+		if len(s.Events) != 1 || s.Events[0].Name != "Beta" || s.Events[0].Kind != "Local commit" {
+			t.Errorf("unexpected events after recovery: %+v", s.Events)
+		}
+		cancel()
+	})
+	if !recovered {
+		t.Fatal("collector did not publish failure and recovery")
+	}
+}
+
+func TestRuntimeActivityOptInAndFiltering(t *testing.T) {
+	now := time.Now()
+	at := now.Add(-time.Second).UnixMilli()
+	activity := []Activity{
+		{Type: "session", Status: "ready", At: at},
+		{Type: "subagent", Status: "started", Child: "abc123", At: at},
+		{Type: "subagent", Status: "completed", Child: "private identifier", At: at},
+		{Type: "command_execution", Status: "completed", At: at},
+		{Type: "dynamic_tool", Status: "failed", At: at},
+		{Type: "turn", Status: "running", At: at},
+		{Type: "turn", Status: "unknown", At: at},
+		{Type: "private", Status: "completed", At: at},
+		{Type: "session", Status: "ready", At: at - runtimeWindow.Milliseconds()},
+	}
+	probe := ProbeResult{Trees: []Tree{}, Activity: &activity}
+	_, events, err := validateObservation(probe, true, now)
+	var kinds []string
+	for _, event := range events {
+		kinds = append(kinds, event.Kind)
+	}
+	want := []string{"Session ready", "Subagent abc123 started", "Subagent completed", "Command completed", "Tool call failed", "Turn started"}
+	if err != nil || !slices.Equal(kinds, want) {
+		t.Fatalf("unexpected runtime events %v, %v", kinds, err)
+	}
+	if _, _, err := validateObservation(probe, false, now); err == nil {
+		t.Fatal("accepted runtime-only observation without opt-in")
+	}
+}
+
+func TestCheckoutAndReconnectEstablishBaselines(t *testing.T) {
+	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	state := collectionState{}
+	now := time.Now()
+	for _, tree := range []Tree{
+		{ID: a, Head: a, Fingerprint: a, Commit: true},
+		{ID: a, Head: b, Fingerprint: b},
+		{ID: a, Head: b, Fingerprint: b},
+	} {
+		result := ProbeResult{Trees: []Tree{tree}, Total: 1}
+		if changes := state.complete(collectionCompletion{status: "Connected", result: result, started: now}, now, time.Second); len(changes) != 0 {
+			t.Fatalf("unexpected changes %v", changes)
+		}
 	}
 }

@@ -8,8 +8,7 @@ below are examples.
 
 Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
 `build/olympus/olympus` on your PATH. All nine factory commands are available
-through `olympus factory`. The `node scripts/factory.mjs` launcher remains
-compatible and uses Node.js 22 or later.
+through `olympus factory`..
 
 Start with a separate team Git repository and a dedicated clone of the
 product repository. Copy the [env file template](federation/example/enrollment.env.example)
@@ -148,16 +147,12 @@ The native doctor checks Git, sandbox inventory and sandbox command availability
 Olympus searches for
 the factory checkout above its executable and then above the working directory.
 Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
-binary from elsewhere. Go emits a stable order matching the Node CLI under
-`en-US` for handles with lowercase ASCII letters, digits and hyphens. The
-Node CLI uses the process locale and can produce a different order in locales
-such as Thai. Use a team checkout and parent directories you trust. Olympus
+binary from elsewhere. Use a team checkout and parent directories you trust. Olympus
 opens the agent inventory relative to the verified checkout and rejects
 symlinked inventory directories and files.
 Native verification uses `sh`, `curl` and `jq` inside the existing sandbox
 to check the scoped Slack bindings. It reports missing `curl` or `jq`
-separately from failed Slack verification. Existing GitHub credential providers
-still use their enrolled implementation, which can require Node.js.
+separately from failed Slack verification.
 
 Use `olympus factory onboard TEAM NAME --repo REPO --workspace CHECKOUT`
 to generate the registration links and Slack manifest. Add the same
@@ -167,11 +162,18 @@ can use a stable path independently of where you installed Olympus. The
 enrollment checks use the sandbox's shell tools, including Git, `curl` and
 `jq`. The kit's existing context-rendering command still uses Node.js.
 
-When Olympus resumes a compatible journal with a Node provider, it stages
-the native provider alongside the existing provider and binds the sandbox
-to the new launcher. The private key and configuration must match the
-recorded provider. Already published enrollments keep their existing
-provider until an operator changes the binding.
+Existing sandboxes may still resolve GitHub credentials through an installed
+Node provider. Keep its private directory and host Node executable available
+until the GitHub binding has been replaced and verified.
+
+- For an interrupted enrollment, rerun the same Olympus `onboard --apply`
+  command with the original credential directory. Olympus validates the old
+  provider and creates a sibling `github-native` directory before rebinding.
+- For an enrolled sandbox, use `olympus factory install-github-provider`
+  with the existing private configuration and PEM and a new private destination.
+  Pass the printed launcher path to `scripts/bind-github.sh` with the sandbox
+  name, App slug and repository as shown under manual enrollment. Run
+  `olympus factory verify TEAM NAME` before retiring the old provider.
 
 The kit exposes the pinned team instructions through `factory-context.mjs`.
 Record who can authorize work in the team norms and choose a receiving session
@@ -223,7 +225,7 @@ permissions and checks its repository list.
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
 chmod 600 /private/path/builder.json /private/path/builder.pem
-node github/install-provider.mjs /private/path/builder.json /private/path/builder.pem \
+olympus factory install-github-provider /private/path/builder.json /private/path/builder.pem \
   "$HOME/.local/share/software-factory/example-builder"
 ```
 

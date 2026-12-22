@@ -134,11 +134,12 @@ func TestOnboardRetryAndJournalIdentity(t *testing.T) {
 	deps.Clock = func() time.Time { return now }
 	grants, _ := json.Marshal(p.Permissions)
 	unexpectedGrants := true
+	slackWorkspace := "T999"
 	deps.HTTPClient = &http.Client{Transport: onboardTransport(func(r *http.Request) (*http.Response, error) {
 		var payload string
 		switch r.URL.Path {
 		case "/api/auth.test":
-			payload = `{"ok":true,"team_id":"T123","bot_id":"B123","user_id":"U123"}`
+			payload = fmt.Sprintf(`{"ok":true,"team_id":%q,"bot_id":"B123","user_id":"U123"}`, slackWorkspace)
 		case "/api/conversations.history", "/api/apps.connections.open":
 			payload = `{"ok":true}`
 		case "/repos/example/service/installation":
@@ -209,6 +210,11 @@ func TestOnboardRetryAndJournalIdentity(t *testing.T) {
 	})
 	args := []string{"onboard", team, "builder", "--repo=service", "--workspace", workspace, "--apply", "--app-id=5", "--key", keyFile,
 		"--credentials-dir", creds, "--slack-app-token-file", appFile, "--slack-bot-token-file", botFile, "--slack-bot-user=U123"}
+	runCLI(t, deps, args, 1, "", "factory: Slack bot identity or workspace mismatch.\n")
+	if creates != 0 {
+		t.Fatal("sandbox created before Slack identity verification")
+	}
+	slackWorkspace = "T123"
 	runCLI(t, deps, args, 1, "", "factory: token permission mismatch\n")
 	if creates != 0 {
 		t.Fatal("sandbox created before host grant verification")
@@ -375,5 +381,28 @@ func TestOnboardRejectsMountedTargetOfPrivateSymlink(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "missing")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("created target inside mount: %v", err)
+	}
+}
+
+func TestSandboxTemplateCLI(t *testing.T) {
+	team, workspace, deps := onboardFixture(t)
+	state := filepath.Join(filepath.Dir(team), "state")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	template := filepath.Join(state, "builder-sandbox", "sbxenv.yaml")
+	runCLI(t, deps, []string{"sandbox-template", team, "builder", "--repo", "service",
+		"--workspace", workspace, "--runtime", "codex", "--github-app", "example-builder",
+		"--credentials-dir", state}, 0, template+"\n", "")
+	var env struct {
+		Name, Agent, Workspace string
+		Env                    map[string]string
+	}
+	if err := readEnrollmentJSON(template, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Name != "builder" || env.Agent != "codex" || env.Workspace != workspace ||
+		env.Env["FACTORY_SLACK_CHANNEL"] != "C123" || env.Env["FACTORY_ROLE"] != "engineer" {
+		t.Fatalf("unexpected template: %+v", env)
 	}
 }

@@ -164,7 +164,7 @@ indices, source types, counts, timing and event labels. No external assets
 or analytics are loaded. The summary is unauthenticated on IPv4 loopback.
 Other local users can read that summary. Do not expose it through a proxy.
 
-Run `npm test` for offline regression tests. To exercise discovery with
+Run `go test ./...` for offline regression tests. To exercise discovery with
 a disposable team, add a second workspace while the page is open, edit a
 file twice, commit in a linked worktree, then remove the mapping. Check the
 activity log, island count and detail panel without reloading.
@@ -179,10 +179,7 @@ synthetic view, or `build/olympus/olympus observatory serve --probe-dir build/ol
 for a live team. A private mapping uses `olympus observatory serve --probe-dir DIR
 --mapping FILE --profiles TEAM_ROOT`. The `observatory` namespace separates these
 commands from other Olympus workflows. When `--probe-dir` is omitted, the
-controller looks for the probes next to its executable. The legacy Node launcher and Node tests
-remain available as a compatibility reference. Run `npm run demo:legacy`
-for the Node demo or `node scripts/observatory.mjs ../example-team` for its
-live mode. The legacy sandbox launcher requires Node 22 on the sandbox.
+controller looks for the probes next to its executable.
 
 For direct diagnostics, run `olympus observatory probe observe LIMIT git|t3`
 or `olympus observatory probe read KIND REF PAGE` from the target workspace

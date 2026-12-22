@@ -22,15 +22,11 @@ mkdir -m 700 "$root/state"
 git init -q "$root/product"
 git init -q "$root/team"
 git -C "$root/product" remote add origin https://github.com/example-org/example-service.git
-node scripts/factory.mjs setup "$root/team" --github-org example-org --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
-node --input-type=module - "$root" "$name" <<'NODE'
-import { enrollmentPlan, writeSandboxEnvironment } from './scripts/factory/enrollment.mjs';
-const [root, name] = process.argv.slice(2);
-const plan = enrollmentPlan(root + '/team', name, {
-  repo: 'example-service', workspace: root + '/product', runtime: 'codex', app: 'example-org-builder',
-});
-writeSandboxEnvironment(plan, root + '/state');
-NODE
+GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false go build -o "$root/olympus" ./cmd/olympus
+"$root/olympus" factory setup "$root/team" --github-org example-org --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
+"$root/olympus" factory sandbox-template "$root/team" "$name" \
+  --repo example-service --workspace "$root/product" --runtime codex \
+  --github-app example-org-builder --credentials-dir "$root/state"
 creation_attempted=1
 sbx env create --force --skip-host-commands "$template"
 sbx exec "$name" -- node /usr/share/sandbox/kit/team-context/scripts/factory-context.mjs /workspace/factory-team engineer "$name" > "$root/context"
