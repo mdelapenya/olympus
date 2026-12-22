@@ -16,8 +16,14 @@ from the generated environment file on same-repository PRs. Set
 `sandbox-e2e` environment. Fork PRs run the credential-free Test workflow.
 A maintainer can run the live check by opening a same-repository PR with the
 reviewed changes.
-For a local run on a host already signed in to Docker Sandboxes, use
-`sh scripts/sandbox-smoke.sh`.
+
+Run `sh scripts/sandbox-smoke.sh` with jq installed after signing in with
+`sbx login`. The test builds the CLI and kits, checks the enrollment plan
+and manifests, then creates a temporary sandbox. It compares pinned context
+on the host and guest, probes Git changes inside the guest, checks the roster,
+and confirms that `verify` and `run` reject a stale sandbox ID. The exit trap
+removes the sandbox. The test uses synthetic team data and does not provision
+GitHub or Slack identities or start an interactive agent.
 
 Use synthetic data in documentation and fixtures. Keep App IDs, workspace
 IDs, real repository names, credential files, and operator details in the
