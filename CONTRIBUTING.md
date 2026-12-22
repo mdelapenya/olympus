@@ -1,5 +1,7 @@
 # Contributing
 
+Before preparing either kit or running the sandbox smoke test on a fresh machine, run `GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download` from the repository root. You can substitute your module proxy. The offline build uses the same Go cache. See [the enrollment guide](ENROLLMENT.md) for details.
+
 Run `go build ./...`, `go test ./...`, `go test -race ./...`, `go vet ./...`, and `npm test` before opening a change. For changes to a sandbox mixin, run
 `sh scripts/prepare-agent-kits.sh amd64` (use `arm64` for an arm64 sandbox)
 before running `sbx kit validate ./kits/team-context`, or run

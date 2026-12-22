@@ -273,4 +273,38 @@ run 2 "$repo" 15 1 3
 snapshot "$a" CLOSED
 watch 0
 ack 0 "$(token)"
+# Interrupt the real helper while its pending items are still staged in
+# the lock directory, then prove watch and ACK can acquire it again.
+export PR_WATCH_OWNER=cancelcase
+cancellation_lock="$XDG_STATE_HOME/software-factory/pr-watch/durable/$PR_WATCH_OWNER/$repo/15.delivery.lock"
+export PR_WATCH_FIXTURE_MV="$(command -v mv)"
+cat > "$fixture/bin/mv" <<'MOCK'
+#!/bin/sh
+case "$2" in
+  */prw.*.items)
+    [ -f "$2" ] || exit 99
+    touch "$PR_WATCH_FIXTURE/interrupted-save"
+    kill -TERM "$(cat "$(dirname "$2")/pid")"
+    exit 1
+    ;;
+esac
+exec "$PR_WATCH_FIXTURE_MV" "$@"
+MOCK
+chmod +x "$fixture/bin/mv"
+watch 1
+test -f "$fixture/interrupted-save"
+test ! -e "$cancellation_lock"
+rm "$fixture/bin/mv"
+
+# A failed acquisition must leave another invocation's lock untouched.
+mkdir "$cancellation_lock"
+printf '%s\n' foreign > "$cancellation_lock/pid"
+touch "$cancellation_lock/prw.foreign.items"
+watch 1
+test "$(cat "$cancellation_lock/pid")" = foreign
+test -f "$cancellation_lock/prw.foreign.items"
+rm -r "$cancellation_lock"
+watch 0
+ack 0 "$(token)"
+
 echo "pr-watch tests passed"

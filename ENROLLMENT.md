@@ -265,6 +265,18 @@ See [Slack Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socke
 Create a sandbox from this repository's directory. Replace the example
 workspace with a dedicated clone of the agent's product repository.
 
+On a clean host with Go installed, prime the cache from the module root
+while your configured Go module proxy is reachable.
+
+```sh
+GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
+```
+
+Substitute your Go module proxy URL if you use a mirror. This downloads
+the pinned host toolchain and module dependencies for offline kit
+preparation. The same cache works for both Linux sandbox architectures.
+Select `amd64` or `arm64` to match the sandbox.
+
 ```sh
 sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
 sbx create --name example-builder codex /path/to/agent-workspace \

@@ -1,1 +1,0 @@
-../kits/team-context/scripts/pr-watch-team.mjs

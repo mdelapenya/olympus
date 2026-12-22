@@ -9,6 +9,7 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/slackpost"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
+	"github.com/mdelapenya/olympus/internal/teamwatch"
 )
 
 func main() {
@@ -26,7 +27,12 @@ func run(ctx context.Context, args []string) int {
 			if len(args) > 1 && args[1] == "post" {
 				return slackpost.Run(ctx, args[2:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 			}
+		case "team-watch":
+			return teamwatch.Run(ctx, args[1:], os.Stdout, os.Stderr, teamwatch.Dependencies{})
 		case "team":
+			if len(args) > 1 && args[1] == "watch" {
+				return teamwatch.Run(ctx, args[2:], os.Stdout, os.Stderr, teamwatch.Dependencies{})
+			}
 			return teamcontext.RunTeam(ctx, "olympus-agent", args[1:], os.Stdout, os.Stderr, teamcontext.Dependencies{})
 		case "team-context":
 			return teamcontext.RunTeam(ctx, "olympus-agent", append([]string{"context"}, args[1:]...), os.Stdout, os.Stderr, teamcontext.Dependencies{})

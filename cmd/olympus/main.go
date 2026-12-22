@@ -9,6 +9,7 @@ import (
 	"github.com/mdelapenya/olympus/internal/factory"
 	"github.com/mdelapenya/olympus/internal/slackpost"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
+	"github.com/mdelapenya/olympus/internal/teamwatch"
 	"github.com/mdelapenya/olympus/observatory"
 )
 
@@ -19,6 +20,8 @@ func main() {
 	var code int
 	if len(args) > 1 && args[0] == "slack" && args[1] == "post" {
 		code = slackpost.Run(ctx, args[2:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
+	} else if len(args) > 1 && args[0] == "team" && args[1] == "watch" {
+		code = teamwatch.Run(ctx, args[2:], os.Stdout, os.Stderr, teamwatch.Dependencies{})
 	} else if len(args) > 0 && args[0] == "team" {
 		code = teamcontext.RunTeam(ctx, "olympus", args[1:], os.Stdout, os.Stderr, teamcontext.Dependencies{})
 	} else if len(args) > 0 && args[0] == "manifest" {
