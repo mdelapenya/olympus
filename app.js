@@ -1,6 +1,11 @@
-import { browse, follow } from './browse.js?v=0ffd62eca79e6211';
-import { createVillage, villageLabels } from './demo.js?v=0ffd62eca79e6211';
+import { browse, follow, login } from './browse.js?v=265539f0b3a325fb';
+import { createVillage, villageLabels } from './demo.js?v=265539f0b3a325fb';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
+if (!village && location.hash.startsWith('#login=')) {
+  const ticket = location.hash.slice(7);
+  window.history.replaceState(null, '', location.pathname);
+  if (!(await login(ticket))) window.alert('Login failed or expired. Restart serve --login for a fresh link or use your reader key.');
+}
 const $ = (selector) => document.querySelector(selector);
 const panel = $('dialog');
 const cards = new Map();
@@ -156,7 +161,7 @@ function details() {
       const open = document.createElement('button');
       open.className = 'open-event';
       open.append(icon, label);
-      open.onclick = () => browse(e.name, e.group, e.ref, village, snapshot.macReader);
+      open.onclick = () => browse(e.name, e.group, e.ref, village, snapshot.linkOnly);
       open.dataset.event = JSON.stringify([e.name, e.id, e.ref]);
       li.append(open);
     } else li.append(icon, label);
@@ -252,6 +257,6 @@ function motion(paused) {
 }
 motion(matchMedia('(prefers-reduced-motion: reduce)').matches);
 $('#motion').onclick = () => motion(!document.body.classList.contains('paused'));
-$('#archive').onclick = () => browse(selected, 'threads', 0, village, snapshot.macReader);
+$('#archive').onclick = () => browse(selected, 'threads', 0, village, snapshot.linkOnly);
 start();
 setInterval(render, 2000);
