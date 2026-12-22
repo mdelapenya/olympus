@@ -9,7 +9,7 @@ revision under review.
 ## Watch the islands
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
-inhabitants, 60 conversations and 360 live events. Use
+Greek deities, 60 conversations and 360 live events. Use
 `node scripts/observatory.mjs ../example-team` to watch a live team at
 [127.0.0.1:7777](http://127.0.0.1:7777). Each enrollment adds a floating island.
 See [Observatory](observatory/README.md) for SSH requirements and private mappings.
