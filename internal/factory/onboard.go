@@ -355,14 +355,37 @@ func WriteSandboxEnvironment(p EnrollmentPlan, directory string) (string, error)
 	if !outsideMounts(path, p.mounts()) {
 		return "", errors.New("Keep all private inputs outside sandbox workspaces.")
 	}
+	return path, writeEnrollmentJSON(path, sandboxEnvironment(p))
+}
+
+// Keep the attempt file alongside the preview so relative paths resolve from
+// the same directory. Retain it once handed to sbx, which can mount the file.
+func writeSandboxAttempt(p EnrollmentPlan, preview string) (string, error) {
+	data, err := json.MarshalIndent(sandboxEnvironment(p), "", "  ")
+	if err != nil || len(data)+1 > maxMetadata {
+		return "", errors.New("Could not encode enrollment metadata.")
+	}
+	file, err := os.CreateTemp(filepath.Dir(preview), "create-*.sbxenv.yaml")
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(append(data, '\n'))
+	closeErr := file.Close()
+	if err != nil || closeErr != nil {
+		_ = os.Remove(file.Name())
+		return "", errors.New("Could not write sandbox creation template.")
+	}
+	return file.Name(), nil
+}
+
+func sandboxEnvironment(p EnrollmentPlan) map[string]any {
 	env := map[string]string{"FACTORY_UPSTREAM": "/workspace/factory-base", "FACTORY_ROLE": p.Role, "FACTORY_MEMBER": p.Name}
 	if p.SlackChannel != "" {
 		env["FACTORY_SLACK_CHANNEL"] = p.SlackChannel
 	}
-	data := map[string]any{"schemaVersion": "1", "name": p.Name, "agent": p.Runtime, "workspace": p.Workspace,
+	return map[string]any{"schemaVersion": "1", "name": p.Name, "agent": p.Runtime, "workspace": p.Workspace,
 		"additionalWorkspaces": []map[string]any{{"path": p.Root, "target": "/workspace/factory-team", "readOnly": true}, {"path": p.FactoryRoot, "target": "/workspace/factory-base", "readOnly": true}},
 		"kits":                 []string{filepath.Join(p.FactoryRoot, "kits", "team-context"), filepath.Join(p.FactoryRoot, "kits", "slack-socket-mode")}, "env": env}
-	return path, writeEnrollmentJSON(path, data)
 }
 
 type SavedGitHubCredentials struct {

@@ -177,7 +177,11 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 			return err
 		}
 		if instance == "" {
-			template, err := WriteSandboxEnvironment(p, credentials)
+			preview, err := WriteSandboxEnvironment(p, credentials)
+			if err != nil {
+				return err
+			}
+			template, err := writeSandboxAttempt(p, preview)
 			if err != nil {
 				return err
 			}

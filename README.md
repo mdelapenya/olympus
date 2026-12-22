@@ -19,7 +19,7 @@ See [Observatory](observatory/README.md) for SSH requirements and private mappin
 
 1. Choose a sandbox name, a role, and one GitHub repository the agent needs.
 2. Follow [Enrollment](ENROLLMENT.md) to configure your team and enroll the
-   agent with `node scripts/factory.mjs`. The CLI verifies both identities
+   agent with `olympus factory`. The CLI verifies both identities
    before adding the agent to your team's inventory.
 3. Assign a task using the [operating model](WORKFLOWS.md). Add a second agent
    with its own Apps when you want independent review.
@@ -36,7 +36,10 @@ See [Observatory](observatory/README.md) for SSH requirements and private mappin
 | [CHANNELS.md](CHANNELS.md) and [ACCOUNTS.md](ACCOUNTS.md) | Coordination and identity conventions |
 | [SECURITY.md](SECURITY.md) | Credential boundaries, review risks, and revocation |
 
-Requires a host with Docker Sandboxes (`sbx`), Node.js 22 or later and Git.
+Factory commands require a host with Docker Sandboxes (`sbx`) and Git.
+Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
+`build/olympus/olympus` on your PATH. The compatible `node scripts/factory.mjs`
+launcher requires Node.js 22 or later.
 Follow Docker's [installation and sign-in guide](https://docs.docker.com/ai/sandboxes/install/).
 The team kit includes Node.js and `gh` for context and identity checks. The setup targets
 GitHub.com and a Slack workspace. Choose the assistant runtime supported by

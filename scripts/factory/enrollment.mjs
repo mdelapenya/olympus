@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkPrivateFile, issueToken, validateConfig } from '../../github/provider.mjs';
@@ -248,8 +249,32 @@ export function writeSandboxEnvironment(plan, directory) {
   mkdirSync(templateDir, { mode: 0o700, recursive: true });
   requireState(privateCredentialDirectory(templateDir, plan) === templateDir, 'Use a regular sandbox template directory.');
   const template = join(templateDir, 'sbxenv.yaml');
+  writeJson(template, sandboxEnvironment(plan));
+  return template;
+}
+
+function writeSandboxAttempt(plan, preview) {
+  // Keep the relative path base and retain the file once handed to sbx,
+  // which can mount the environment file in the created sandbox.
+  const path = join(dirname(preview), 'create-' + randomUUID() + '.sbxenv.yaml');
+  const data = JSON.stringify(sandboxEnvironment(plan), null, 2) + '\n';
+  const file = openSync(path, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(file, data);
+    } finally {
+      closeSync(file);
+    }
+  } catch (error) {
+    rmSync(path, { force: true });
+    throw error;
+  }
+  return path;
+}
+
+function sandboxEnvironment(plan) {
   // JSON is a YAML subset. Serialize data directly to keep paths and IDs quoted.
-  writeJson(template, {
+  return {
     schemaVersion: '1',
     name: plan.name,
     agent: plan.runtime,
@@ -261,8 +286,7 @@ export function writeSandboxEnvironment(plan, directory) {
     kits: [join(factoryRoot, 'kits/team-context'), join(factoryRoot, 'kits/slack-socket-mode')],
     env: { FACTORY_UPSTREAM: baseMount, FACTORY_ROLE: plan.role, FACTORY_MEMBER: plan.name,
       FACTORY_SLACK_CHANNEL: plan.slackChannel },
-  });
-  return template;
+  };
 }
 
 export async function enroll(plan, input, { run = command, mint = issueToken, slackApi = slack } = {}) {
@@ -315,7 +339,8 @@ export async function enroll(plan, input, { run = command, mint = issueToken, sl
       run(process.execPath, [join(factoryRoot, 'github/install-provider.mjs'), providerConfig, key, dirname(provider)]);
     }
     if (!instance) {
-      const template = writeSandboxEnvironment(plan, credentials);
+      const preview = writeSandboxEnvironment(plan, credentials);
+      const template = writeSandboxAttempt(plan, preview);
       run('sbx', ['env', 'create', '--skip-host-commands', '--force', template],
       { timeout: 900_000, failure: 'Sandbox creation failed. Check the local kit build and sandbox inventory before retrying.' });
       instance = sandbox(name, run);

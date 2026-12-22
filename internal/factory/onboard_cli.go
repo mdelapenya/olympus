@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,6 +15,21 @@ func parseOnboard(args []string) ([]string, map[string]string, bool, error) {
 }
 
 func parseEnrollmentOptions(args []string, onboard, slack bool) ([]string, map[string]string, bool, error) {
+	required := []string{"--repo", "--workspace"}
+	options := []string{"--repo", "--workspace", "--github-app", "--credentials-dir"}
+	if onboard {
+		options = append(options, "--runtime", "--role", "--app-id", "--installation-id", "--key", "--slack-app-token-file", "--slack-bot-token-file", "--slack-bot-user")
+	} else {
+		required = append(required, "--credentials-dir")
+	}
+	if slack {
+		options = append(options, "--config-token-file")
+		required = append(required, "--config-token-file")
+	}
+	return parseFactoryOptions(args, options, onboard, required)
+}
+
+func parseFactoryOptions(args, options []string, allowApply bool, required []string) ([]string, map[string]string, bool, error) {
 	values := map[string]string{}
 	var positional []string
 	var apply bool
@@ -24,30 +40,13 @@ func parseEnrollmentOptions(args []string, onboard, slack bool) ([]string, map[s
 			break
 		}
 		option, value, inline := strings.Cut(arg, "=")
-		if onboard && option == "--config-token-file" {
-			return nil, nil, false, unknownOption(option)
-		}
-		if !onboard {
-			switch option {
-			case "--repo", "--workspace", "--github-app", "--credentials-dir":
-			case "--config-token-file":
-				if !slack {
-					return nil, nil, false, unknownOption(option)
-				}
-			default:
-				if len(arg) > 1 && strings.HasPrefix(arg, "-") {
-					_, err := factoryPositionals([]string{arg}, 0)
-					return nil, nil, false, err
-				}
-			}
-		}
-		switch option {
-		case "--apply":
+		switch {
+		case allowApply && option == "--apply":
 			if inline {
 				return nil, nil, false, errors.New("Option '--apply' does not take an argument")
 			}
 			apply = true
-		case "--config-token-file", "--repo", "--workspace", "--runtime", "--role", "--github-app", "--credentials-dir", "--app-id", "--installation-id", "--key", "--slack-app-token-file", "--slack-bot-token-file", "--slack-bot-user":
+		case slices.Contains(options, option):
 			if !inline {
 				i++
 				if i == len(args) {
@@ -69,13 +68,6 @@ func parseEnrollmentOptions(args []string, onboard, slack bool) ([]string, map[s
 	}
 	if len(positional) != 2 {
 		return nil, nil, false, errors.New("See factory --help for the positional arguments.")
-	}
-	required := []string{"--repo", "--workspace"}
-	if !onboard {
-		required = append(required, "--credentials-dir")
-	}
-	if slack {
-		required = append(required, "--config-token-file")
 	}
 	if err := missingOnboardOptions(values, "Missing options ", required...); err != nil {
 		return nil, nil, false, err

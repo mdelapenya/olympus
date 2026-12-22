@@ -6,6 +6,11 @@ below are examples.
 
 ## Guided enrollment from the CLI
 
+Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
+`build/olympus/olympus` on your PATH. All nine factory commands are available
+through `olympus factory`. The `node scripts/factory.mjs` launcher remains
+compatible and uses Node.js 22 or later.
+
 Start with a separate team Git repository and a dedicated clone of the
 product repository. Copy the [env file template](federation/example/enrollment.env.example)
 to a mode-600 file outside all sandbox mounts. Choose `codex` or
@@ -15,10 +20,10 @@ Create the credential directory with mode 700 and keep each token in its own
 mode-600 file. Fill in the token file paths as Slack issues them.
 
 ```sh
-node scripts/factory.mjs doctor
+olympus factory doctor
 git init ../example-team
 install -m 600 federation/example/enrollment.env.example /private/path/enrollment.env
-node scripts/factory.mjs provision ../example-team builder --env-file /private/path/enrollment.env
+olympus factory provision ../example-team builder --env-file /private/path/enrollment.env
 ```
 
 Follow the approval and credential instructions printed by the CLI. After you
@@ -29,15 +34,18 @@ credentials and channel access, and records the agent only after sandbox
 verification. The coding agent uses its own runtime login. Configure that login
 for the selected runtime when preparing the sandbox host.
 
-The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` and
-uses it to create the sandbox. It declares the selected runtime, the product
-checkout, the read-only team and factory mounts, and the two kits. The CLI
+The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` for
+review. Each creation attempt uses a separate owner-only file in that same
+directory. Keep the attempt file while its sandbox exists. If creation fails,
+check the sandbox inventory before clearing the attempt file. The template
+declares the selected runtime, product checkout, read-only team and factory
+mounts, and the two kits. The CLI
 applies GitHub and Slack bindings separately on the host. You can inspect the
 generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 [sandbox environment file reference](https://docs.docker.com/ai/sandboxes/configuration/environment-files/).
 
 ```sh
-node scripts/factory.mjs run ../example-team builder
+olympus factory run ../example-team builder
 ```
 
 ## Run enrollment steps individually
@@ -49,11 +57,11 @@ Sandboxes. GitHub and Slack bindings cover repository and channel access.
 See [Federation](FEDERATION.md) for what belongs in the team repository.
 
 ```sh
-node scripts/factory.mjs doctor
+olympus factory doctor
 git init ../example-team
-node scripts/factory.mjs setup ../example-team --github-org example-org \
+olympus factory setup ../example-team --github-org example-org \
   --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
-node scripts/factory.mjs onboard ../example-team builder \
+olympus factory onboard ../example-team builder \
   --repo example-service --workspace ../example-service-builder
 ```
 
@@ -108,7 +116,7 @@ and [Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode
 
 ```sh
 chmod 600 /private/path/builder-app.token /private/path/builder-bot.token
-node scripts/factory.mjs onboard ../example-team builder \
+olympus factory onboard ../example-team builder \
   --repo example-service --workspace ../example-service-builder --apply \
   --credentials-dir "$HOME/.local/share/software-factory" \
   --slack-app-token-file /private/path/builder-app.token \
@@ -129,14 +137,15 @@ on the host, verifies GitHub and Slack again from inside the sandbox and writes
 in the team repository.
 
 ```sh
-node scripts/factory.mjs verify ../example-team builder
-node scripts/factory.mjs roster ../example-team > /private/path/review-roster.tsv
-node scripts/factory.mjs run ../example-team builder
+olympus factory verify ../example-team builder
+olympus factory roster ../example-team > /private/path/review-roster.tsv
+olympus factory run ../example-team builder
 ```
 
 `verify` checks the enrolled sandbox and its effective identities. `roster`
 outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
-The native equivalents include `olympus factory doctor`, `olympus factory roster TEAM`, `olympus factory verify TEAM NAME`, `olympus factory run TEAM NAME` and `olympus factory setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...`. The native doctor checks Git, sandbox inventory and sandbox command availability without requiring Node.js. Olympus searches for
+The native doctor checks Git, sandbox inventory and sandbox command availability.
+Olympus searches for
 the factory checkout above its executable and then above the working directory.
 Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
 binary from elsewhere. Go emits a stable order matching the Node CLI under
