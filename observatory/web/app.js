@@ -69,7 +69,7 @@ function render() {
   const { agents, problem, events } = snapshot;
   $('#notice').textContent = problem || (!agents.length ? 'Waiting for the first enrollment' : '');
   $('#count').textContent =
-    agents.length + (village ? ' villager' : ' agent') + (agents.length === 1 ? '' : 's');
+    agents.length + (village ? ' deities' : agents.length === 1 ? ' agent' : ' agents');
   for (const [name, card] of cards) {
     if (!agents.some((a) => a.name === name)) {
       card.remove();

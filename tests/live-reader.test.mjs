@@ -78,7 +78,16 @@ test('village history starts full, advances, and leads to nested errands', async
   const { createVillage } = await import('../observatory/web/demo.js');
   const village = createVillage(100000000);
   const { agents, events } = village.snapshot();
-  assert.equal(agents.length, 6);
+  assert.deepEqual(agents.map(({ art, name, place }) => [art, name, place]), [
+    [0, 'Astreo', 'Star observatory'],
+    [1, 'Atenea', 'Temple of counsel'],
+    [2, 'Hermes', 'Hall of maps'],
+    [3, 'Hefesto', 'Forge by the spring'],
+    [4, 'Erato', 'Hillside theatre'],
+    [5, 'Zeus', 'Throne of Olympus'],
+  ]);
+  const forge = village.read('Hefesto', 'session', 1, 0);
+  assert.ok(forge.rows.some(({ title, text }) => title === 'Hefesto' && text.includes('hammer')));
   assert.equal(events.length, 360);
   for (const event of events) assert.ok(village.read(event.name, event.group, event.ref, 0).rows.length);
   const errand = events.find((e) => e.group === 'subagent');

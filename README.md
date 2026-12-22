@@ -9,7 +9,7 @@ revision under review.
 ## Watch the islands
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
-inhabitants, 60 conversations and 360 live events. The demo uses Go 1.25.6.
+Greek deities, 60 conversations and 360 live events. The demo uses Go 1.25.6.
 Run `scripts/build-observatory-go.sh`, then use
 `build/olympus/olympus observatory serve ../example-team` to watch a live team at
 [127.0.0.1:7777](http://127.0.0.1:7777). Each enrollment adds a floating island.
