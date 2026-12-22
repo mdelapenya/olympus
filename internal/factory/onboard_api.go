@@ -43,22 +43,30 @@ func (s Service) now() time.Time {
 	return time.Now()
 }
 
-func appJWT(id int64, data []byte, now time.Time) (string, error) {
+func parseAppKey(data []byte) (*rsa.PrivateKey, error) {
 	fail := errors.New("invalid private key")
 	block, _ := pem.Decode(data)
 	if block == nil {
-		return "", fail
+		return nil, fail
 	}
 	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
 		parsed, parseErr := x509.ParsePKCS8PrivateKey(block.Bytes)
 		if parseErr != nil {
-			return "", fail
+			return nil, fail
 		}
 		key, _ = parsed.(*rsa.PrivateKey)
 	}
 	if key == nil || key.N.BitLen() < 2048 {
-		return "", fail
+		return nil, fail
+	}
+	return key, nil
+}
+
+func appJWT(id int64, data []byte, now time.Time) (string, error) {
+	key, err := parseAppKey(data)
+	if err != nil {
+		return "", err
 	}
 	claims, _ := json.Marshal(map[string]any{"iat": now.Unix() - 60, "exp": now.Unix() + 540, "iss": strconv.FormatInt(id, 10)})
 	encode := base64.RawURLEncoding.EncodeToString
@@ -66,7 +74,7 @@ func appJWT(id int64, data []byte, now time.Time) (string, error) {
 	digest := sha256.Sum256([]byte(jwt))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 	if err != nil {
-		return "", fail
+		return "", errors.New("invalid private key")
 	}
 	return jwt + "." + encode(sig), nil
 }

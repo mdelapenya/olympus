@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,10 +27,12 @@ var (
 )
 
 type Service struct {
-	FactoryRoot string
-	Runner      Runner
-	HTTPClient  *http.Client
-	Clock       func() time.Time
+	FactoryRoot           string
+	Runner                Runner
+	HTTPClient            *http.Client
+	Clock                 func() time.Time
+	GitHubListen          func(context.Context, string, string) (net.Listener, error)
+	GitHubApprovalTimeout time.Duration
 }
 
 func canonicalPath(path string) (string, error) {

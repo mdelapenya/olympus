@@ -67,7 +67,7 @@ Run them on the host from which you will enroll the engineer.
 
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
-node scripts/factory.mjs provision-github ../example-team builder \
+olympus factory provision-github ../example-team builder \
   --repo example-service --workspace ../example-service-builder \
   --credentials-dir "$HOME/.local/share/software-factory"
 node scripts/factory.mjs provision-slack ../example-team builder \

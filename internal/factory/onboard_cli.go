@@ -10,6 +10,10 @@ import (
 )
 
 func parseOnboard(args []string) ([]string, map[string]string, bool, error) {
+	return parseEnrollmentOptions(args, true)
+}
+
+func parseEnrollmentOptions(args []string, onboard bool) ([]string, map[string]string, bool, error) {
 	values := map[string]string{}
 	var positional []string
 	var apply bool
@@ -20,6 +24,16 @@ func parseOnboard(args []string) ([]string, map[string]string, bool, error) {
 			break
 		}
 		option, value, inline := strings.Cut(arg, "=")
+		if !onboard {
+			switch option {
+			case "--repo", "--workspace", "--github-app", "--credentials-dir":
+			default:
+				if len(arg) > 1 && strings.HasPrefix(arg, "-") {
+					_, err := factoryPositionals([]string{arg}, 0)
+					return nil, nil, false, err
+				}
+			}
+		}
 		switch option {
 		case "--apply":
 			if inline {
@@ -49,7 +63,11 @@ func parseOnboard(args []string) ([]string, map[string]string, bool, error) {
 	if len(positional) != 2 {
 		return nil, nil, false, errors.New("See factory --help for the positional arguments.")
 	}
-	if err := missingOnboardOptions(values, "Missing options ", "--repo", "--workspace"); err != nil {
+	required := []string{"--repo", "--workspace"}
+	if !onboard {
+		required = append(required, "--credentials-dir")
+	}
+	if err := missingOnboardOptions(values, "Missing options ", required...); err != nil {
 		return nil, nil, false, err
 	}
 	return positional, values, apply, nil
