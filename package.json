@@ -8,6 +8,6 @@
   "scripts": {
     "test": "node --test tests/live-reader.test.mjs && sh scripts/pr-approvals.test.sh && sh scripts/pr-watch.test.sh",
     "demo": "GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org CGO_ENABLED=0 go run ./cmd/olympus observatory demo",
-    "build:demo": "node scripts/build-observatory-demo.mjs"
+    "build:demo": "GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org CGO_ENABLED=0 go run ./cmd/olympus observatory export"
   }
 }

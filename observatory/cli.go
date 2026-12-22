@@ -18,6 +18,7 @@ const cliUsage = `Usage:
   olympus observatory serve [--probe-dir DIR] TEAM_ROOT
   olympus observatory serve [--probe-dir DIR] --mapping FILE [--profiles TEAM_ROOT]
   olympus observatory demo
+  olympus observatory export [OUTPUT-DIR]
   olympus observatory probe observe LIMIT git|t3
   olympus observatory probe read KIND REF PAGE
 `
@@ -50,13 +51,23 @@ func runObservatory(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
 		switch args[0] {
-		case "serve", "demo", "probe":
+		case "serve", "demo", "probe", "export":
 			fmt.Fprint(stdout, cliUsage)
 			return 0
 		}
 	}
 	var err error
 	switch args[0] {
+	case "export":
+		dest := filepath.Join("dist", "olympus")
+		if len(args) > 2 || len(args) == 2 && (args[1] == "" || strings.HasPrefix(args[1], "-")) {
+			err = errors.New("invalid export arguments")
+			break
+		}
+		if len(args) == 2 {
+			dest = args[1]
+		}
+		err = exportDemo(embeddedWeb, dest)
 	case "probe":
 		err = runProbe(ctx, args[1:], stdout)
 	case "demo", "--demo":

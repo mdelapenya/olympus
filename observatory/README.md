@@ -119,9 +119,16 @@ open a workshop record, or visit an island’s chronicles. The browser builds
 60 fictional conversations with 360 events and adds another event every
 four seconds. No sandbox connection, credentials or profile data are used.
 
-`npm run build:demo` writes a standalone browser bundle to
-`dist/olympus/`. The static page blocks network connections to data sources.
-Neither command publishes a website.
+`olympus observatory export [OUTPUT-DIR]` writes a standalone browser bundle.
+The default is `dist/olympus/` relative to the working directory.
+The exporter updates the eight demo files and preserves other files in the
+destination. The static page blocks network connections to data sources.
+
+For existing installations, rebuild the native binary using
+`scripts/build-observatory-go.sh` and replace calls to the old Node builder
+with `olympus observatory export`. `npm run build:demo` remains a local alias
+from the checkout. Pass an explicit output directory when invoking an installed
+binary from another directory.
 
 ## What the lamps mean
 
