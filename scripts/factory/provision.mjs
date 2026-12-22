@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, rmdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, linkSync, lstatSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { checkPrivateFile } from '../../github/provider.mjs';
@@ -139,20 +139,74 @@ async function registerSlack(plan, state, configFile, request) {
     if (app.workspace !== plan.slackWorkspace || app.repository !== plan.repository) throw new Error('Slack enrollment does not match the saved app.');
     return app;
   }
+  const pending = join(state, 'slack.pending.json');
+  let marker;
+  try { marker = lstatSync(pending); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (marker) {
+    let appId;
+    try {
+      if (marker.isFile() && marker.size <= 256 * 1024) appId = saved(pending)?.appId;
+    } catch {
+      // Invalid pending state still blocks another Slack create request.
+    }
+    throw slackReconciliationError(appId);
+  }
   if (!configFile) return undefined;
   const tokenPath = privateInput(configFile, [plan.root, plan.workspace, factoryRoot]);
-  const response = await request('https://slack.com/api/apps.manifest.create', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-    headers: { Authorization: 'Bearer ' + readFileSync(tokenPath, 'utf8').trim(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ manifest: JSON.stringify(plan.slackManifest) }),
-  });
-  const reply = await response.json();
-  if (!response.ok || !reply.ok || !/^A[A-Z0-9]+$/.test(reply.app_id ?? '')) {
+  const headers = { Authorization: 'Bearer ' + readFileSync(tokenPath, 'utf8').trim(), 'Content-Type': 'application/json' };
+  const body = JSON.stringify({ manifest: JSON.stringify(plan.slackManifest) });
+  const app = { appId: '', workspace: plan.slackWorkspace, repository: plan.repository };
+  try { store(pending, JSON.stringify(app) + '\n'); }
+  catch { throw new Error('Could not save pending Slack registration.'); }
+  let response, reply;
+  try {
+    response = await request('https://slack.com/api/apps.manifest.create', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000), headers, body,
+    });
+    reply = await response.json();
+  } catch {
+    throw slackReconciliationError();
+  }
+  if (response.ok && reply?.ok === false && (reply.app_id === undefined || reply.app_id === null || reply.app_id === '')) {
+    try { unlinkSync(pending); }
+    catch { throw slackReconciliationError(); }
     throw new Error('Slack app creation did not finish. Check the configuration token and workspace app list before retrying.');
   }
-  const app = { appId: reply.app_id, workspace: plan.slackWorkspace, repository: plan.repository };
-  store(file, JSON.stringify(app) + '\n');
+  if (!response.ok || reply?.ok !== true || !validSlackAppID(reply.app_id)) {
+    throw slackReconciliationError();
+  }
+  app.appId = reply.app_id;
+  const metadata = JSON.stringify(app) + '\n';
+  try { publishSlackState(file, metadata, linkSync); }
+  catch {
+    try { publishSlackState(pending, metadata, renameSync); }
+    catch { /* The original marker still protects retries. */ }
+    throw slackReconciliationError(app.appId);
+  }
+  try { unlinkSync(pending); }
+  catch { /* Saved metadata takes precedence on retry. */ }
   return app;
+}
+
+function publishSlackState(path, metadata, publish) {
+  const stage = path + '.' + randomBytes(16).toString('hex');
+  try {
+    store(stage, metadata);
+    publish(stage, path);
+  } finally {
+    try { unlinkSync(stage); }
+    catch { /* The private stage may already have been renamed. */ }
+  }
+}
+
+function validSlackAppID(value) {
+  return typeof value === 'string' && /^A[A-Z0-9]+$/.test(value);
+}
+
+function slackReconciliationError(appId) {
+  const detail = validSlackAppID(appId) ? 'Slack created app ' + appId : 'Slack app creation did not finish';
+  return new Error(detail + '. Reconcile slack.pending.json with the workspace app list before retrying.');
 }
 
 export function githubCredentials(plan, directory) {

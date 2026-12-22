@@ -70,7 +70,7 @@ mkdir -p -m 700 "$HOME/.local/share/software-factory"
 olympus factory provision-github ../example-team builder \
   --repo example-service --workspace ../example-service-builder \
   --credentials-dir "$HOME/.local/share/software-factory"
-node scripts/factory.mjs provision-slack ../example-team builder \
+olympus factory provision-slack ../example-team builder \
   --repo example-service --workspace ../example-service-builder \
   --credentials-dir "$HOME/.local/share/software-factory" \
   --config-token-file /private/path/workspace-config.token
@@ -93,6 +93,16 @@ link. Approve installation, invite the bot to the chosen channel, and generate
 an App-Level Token with `connections:write`. Save the bot and app tokens to
 separate mode-600 files and record the bot user ID (the `user_id` returned by
 Slack's `auth.test`). Keep configuration tokens on the operator host.
+
+If Slack registration stops with `NAME-apps/slack.pending.json` in the credential
+directory, check the selected workspace's app list before retrying. Use the App
+ID from the CLI or the pending file when available. If you confirm the app
+exists, save its `appId`, `workspace`, and `repository` as JSON in owner-only
+`NAME-apps/slack.json`, then remove the pending file. If you confirm no app
+was created, remove the pending file and rerun provisioning.
+An interrupted command may leave `NAME-apps/slack.lock`. Confirm that no Go
+or Node process is using this registration before removing a stale lock. Keep
+`slack.pending.json` in place while reconciling the registration.
 [Slack Manifest API](https://docs.slack.dev/reference/methods/apps.manifest.create/)
 and [Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode/).
 

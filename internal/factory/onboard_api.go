@@ -84,7 +84,11 @@ type GitHubStatusError int
 func (e GitHubStatusError) Error() string { return "GitHub request failed" }
 
 func (s Service) enrollmentRequest(ctx context.Context, method, endpoint, token, contentType string, body io.Reader, target any) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	return s.enrollmentRequestWithTimeout(ctx, method, endpoint, token, contentType, body, target, 10*time.Second)
+}
+
+func (s Service) enrollmentRequestWithTimeout(ctx context.Context, method, endpoint, token, contentType string, body io.Reader, target any, timeout time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {

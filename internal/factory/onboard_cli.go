@@ -10,10 +10,10 @@ import (
 )
 
 func parseOnboard(args []string) ([]string, map[string]string, bool, error) {
-	return parseEnrollmentOptions(args, true)
+	return parseEnrollmentOptions(args, true, false)
 }
 
-func parseEnrollmentOptions(args []string, onboard bool) ([]string, map[string]string, bool, error) {
+func parseEnrollmentOptions(args []string, onboard, slack bool) ([]string, map[string]string, bool, error) {
 	values := map[string]string{}
 	var positional []string
 	var apply bool
@@ -24,9 +24,16 @@ func parseEnrollmentOptions(args []string, onboard bool) ([]string, map[string]s
 			break
 		}
 		option, value, inline := strings.Cut(arg, "=")
+		if onboard && option == "--config-token-file" {
+			return nil, nil, false, unknownOption(option)
+		}
 		if !onboard {
 			switch option {
 			case "--repo", "--workspace", "--github-app", "--credentials-dir":
+			case "--config-token-file":
+				if !slack {
+					return nil, nil, false, unknownOption(option)
+				}
 			default:
 				if len(arg) > 1 && strings.HasPrefix(arg, "-") {
 					_, err := factoryPositionals([]string{arg}, 0)
@@ -40,7 +47,7 @@ func parseEnrollmentOptions(args []string, onboard bool) ([]string, map[string]s
 				return nil, nil, false, errors.New("Option '--apply' does not take an argument")
 			}
 			apply = true
-		case "--repo", "--workspace", "--runtime", "--role", "--github-app", "--credentials-dir", "--app-id", "--installation-id", "--key", "--slack-app-token-file", "--slack-bot-token-file", "--slack-bot-user":
+		case "--config-token-file", "--repo", "--workspace", "--runtime", "--role", "--github-app", "--credentials-dir", "--app-id", "--installation-id", "--key", "--slack-app-token-file", "--slack-bot-token-file", "--slack-bot-user":
 			if !inline {
 				i++
 				if i == len(args) {
@@ -66,6 +73,9 @@ func parseEnrollmentOptions(args []string, onboard bool) ([]string, map[string]s
 	required := []string{"--repo", "--workspace"}
 	if !onboard {
 		required = append(required, "--credentials-dir")
+	}
+	if slack {
+		required = append(required, "--config-token-file")
 	}
 	if err := missingOnboardOptions(values, "Missing options ", required...); err != nil {
 		return nil, nil, false, err

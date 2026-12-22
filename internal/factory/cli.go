@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n  provision-slack TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR --config-token-file FILE [--github-app SLUG]\n"
 
 type Deps struct {
 	AttachContext         context.Context
@@ -51,7 +51,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if args[0] == "doctor" {
 		return doctor(ctx, args[1:], stdout, deps.Runner)
 	}
-	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" && args[0] != "setup" && args[0] != "onboard" && args[0] != "provision-github" {
+	if args[0] != "roster" && args[0] != "verify" && args[0] != "run" && args[0] != "setup" && args[0] != "onboard" && args[0] != "provision-github" && args[0] != "provision-slack" {
 		return errors.New("Unknown command. See factory --help.")
 	}
 	count := 1
@@ -65,8 +65,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var err error
 	if args[0] == "onboard" {
 		positionals, onboardValues, apply, err = parseOnboard(args[1:])
-	} else if args[0] == "provision-github" {
-		positionals, onboardValues, _, err = parseEnrollmentOptions(args[1:], false)
+	} else if args[0] == "provision-github" || args[0] == "provision-slack" {
+		positionals, onboardValues, _, err = parseEnrollmentOptions(args[1:], false, args[0] == "provision-slack")
 	} else if args[0] == "setup" {
 		positionals, setupInput, err = parseSetup(args[1:])
 	} else {
@@ -85,6 +85,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	service := Service{FactoryRoot: root, Runner: deps.Runner, HTTPClient: deps.HTTPClient, Clock: deps.Clock, GitHubListen: deps.GitHubListen, GitHubApprovalTimeout: deps.GitHubApprovalTimeout}
 	if args[0] == "onboard" {
 		return service.onboard(ctx, positionals, onboardValues, apply, stdout)
+	}
+	if args[0] == "provision-slack" {
+		return service.provisionSlackCLI(ctx, positionals, onboardValues, stdout)
 	}
 	if args[0] == "provision-github" {
 		return service.provisionGitHubCLI(ctx, positionals, onboardValues, stdout)
