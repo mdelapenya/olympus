@@ -8,3 +8,5 @@
 node_modules/
 .DS_Store
 /dist/olympus/
+/kits/team-context/olympus-agent
+/kits/team-context/.agent-build.*/

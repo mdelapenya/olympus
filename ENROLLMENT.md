@@ -160,7 +160,7 @@ to generate the registration links and Slack manifest. Add the same
 host executable into the private credential directory so credential refresh
 can use a stable path independently of where you installed Olympus. The
 enrollment checks use the sandbox's shell tools, including Git, `curl` and
-`jq`. The kit's existing context-rendering command still uses Node.js.
+`jq`.
 
 Existing sandboxes may still resolve GitHub credentials through an installed
 Node provider. Keep its private directory and host Node executable available
@@ -175,7 +175,10 @@ until the GitHub binding has been replaced and verified.
   name, App slug and repository as shown under manual enrollment. Run
   `olympus factory verify TEAM NAME` before retiring the old provider.
 
-The kit exposes the pinned team instructions through `factory-context.mjs`.
+The kit exposes the pinned team instructions through `olympus-agent team context`.
+Before running `onboard --apply` or creating an environment from a generated
+template, prepare the team kit for the sandbox architecture. See the [team kit
+build instructions](kits/team-context/README.md#prepare-the-kit).
 Record who can authorize work in the team norms and choose a receiving session
 for each app before arming the PR watch or Slack listener.
 
@@ -263,6 +266,7 @@ Create a sandbox from this repository's directory. Replace the example
 workspace with a dedicated clone of the agent's product repository.
 
 ```sh
+sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
 sbx create --name example-builder codex /path/to/agent-workspace \
   --kit ./kits/team-context --kit ./kits/slack-socket-mode
 sbx inspect example-builder

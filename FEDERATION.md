@@ -8,7 +8,26 @@ update its pin independently.
 ## Initialize an extension
 
 Clone the factory in one directory and use a separate clone or a new Git
-repository for your own team. From the factory checkout:
+repository for your own team. Use `olympus team context` with the operator
+CLI. To install the lightweight `olympus-agent team context` on macOS or Linux,
+build from the module root with the destination directory already created:
+
+```sh
+GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false CGO_ENABLED=0 \
+  go build -o "$HOME/.local/bin/olympus-agent" ./cmd/olympus-agent
+```
+
+Invoke it from the factory checkout or a directory within it. From an
+independent installation or a different checkout, set `FACTORY_UPSTREAM` to
+the factory checkout. Relative values are resolved from the working directory.
+The loader uses the original pinned objects from that checkout and ignores
+Git replacement refs and inherited Git repository overrides.
+When upgrading an existing deployment, update startup instructions that
+invoke `factory-context.mjs` after installing the native executable or composing
+the updated team kit.
+`olympus-agent team-context` is also accepted as an alias.
+
+From the factory checkout:
 
 ```sh
 # Use a new directory or copy the example files you want into your team repo.
@@ -17,7 +36,7 @@ cp -R federation/example/. ../example-team/
 git init ../example-team
 olympus factory setup ../example-team --github-org example-org \
   --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
-node scripts/factory-context.mjs ../example-team engineer builder
+olympus team context ../example-team engineer builder
 ```
 
 Commit `factory.json` in your team repo with your local `NORMS.md`,
@@ -50,8 +69,9 @@ runtime, sandbox, repository and app identities. Use `olympus factory roster TEA
 generate a watcher roster from it. Keep the enrollment journal on the host.
 An example extension is available in [federation/example](federation/example/).
 
-Inside a sandbox that uses the team kit, set `FACTORY_UPSTREAM` to the
-mounted factory checkout and run
-`/usr/share/sandbox/kit/team-context/scripts/factory-context.mjs` with the
+Inside an enrolled sandbox, `FACTORY_UPSTREAM` points to
+`/workspace/factory-base`. For manual composition, set it to the mounted
+factory checkout. Run
+`/usr/share/sandbox/kit/team-context/olympus-agent team context` with the
 same arguments. The mounted factory and team policy repositories can both
 be read-only.

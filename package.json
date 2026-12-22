@@ -6,7 +6,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test tests/federation.test.mjs tests/live-reader.test.mjs tests/manifests.test.mjs kits/slack-socket-mode/test.mjs scripts/pr-watch-team.test.mjs && sh scripts/pr-approvals.test.sh && sh scripts/pr-watch.test.sh",
+    "test": "node --test tests/live-reader.test.mjs tests/manifests.test.mjs kits/slack-socket-mode/test.mjs scripts/pr-watch-team.test.mjs && sh scripts/pr-approvals.test.sh && sh scripts/pr-watch.test.sh",
     "demo": "GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org CGO_ENABLED=0 go run ./cmd/olympus observatory demo",
     "build:demo": "node scripts/build-observatory-demo.mjs"
   }

@@ -1,7 +1,8 @@
 # Contributing
 
 Run `go build ./...`, `go test ./...`, `go test -race ./...`, `go vet ./...`, and `npm test` before opening a change. For changes to a sandbox mixin, run
-`sbx kit validate ./kits/team-context` or
+`sh scripts/prepare-agent-kits.sh amd64` (use `arm64` for an arm64 sandbox)
+before running `sbx kit validate ./kits/team-context`, or run
 `sbx kit validate ./kits/slack-socket-mode` as applicable. Record the command,
 result, and revision tested in the pull request.
 

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/mdelapenya/olympus/internal/teamcontext"
 )
 
 type PlanInput struct {
@@ -176,10 +178,6 @@ func (s Service) Plan(ctx context.Context, directory, name string, input PlanInp
 
 func (p EnrollmentPlan) mounts() []string { return []string{p.Root, p.Workspace, p.FactoryRoot} }
 
-func contextPaths(role, name string) []string {
-	return []string{"ORG.md", "ACCOUNTS.md", "CHANNELS.md", "NORMS.md", "LOOPS.md", "roles/" + role + ".md", "team/" + name + "/README.md", "team/" + name + "/soul.md"}
-}
-
 func (s Service) validateEnrollmentContext(ctx context.Context, p EnrollmentPlan) error {
 	resolved, err := s.setupGit(ctx, p.FactoryRoot, "rev-parse", "--verify", p.Pin+"^{commit}")
 	if err != nil {
@@ -199,7 +197,7 @@ func (s Service) validateEnrollmentContext(ctx context.Context, p EnrollmentPlan
 	if !source["NORMS.md"] || !source["LOOPS.md"] {
 		return errors.New("Pinned factory commit predates reusable norms and loops.")
 	}
-	for _, path := range contextPaths(p.Role, p.Name) {
+	for _, path := range teamcontext.Paths(p.Role, p.Name) {
 		if source[path] {
 			body, err := s.setupGit(ctx, p.FactoryRoot, "show", p.Pin+":"+path)
 			if err != nil || len(body) > maxMetadata {

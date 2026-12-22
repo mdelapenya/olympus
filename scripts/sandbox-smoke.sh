@@ -2,6 +2,7 @@
 set -eu
 
 cd "$(dirname "$0")/.."
+sh scripts/prepare-agent-kits.sh "${SANDBOX_GOARCH:-$(go env GOARCH)}"
 root=$(mktemp -d)
 root=$(cd "$root" && pwd -P)
 name="olympus-ci-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-24)"
@@ -29,6 +30,6 @@ GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false go build -o "$root/olympus" ./cmd/o
   --github-app example-org-builder --credentials-dir "$root/state"
 creation_attempted=1
 sbx env create --force --skip-host-commands "$template"
-sbx exec "$name" -- node /usr/share/sandbox/kit/team-context/scripts/factory-context.mjs /workspace/factory-team engineer "$name" > "$root/context"
+sbx exec "$name" -- /usr/share/sandbox/kit/team-context/olympus-agent team context /workspace/factory-team engineer "$name" > "$root/context"
 grep -q '^# Factory context$' "$root/context"
 sbx exec "$name" -- sh -c 'test "$FACTORY_ROLE" = engineer && test "$FACTORY_SLACK_CHANNEL" = CEXAMPLE && gh --version >/dev/null'

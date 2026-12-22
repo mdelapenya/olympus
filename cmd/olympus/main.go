@@ -7,6 +7,7 @@ import (
 	"syscall"
 
 	"github.com/mdelapenya/olympus/internal/factory"
+	"github.com/mdelapenya/olympus/internal/teamcontext"
 	"github.com/mdelapenya/olympus/observatory"
 )
 
@@ -15,7 +16,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(termination, os.Interrupt)
 	args := os.Args[1:]
 	var code int
-	if len(args) > 0 && args[0] == "factory-github-provider" {
+	if len(args) > 0 && args[0] == "team" {
+		code = teamcontext.RunTeam(ctx, "olympus", args[1:], os.Stdout, os.Stderr, teamcontext.Dependencies{})
+	} else if len(args) > 0 && args[0] == "factory-github-provider" {
 		code = factory.RunGitHubProvider(ctx, args[1:], os.Stdout, os.Stderr)
 	} else if len(args) > 0 && args[0] == "factory" {
 		// During attach, the terminal delivers Ctrl+C directly to the foreground child.
