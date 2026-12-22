@@ -6,6 +6,10 @@ below are examples.
 
 ## Guided enrollment from the CLI
 
+Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
+`build/olympus/olympus` on your PATH. All nine factory commands are available
+through `olympus factory`..
+
 Start with a separate team Git repository and a dedicated clone of the
 product repository. Copy the [env file template](federation/example/enrollment.env.example)
 to a mode-600 file outside all sandbox mounts. Choose `codex` or
@@ -15,10 +19,10 @@ Create the credential directory with mode 700 and keep each token in its own
 mode-600 file. Fill in the token file paths as Slack issues them.
 
 ```sh
-node scripts/factory.mjs doctor
+olympus factory doctor
 git init ../example-team
 install -m 600 federation/example/enrollment.env.example /private/path/enrollment.env
-node scripts/factory.mjs provision ../example-team builder --env-file /private/path/enrollment.env
+olympus factory provision ../example-team builder --env-file /private/path/enrollment.env
 ```
 
 Follow the approval and credential instructions printed by the CLI. After you
@@ -29,15 +33,18 @@ credentials and channel access, and records the agent only after sandbox
 verification. The coding agent uses its own runtime login. Configure that login
 for the selected runtime when preparing the sandbox host.
 
-The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` and
-uses it to create the sandbox. It declares the selected runtime, the product
-checkout, the read-only team and factory mounts, and the two kits. The CLI
+The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` for
+review. Each creation attempt uses a separate owner-only file in that same
+directory. Keep the attempt file while its sandbox exists. If creation fails,
+check the sandbox inventory before clearing the attempt file. The template
+declares the selected runtime, product checkout, read-only team and factory
+mounts, and the two kits. The CLI
 applies GitHub and Slack bindings separately on the host. You can inspect the
 generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 [sandbox environment file reference](https://docs.docker.com/ai/sandboxes/configuration/environment-files/).
 
 ```sh
-node scripts/factory.mjs run ../example-team builder
+olympus factory run ../example-team builder
 ```
 
 ## Run enrollment steps individually
@@ -49,11 +56,11 @@ Sandboxes. GitHub and Slack bindings cover repository and channel access.
 See [Federation](FEDERATION.md) for what belongs in the team repository.
 
 ```sh
-node scripts/factory.mjs doctor
+olympus factory doctor
 git init ../example-team
-node scripts/factory.mjs setup ../example-team --github-org example-org \
+olympus factory setup ../example-team --github-org example-org \
   --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
-node scripts/factory.mjs onboard ../example-team builder \
+olympus factory onboard ../example-team builder \
   --repo example-service --workspace ../example-service-builder
 ```
 
@@ -67,10 +74,10 @@ Run them on the host from which you will enroll the engineer.
 
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
-node scripts/factory.mjs provision-github ../example-team builder \
+olympus factory provision-github ../example-team builder \
   --repo example-service --workspace ../example-service-builder \
   --credentials-dir "$HOME/.local/share/software-factory"
-node scripts/factory.mjs provision-slack ../example-team builder \
+olympus factory provision-slack ../example-team builder \
   --repo example-service --workspace ../example-service-builder \
   --credentials-dir "$HOME/.local/share/software-factory" \
   --config-token-file /private/path/workspace-config.token
@@ -93,12 +100,22 @@ link. Approve installation, invite the bot to the chosen channel, and generate
 an App-Level Token with `connections:write`. Save the bot and app tokens to
 separate mode-600 files and record the bot user ID (the `user_id` returned by
 Slack's `auth.test`). Keep configuration tokens on the operator host.
+
+If Slack registration stops with `NAME-apps/slack.pending.json` in the credential
+directory, check the selected workspace's app list before retrying. Use the App
+ID from the CLI or the pending file when available. If you confirm the app
+exists, save its `appId`, `workspace`, and `repository` as JSON in owner-only
+`NAME-apps/slack.json`, then remove the pending file. If you confirm no app
+was created, remove the pending file and rerun provisioning.
+An interrupted command may leave `NAME-apps/slack.lock`. Confirm that no Go
+or Node process is using this registration before removing a stale lock. Keep
+`slack.pending.json` in place while reconciling the registration.
 [Slack Manifest API](https://docs.slack.dev/reference/methods/apps.manifest.create/)
 and [Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode/).
 
 ```sh
 chmod 600 /private/path/builder-app.token /private/path/builder-bot.token
-node scripts/factory.mjs onboard ../example-team builder \
+olympus factory onboard ../example-team builder \
   --repo example-service --workspace ../example-service-builder --apply \
   --credentials-dir "$HOME/.local/share/software-factory" \
   --slack-app-token-file /private/path/builder-app.token \
@@ -119,14 +136,49 @@ on the host, verifies GitHub and Slack again from inside the sandbox and writes
 in the team repository.
 
 ```sh
-node scripts/factory.mjs verify ../example-team builder
-node scripts/factory.mjs roster ../example-team > /private/path/review-roster.tsv
-node scripts/factory.mjs run ../example-team builder
+olympus factory verify ../example-team builder
+olympus factory roster ../example-team > /private/path/review-roster.tsv
+olympus factory run ../example-team builder
 ```
 
 `verify` checks the enrolled sandbox and its effective identities. `roster`
 outputs the member-to-App mapping used by the [PR watcher](scripts/pr-watch.md).
-The kit exposes the pinned team instructions through `factory-context.mjs`.
+The native doctor checks Git, sandbox inventory and sandbox command availability.
+Olympus searches for
+the factory checkout above its executable and then above the working directory.
+Set `OLYMPUS_FACTORY_ROOT` to the factory checkout when running an installed
+binary from elsewhere. Use a team checkout and parent directories you trust. Olympus
+opens the agent inventory relative to the verified checkout and rejects
+symlinked inventory directories and files.
+Native verification uses `sh`, `curl` and `jq` inside the existing sandbox
+to check the scoped Slack bindings. It reports missing `curl` or `jq`
+separately from failed Slack verification.
+
+Use `olympus factory onboard TEAM NAME --repo REPO --workspace CHECKOUT`
+to generate the registration links and Slack manifest. Add the same
+`--apply` options shown above to enroll with Olympus. Apply copies the
+host executable into the private credential directory so credential refresh
+can use a stable path independently of where you installed Olympus. The
+enrollment checks use the sandbox's shell tools, including Git, `curl` and
+`jq`.
+
+Existing sandboxes may still resolve GitHub credentials through an installed
+Node provider. Keep its private directory and host Node executable available
+until the GitHub binding has been replaced and verified.
+
+- For an interrupted enrollment, rerun the same Olympus `onboard --apply`
+  command with the original credential directory. Olympus validates the old
+  provider and creates a sibling `github-native` directory before rebinding.
+- For an enrolled sandbox, use `olympus factory install-github-provider`
+  with the existing private configuration and PEM and a new private destination.
+  Pass the printed launcher path to `scripts/bind-github.sh` with the sandbox
+  name, App slug and repository as shown under manual enrollment. Run
+  `olympus factory verify TEAM NAME` before retiring the old provider.
+
+The kit exposes the pinned team instructions through `olympus-agent team context`.
+Before running `onboard --apply` or creating an environment from a generated
+template, prepare the team kit for the sandbox architecture. See the [team kit
+build instructions](kits/team-context/README.md#prepare-the-kit).
 Record who can authorize work in the team norms and choose a receiving session
 for each app before arming the PR watch or Slack listener.
 
@@ -137,6 +189,8 @@ replaced or creation finished before its ID was recorded, inspect it with
 `sbx inspect` and reconcile it before continuing. For an interrupted provider
 installation, inspect the private enrollment directory before retrying.
 Keep the journal, PEM and Slack token files outside all mounted checkouts.
+Olympus checks filesystem identity for credential paths and their ancestors,
+including alternate capitalization on case-insensitive volumes.
 
 For ongoing operation, run `verify` after credential rotation or policy
 changes. Use the [revocation procedure](SECURITY.md) for offboarding and
@@ -150,7 +204,7 @@ Generate a permission profile to use when creating the app in your GitHub
 organization's settings.
 
 ```sh
-node scripts/manifest.mjs github example-factory-builder https://example.com/factory
+olympus manifest github example-factory-builder https://example.com/factory
 ```
 
 In **Organization settings → Developer settings → GitHub Apps**, create a
@@ -174,7 +228,7 @@ permissions and checks its repository list.
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
 chmod 600 /private/path/builder.json /private/path/builder.pem
-node github/install-provider.mjs /private/path/builder.json /private/path/builder.pem \
+olympus factory install-github-provider /private/path/builder.json /private/path/builder.pem \
   "$HOME/.local/share/software-factory/example-builder"
 ```
 
@@ -189,7 +243,7 @@ and [scoping installation tokens](https://docs.github.com/en/apps/creating-githu
 ### 2. Register a Slack App
 
 ```sh
-node scripts/manifest.mjs slack example-builder
+olympus manifest slack example-builder
 ```
 
 Paste the generated JSON into [Slack's Create from a manifest flow](https://api.slack.com/apps).
@@ -211,7 +265,20 @@ See [Slack Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socke
 Create a sandbox from this repository's directory. Replace the example
 workspace with a dedicated clone of the agent's product repository.
 
+On a clean host with Go installed, prime the cache from the module root
+while your configured Go module proxy is reachable.
+
 ```sh
+GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
+```
+
+Substitute your Go module proxy URL if you use a mirror. This downloads
+the pinned host toolchain and module dependencies for offline kit
+preparation. The same cache works for both Linux sandbox architectures.
+Select `amd64` or `arm64` to match the sandbox.
+
+```sh
+sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
 sbx create --name example-builder codex /path/to/agent-workspace \
   --kit ./kits/team-context --kit ./kits/slack-socket-mode
 sbx inspect example-builder
@@ -241,7 +308,8 @@ bot's identity with the app installed in Slack before posting. The same
 listener can be run on the host instead:
 
 ```sh
-node --env-file=/private/path/slack.env kits/slack-socket-mode/slack-listen.mjs 300 CEXAMPLE
+set -a; . /private/path/slack.env; set +a # Only source a trusted shell-compatible file.
+olympus slack listen 300 CEXAMPLE
 ```
 
 To send a handoff as the enrolled bot, run the post tool from the sandbox with
@@ -249,8 +317,17 @@ its scoped credential, or from the host with the private Slack environment
 file. Supply the returned Slack timestamp as the optional second argument to
 reply in the same thread.
 
+Inside a sandbox with the team kit:
+
 ```sh
-node --env-file=/private/path/slack.env slack/post.mjs CEXAMPLE < handoff.txt
+/usr/share/sandbox/kit/team-context/olympus-agent slack post CEXAMPLE < handoff.txt
+```
+
+On the host with a native `olympus-agent` on your PATH:
+
+```sh
+set -a; . /private/path/slack.env; set +a # Only source a trusted shell-compatible file.
+olympus-agent slack post CEXAMPLE < handoff.txt
 ```
 
 See [Docker Sandboxes credential management](https://docs.docker.com/ai/sandboxes/configuration/credentials/)

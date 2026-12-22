@@ -1,6 +1,6 @@
 # PR watches and approvals
 
-Use authenticated `gh`, Git, Node.js, `jq` and either `shasum` or `sha256sum`. Check the scoped bot
+Use authenticated `gh`, Git, `jq` and either `shasum` or `sha256sum`. Check the scoped bot
 identity first. Pick one watch owner per PR and keep its state private.
 
 ```sh
@@ -26,9 +26,9 @@ credential for each receiving session.
 ```sh
 export PR_WATCH_ROSTER=/path/to/team/apps.tsv
 export PR_WATCH_REPOS='example-org/example-service'
-node scripts/pr-watch-team.mjs scan builder
-node scripts/pr-watch-team.mjs watch builder
-node scripts/pr-watch-team.mjs audit
+olympus-agent team watch scan builder
+olympus-agent team watch watch builder
+olympus-agent team watch audit
 ```
 
 Team discovery uses the PR's App author and its `Reviewers:` header. The
@@ -40,3 +40,17 @@ the same member name and state directory as the team watcher.
 
 If a watcher leaves a state lock, verify its owner stopped before removing
 the lock. Keep the delivery files so unacknowledged observations can replay.
+
+## Upgrade a receiving session
+
+Install a native `olympus-agent` alongside `pr-watch.sh`, or set
+`PR_WATCH_HELPER` to the helper's absolute path. The operator binary also
+accepts `olympus team watch`. In the team kit, use
+`/usr/share/sandbox/kit/team-context/olympus-agent team watch`. The binary
+finds the kit helper under its adjacent `scripts/` directory.
+
+Keep the existing roster, repository list, shared status directory and
+`XDG_STATE_HOME` settings so the new command replays pending deliveries and
+the shell helper continues to handle ACKs. Stop the old receiving command
+before starting its replacement to keep one receiver per App. To upgrade a
+kit, rerun its preparation script and compose it with the new binary.

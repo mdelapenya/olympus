@@ -46,22 +46,36 @@ else
   interval=${3:-1800} max=${4:-7000}
   decimal "$interval" && decimal "$max" && [ "$interval" != 0 ] || usage
   if [ "$max" -ne 0 ] && [ -f "${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/pr-watch/team-managed" ]; then
-    echo "pr-watch: this environment uses pr-watch-team.mjs watch; individual one-pass scans and ACKs are available" >&2
+    echo "pr-watch: this environment uses olympus-agent team watch watch; individual one-pass scans and ACKs are available" >&2
     exit 2
   fi
 fi
 
 mkdir -p "$state" || fail "could not create $state"
 lock="$f.lock"
-mkdir "$lock" 2>/dev/null || fail "state locked by another process: $lock"
+owned=false
+interrupted=false
 tmp=
 cleanup() {
-  if [ -n "$tmp" ]; then rm -f "$tmp"; fi
-  rm -f "$lock/pid"
+  # Cleanup commands inherit this mask when team watch signals the group.
+  trap '' HUP INT TERM PIPE
+  [ "$owned" = true ] || return 0
+  # mktemp can create a file before the shell captures its name. Clean all
+  # delivery staging files in this invocation's private lock directory.
+  rm -f "$lock/pid" "$lock"/prw.*
   rmdir "$lock"
 }
 trap cleanup EXIT
+trap 'interrupted=true' HUP INT TERM PIPE
+# The group may be interrupted just as mkdir acquires the lock. Let mkdir
+# report the result before the parent exits and runs ownership-aware cleanup.
+if (trap '' HUP INT TERM PIPE; exec mkdir "$lock") 2>/dev/null; then
+  owned=true
+else
+  fail "state locked by another process: $lock"
+fi
 trap 'exit 1' HUP INT TERM PIPE
+[ "$interrupted" = false ] || exit 1
 printf '%s\n' "$$" > "$lock/pid" || fail "could not record the process ID"
 
 tab=$(printf '\t')

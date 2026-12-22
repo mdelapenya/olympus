@@ -3,14 +3,14 @@ schemaVersion: "3"
 kind: mixin
 displayName: Factory team kit
 description: Team operating rules and reusable sandbox workflow commands
-version: "0.2.1"
+version: "0.2.2"
 capabilities:
   - type: com.docker.sandbox/agent-context@2
     config:
       content: |
         Read the workspace's team rules before taking work.
         For a factory-enrolled sandbox, load the pinned team rules with
-        node /usr/share/sandbox/kit/team-context/scripts/factory-context.mjs /workspace/factory-team "$FACTORY_ROLE" "$FACTORY_MEMBER"
+        /usr/share/sandbox/kit/team-context/olympus-agent team context /workspace/factory-team "$FACTORY_ROLE" "$FACTORY_MEMBER"
         Team workflow commands are in /usr/share/sandbox/kit/team-context/scripts/.
         Read /usr/share/sandbox/kit/team-context/README.md for usage.
         Verify your scoped GitHub bot identity and the repository before writing.

@@ -185,7 +185,7 @@ remaining gates. An unresolved required check keeps the merge open.
 | Trigger | Daily for active sandboxes and on authentication failure or identity mismatch. |
 | Owner | Host operator for the probe, coordinator for follow-up. |
 | Wake | Scheduled host check or incident report. |
-| Iteration | From the sandbox's normal environment, verify the expected GitHub App and access to a private repo it should be able to read. Run `node scripts/factory.mjs verify <team-checkout> <engineer>` for Olympus-enrolled sandboxes. Check the scoped binding and network policy on failure. Pause GitHub writes until both checks pass again. |
+| Iteration | From the sandbox's normal environment, verify the expected GitHub App and access to a private repo it should be able to read. Run `olympus factory verify <team-checkout> <engineer>` for Olympus-enrolled sandboxes. Check the scoped binding and network policy on failure. Pause GitHub writes until both checks pass again. |
 | State | Per-sandbox check time, expected identity, permitted repository, and unresolved failures. |
 | Exit | Verification succeeds or the sandbox is retired. |
 | Escalation | Report the redacted failure to the host operator. Record an unreachable host as unchecked and schedule a retry. |

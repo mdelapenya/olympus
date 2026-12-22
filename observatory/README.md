@@ -5,16 +5,18 @@ the time of the last successful sample and recent activity. List gives a compact
 keyboard-accessible view. Pause motion stops the scenery and event effects.
 The initial setting follows the device's reduced motion preference.
 
-Run one command from the Olympus root with Node 22 or later.
+Build the Observatory from the Olympus root, then choose a launch mode.
 
 ```sh
-node scripts/observatory.mjs --demo
-node scripts/observatory.mjs ../example-team
-node scripts/observatory.mjs --mapping /private/observatory.local.json
+scripts/build-observatory-go.sh
+build/olympus/olympus observatory demo
+build/olympus/olympus observatory serve ../example-team
+build/olympus/olympus observatory serve --mapping /path/to/observatory.local.json
 ```
 
-Open [the observatory](http://127.0.0.1:7777) or [localhost](http://localhost:7777) on the same host. Set PORT to
-change the port. Stop with Ctrl+C. Demo generates synthetic activity offline.
+Open [the observatory](http://127.0.0.1:7777) on the same host. Set `PORT` to
+change the port or use `PORT=0` to allocate a port and print its URL. Stop with
+Ctrl+C. Demo generates synthetic activity offline.
 
 ## A living roster
 
@@ -65,9 +67,9 @@ its start time. Subagent labels link starts to outcomes within the workspace.
 A start records an observation and does not guarantee a task is still running.
 
 The probe queries the local T3 statev2 database read-only, scoped to the
-exact workspace root. It uses Node SQLite from Node 22.13 or the sqlite3 CLI
-on earlier Node 22 releases. Each refresh samples the eight most recently
-updated threads, up to 16 items and three provider turns per thread, and keeps up to
+exact workspace root. The Go probe uses an embedded SQLite driver. Each refresh
+samples the eight most recently updated threads, up to 16 items and three
+provider turns per thread, and keeps up to
 12 records per event type within 24 hours. Session rows show the last state
 update. This sample can miss events. A missing or incompatible database
 leaves Git monitoring available. The feed includes categories, statuses,
@@ -84,7 +86,7 @@ repository and never share the key.
 ```sh
 mkdir -p "$HOME/.config/olympus"
 OLYMPUS_READER_KEY_FILE="$HOME/.config/olympus/reader.key" \
-  node scripts/observatory.mjs --mapping /private/observatory.local.json
+  build/olympus/olympus observatory serve --mapping /path/to/observatory.local.json
 ```
 
 Use a mapping entry with `"t3": true`. The server creates an owner-only key.
@@ -92,12 +94,19 @@ Select Browse conversations on an island or select a runtime event.
 Choose the key file in the local viewer. Lock or reload to clear the in-memory
 key. To rotate it, restart with a fresh key path.
 
-On macOS, set `OLYMPUS_MAC_READER=1` alongside the key file to allow
-same-login access. This trusts all local processes running under the
-server account. The server checks the client socket owner with
-`/usr/sbin/lsof` on each read and still requires a same-origin request.
-If verification fails, the key picker remains available. Disable the
-option and restart to require the key on this Mac again.
+For a one-time login without a key file, run the server in a private terminal.
+
+```sh
+olympus observatory serve --mapping /path/to/observatory.local.json --login
+```
+
+Open the private link within five minutes. Anyone with the unused link can
+read private activity, so keep it out of shared logs. The browser removes
+the fragment and exchanges it once for an eight-hour session held in tab
+memory. Lock or reload to forget it. Restart the server to revoke it or
+issue a fresh link. The existing key file can also be enabled as a fallback.
+This replaces the macOS same-login option. The listener remains restricted
+to loopback. For a trusted local forward use the same local port.
 
 The archive lists project conversations beyond the sampled feed, newest
 first in pages of 20. A session opens its conversation, which can span
@@ -117,9 +126,16 @@ open a workshop record, or visit an island’s chronicles. The browser builds
 60 fictional conversations with 360 events and adds another event every
 four seconds. No sandbox connection, credentials or profile data are used.
 
-`npm run build:demo` writes a standalone browser bundle to
-`dist/olympus/`. The static page blocks network connections to data sources.
-Neither command publishes a website.
+`olympus observatory export [OUTPUT-DIR]` writes a standalone browser bundle.
+The default is `dist/olympus/` relative to the working directory.
+The exporter updates the eight demo files and preserves other files in the
+destination. The static page blocks network connections to data sources.
+
+For existing installations, rebuild the native binary using
+`scripts/build-observatory-go.sh` and replace calls to the old Node builder
+with `olympus observatory export`. `npm run build:demo` remains a local alias
+from the checkout. Pass an explicit output directory when invoking an installed
+binary from another directory.
 
 ## What the lamps mean
 
@@ -133,7 +149,7 @@ Amber indicates missing evidence. Check the last sample time and coverage.
 After two missed intervals a connected reading becomes stale. A failed
 probe backs off up to 40 seconds. Check the configured host path or verify
 that batch SSH to the existing `<sandbox>.sbx` alias opens in the workspace
-with Git and Node available. Host key verification is mandatory. The
+with Git available. Host key verification is mandatory. The
 collector skips stopped, missing and mismatched instances before SSH.
 It never calls `sbx exec`, enrolls users or provisions SSH.
 
@@ -154,14 +170,40 @@ not trigger commit celebrations. This is a sampled view, not an audit log.
 ## Trust boundary
 
 Use only trusted workspaces, SSH configuration and inventory. The host
-sends the bundled probe to Node over SSH stdin. Opaque fingerprints and
+sends the architecture-specific probe over SSH stdin and runs it from a
+private temporary directory that is removed on exit. Opaque fingerprints and
 counts return to the collector. No App credentials, chats, patches or PR
 watch state are needed. The activity stream includes display aliases, artwork
 indices, source types, counts, timing and event labels. No external assets
 or analytics are loaded. The summary is unauthenticated on IPv4 loopback.
 Other local users can read that summary. Do not expose it through a proxy.
 
-Run `npm test` for offline regression tests. To exercise discovery with
+Run `go test ./...` for offline regression tests. To exercise discovery with
 a disposable team, add a second workspace while the page is open, edit a
 file twice, commit in a linked worktree, then remove the mapping. Check the
 activity log, island count and detail panel without reloading.
+
+### Native Observatory
+
+Build the native controller and Linux probes with `scripts/build-observatory-go.sh`.
+The optional first argument selects the output directory (default `./build/olympus`).
+The build uses Go 1.25.6 and produces `olympus`, `olympus-linux-amd64`, and
+`olympus-linux-arm64`. Run `build/olympus/olympus observatory demo` for the
+synthetic view, or `build/olympus/olympus observatory serve --probe-dir build/olympus TEAM_ROOT`
+for a live team. A private mapping uses `olympus observatory serve --probe-dir DIR
+--mapping FILE --profiles TEAM_ROOT`. The `observatory` namespace separates these
+commands from other Olympus workflows. When `--probe-dir` is omitted, the
+controller looks for the probes next to its executable.
+
+For direct diagnostics, run `olympus observatory probe observe LIMIT git|t3`
+or `olympus observatory probe read KIND REF PAGE` from the target workspace
+with the binary on PATH. The probe emits JSON to stdout. The read command
+can return private T3 data.
+
+The controller listens on IPv4 loopback; `PORT` selects the port. Sandbox probes
+require verified SSH aliases and a writable, executable temporary directory
+on Linux amd64 or arm64. Each
+sample transfers the architecture-specific probe over SSH, so its binary size
+and polling frequency determine transfer costs. Verify those assumptions and
+throughput for each sandbox before live cutover. Building does not deploy or
+install anything remotely.
