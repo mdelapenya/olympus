@@ -7,6 +7,7 @@ sh scripts/prepare-agent-kits.sh "$arch"
 root=$(mktemp -d)
 root=$(cd "$root" && pwd -P)
 name="olympus-ci-$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-24)"
+member="fixture-builder"
 template="$root/state/$name-sandbox/sbxenv.yaml"
 creation_attempted=0
 cleanup() {
@@ -27,9 +28,9 @@ git -C "$root/product" remote add origin https://github.com/example-org/example-
 GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false go build -o "$root/olympus" ./cmd/olympus
 cli="$root/olympus"
 echo "Checking host CLI and enrollment plan"
-"$cli" factory doctor
-"$cli" factory setup "$root/team" --github-org example-org --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
-"$cli" factory onboard "$root/team" "$name" \
+"$cli" doctor
+"$cli" init "$root/team" --github-org example-org --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
+"$cli" agent enroll "$name" --team "$root/team" \
   --repo example-service --workspace "$root/product" --runtime codex \
   --github-app example-org-builder > "$root/plan"
 jq -e --arg name "$name" '
@@ -49,7 +50,7 @@ FACTORY_UPSTREAM="$PWD" "$cli" team context "$root/team" engineer "$name" > "$ro
 grep -Fx "Upstream revision: $(git rev-parse HEAD)" "$root/expected"
 grep -Fx "Fixture member $name" "$root/expected"
 
-"$cli" factory sandbox-template "$root/team" "$name" \
+"$cli" agent provision env "$name" --team "$root/team" \
   --repo example-service --workspace "$root/product" --runtime codex \
   --github-app example-org-builder --credentials-dir "$root/state"
 # Ship the full CLI through the read-only fixture mount for the guest probe.
@@ -92,19 +93,53 @@ jq -es 'length == 2 and all(.[]; .total == 1 and .skipped == 0) and
   .[0].trees[0].files == 0 and .[1].trees[0].files == 1 and
   .[0].trees[0].fingerprint != .[1].trees[0].fingerprint' "$root/samples" >/dev/null
 
-echo "Checking roster and refusal to attach to a replaced sandbox"
-sbx ls --format json > "$root/inventory"
-id=$(jq -er --arg name "$name" '.[] | select(.name == $name) | .id | select(length > 0)' "$root/inventory")
-jq -n --arg name "$name" --arg id "stale-$id" '{
-  ($name): {sandbox: $name, sandboxId: $id, githubApp: "example-org-builder",
+echo "Checking discovery and read-only rejection of an unbound existing target"
+sbx ls --json > "$root/inventory"
+id=$(jq -er --arg name "$name" '[.[] | select(.name == $name)] | select(length == 1) | .[0].id | select(length > 0)' "$root/inventory")
+"$cli" agent discover --team "$root/team" --format json > "$root/discovery"
+jq -e --arg name "$name" --arg id "$id" '.rows | any(.sandbox == $name and .sandboxId == $id)' "$root/discovery" >/dev/null
+for apply in preview apply; do
+  status=0
+  if [ "$apply" = preview ]; then
+    "$cli" agent enroll "$member" --team "$root/team" --sandbox "$name" > "$root/preview" 2> "$root/error" || status=$?
+  else
+    "$cli" agent enroll "$member" --team "$root/team" --sandbox "$name" --sandbox-id "$id" --apply > "$root/preview" 2> "$root/error" || status=$?
+  fi
+  test "$status" -eq 1
+  test -s "$root/error"
+  test ! -e "$root/team/team/agents.json"
+done
+# Optional synthetic identity adapter: real disposable target and ID, fixture
+# identity/binding responses. This never establishes actual GitHub/Slack access.
+if [ "${SANDBOX_ADOPTION_FIXTURE:-0}" = 1 ]; then
+  sh scripts/sandbox-adoption-fixture.sh "$cli" "$root/team" "$member" "$name" "$id"
+fi
+sbx ls --json > "$root/after"
+jq -e --arg name "$name" --arg id "$id" '[.[] | select(.name == $name)] | length == 1 and .[0].id == $id' "$root/after" >/dev/null
+
+echo "Checking exact legacy roster bytes and refusal of a replaced target"
+jq -n --arg name "$member" --arg sandbox "$name" --arg id "stale-$id" '{
+  ($name): {sandbox: $sandbox, sandboxId: $id, githubApp: "example-org-builder",
             repository: "example-org/example-service", slackBotUser: "UEXAMPLE"}
 }' > "$root/team/team/agents.json"
+"$cli" agent list --team "$root/team" --format tsv > "$root/canonical-roster"
 "$cli" factory roster "$root/team" > "$root/roster"
-printf 'member\tapp\n%s\texample-org-builder\n' "$name" > "$root/expected-roster"
+printf 'member\tapp\n%s\texample-org-builder\n' "$member" > "$root/expected-roster"
 cmp "$root/expected-roster" "$root/roster"
+cmp "$root/roster" "$root/canonical-roster"
+# Keep the legacy handle==sandbox stale-target coverage too.
+for handle in "$member" "$name"; do
+jq -n --arg name "$handle" --arg sandbox "$name" --arg id "stale-$id" '{
+  ($name): {sandbox: $sandbox, sandboxId: $id, githubApp: "example-org-builder",
+            repository: "example-org/example-service", slackBotUser: "UEXAMPLE"}
+}' > "$root/team/team/agents.json"
 for command in verify run; do
   status=0
-  "$cli" factory "$command" "$root/team" "$name" </dev/null 2>"$root/error" || status=$?
+  "$cli" agent "$command" "$handle" --team "$root/team" </dev/null 2>"$root/error" || status=$?
   test "$status" -eq 1
-  grep -Fx 'factory: The enrolled sandbox is missing or has been replaced.' "$root/error"
+  status=0
+  "$cli" factory "$command" "$root/team" "$handle" </dev/null 2>"$root/error" || status=$?
+  test "$status" -eq 1
+  grep -Eq '^factory: .*([Rr]eplaced|ID)' "$root/error"
+done
 done

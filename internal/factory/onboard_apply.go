@@ -21,10 +21,11 @@ type EnrollInput struct {
 }
 
 type EnrollmentRecord struct {
+	Host         string `json:"host,omitempty"`
 	Role         string `json:"role"`
 	Runtime      string `json:"runtime"`
-	Sandbox      string `json:"sandbox"`
-	SandboxID    string `json:"sandboxId"`
+	Sandbox      string `json:"sandbox,omitempty"`
+	SandboxID    string `json:"sandboxId,omitempty"`
 	Repository   string `json:"repository"`
 	GitHubApp    string `json:"githubApp"`
 	SlackBotUser string `json:"slackBotUser"`
@@ -81,16 +82,16 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 	}
 	defer root.Close()
 	err = s.WithTeamLock(ctx, root, func() error {
-		settings, err := readVerifySettings(root)
+		saved, err := ReadSettings(root)
+		if err != nil {
+			return err
+		}
+		settings, err := parseVerifySettings(saved)
 		if err != nil {
 			return err
 		}
 		if settings.GitHubOrganization != p.Organization || settings.SlackWorkspaceID != p.SlackWorkspace || settings.SlackChannelID != p.SlackChannel {
 			return errors.New("Team settings changed. Regenerate the enrollment plan.")
-		}
-		saved, err := ReadSettings(root)
-		if err != nil {
-			return err
 		}
 		if verifyString(saved, "upstreamCommit") != p.Pin {
 			return errors.New("Team settings changed. Regenerate the enrollment plan.")
@@ -231,6 +232,9 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 			return err
 		}
 
+		if err := (verificationSnapshot{inventory: inventory, settings: saved}).unchanged(root); err != nil {
+			return err
+		}
 		record = EnrollmentRecord{Role: p.Role, Runtime: p.Runtime, Sandbox: p.Name, SandboxID: instance, Repository: p.Repository, GitHubApp: p.GitHubApp, SlackBotUser: botUser}
 		inventory[p.Name], _ = json.Marshal(record)
 		team := filepath.Join(p.Root, "team")

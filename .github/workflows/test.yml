@@ -23,9 +23,16 @@ jobs:
         with:
           node-version: '22'
       - run: go mod download
+      - name: Check host shell consumers without sandbox credentials
+        run: |
+          bash -n scripts/sandbox-smoke.sh
+          for script in scripts/sandbox-adoption-fixture.sh scripts/sandbox-adoption-fixture.test.sh scripts/bind-slack.sh; do
+            sh -n "$script"
+          done
       - run: sh scripts/prepare-agent-kits.sh amd64
       - run: sh scripts/prepare-agent-kits.sh arm64
       - run: go build ./...
+      - run: sh scripts/sandbox-adoption-fixture.test.sh
       - run: go test ./...
       - run: go test -race ./...
       - run: go vet ./...

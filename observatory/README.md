@@ -10,7 +10,7 @@ Build the Observatory from the Olympus root, then choose a launch mode.
 ```sh
 scripts/build-observatory-go.sh
 build/olympus/olympus observatory demo
-build/olympus/olympus observatory serve ../example-team
+build/olympus/olympus serve --team ../example-team
 build/olympus/olympus observatory serve --mapping /path/to/observatory.local.json
 ```
 
@@ -23,12 +23,21 @@ Ctrl+C. Demo generates synthetic activity offline.
 Team mode watches the [enrollment](../ENROLLMENT.md) inventory at
 `team/agents.json`. Enroll as usual. On the next poll the new agent gets
 a named island. Removing a record withdraws its island and events. A changed
-record starts a fresh baseline. An empty object is a valid team. A missing
+record starts a fresh baseline. Every poll rereads inventory and mapping;
+results from the previous target generation cannot overwrite the new one. An empty object is a valid team. A missing
 or malformed inventory shows a warning and suspends new sampling until fixed.
 
-For an existing team, use a separate operator-owned JSON file outside the
-checkout. This replaces the inventory and enables host paths and worktree limits.
-Use distinct aliases and one entry per workspace. Update by atomic rename.
+For a team, use `olympus serve --team TEAM --mapping PRIVATE_FILE` to join a
+separate operator-owned JSON mapping by handle. It can add observation options
+such as `limit`, `island` and opt-in `t3`. Conflicting sandbox names/IDs,
+host targets versus tracked sandboxes and unknown handles fail; a mapping does
+not replace pinned identity. An unmapped host is unavailable: tracked host
+metadata alone never authorizes local execution. Explicit private mapping is
+required for host observation.
+
+Standalone `olympus observatory serve --mapping FILE [--profiles TEAM]` retains
+its independent mapping-only mode. Use distinct aliases and one entry per
+workspace. Update by atomic rename.
 
 ```json
 {
@@ -38,7 +47,8 @@ Use distinct aliases and one entry per workspace. Update by atomic rename.
 ```
 
 Use the exact name and ID from `sbx ls --json`. A changed ID requires
-operator verification. Island styles 0–5 are observatory, star temple, library,
+operator verification. A mismatched ID displays **Identity changed** and skips
+probing the replacement; there is no fallback to host. Island styles 0–5 are observatory, star temple, library,
 forge, amphitheatre and throne. Omit the style for a stable assignment from
 the alias. Styles repeat for larger teams. Names remain unique.
 
@@ -189,10 +199,10 @@ Build the native controller and Linux probes with `scripts/build-observatory-go.
 The optional first argument selects the output directory (default `./build/olympus`).
 The build uses Go 1.25.6 and produces `olympus`, `olympus-linux-amd64`, and
 `olympus-linux-arm64`. Run `build/olympus/olympus observatory demo` for the
-synthetic view, or `build/olympus/olympus observatory serve --probe-dir build/olympus TEAM_ROOT`
+synthetic view, or `build/olympus/olympus serve --probe-dir build/olympus --team TEAM_ROOT`
 for a live team. A private mapping uses `olympus observatory serve --probe-dir DIR
---mapping FILE --profiles TEAM_ROOT`. The `observatory` namespace separates these
-commands from other Olympus workflows. When `--probe-dir` is omitted, the
+--mapping FILE --profiles TEAM_ROOT`. The canonical `serve --team` command joins team metadata and optional private
+mapping; the `observatory` namespace preserves standalone commands. When `--probe-dir` is omitted, the
 controller looks for the probes next to its executable.
 
 For direct diagnostics, run `olympus observatory probe observe LIMIT git|t3`

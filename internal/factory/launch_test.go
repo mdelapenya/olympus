@@ -19,12 +19,12 @@ func TestRunSandbox(t *testing.T) {
 		name, diagnostic string
 		wantCalls        int
 	}{
-		{"success", "", 7},
-		{"replacement", "The enrolled sandbox is missing or has been replaced.", 1},
-		{"missing refreshed binding", "Missing scoped Slack placeholder. Reapply the Slack bindings.", 6},
-		{"interrupted before attach", "Could not attach to the enrolled sandbox.", 6},
-		{"interrupted during attach", "", 7},
-		{"attach failure", "Could not attach to the enrolled sandbox.", 7},
+		{"success", "", 12},
+		{"replacement", "Sandbox identity changed. Discover again and explicitly select its current ID.", 1},
+		{"missing refreshed binding", "Missing scoped Slack placeholder. Reapply the Slack bindings.", 10},
+		{"interrupted before attach", "Could not attach to the enrolled sandbox.", 10},
+		{"interrupted during attach", "", 12},
+		{"attach failure", "Could not attach to the enrolled sandbox.", 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			team, deps := fixture(t)
@@ -49,21 +49,21 @@ func TestRunSandbox(t *testing.T) {
 				}
 				index := calls
 				calls++
-				if index >= tc.wantCalls || options.Inherit != (index == 6) {
+				if index >= tc.wantCalls || options.Inherit != (index == 11) {
 					t.Fatalf("unexpected sandbox command %q", args)
 				}
 				switch index {
-				case 0:
+				case 0, 2, 4, 6, 8, 10:
 					if tc.name == "replacement" {
 						return []byte(`[{"name":"builder","id":"replacement"}]`), nil
 					}
 					return []byte(`[{"name":"builder","id":"original"}]`), nil
-				case 3, 5:
+				case 5, 9:
 					want := []string{"secret", "ls", "--sandbox", "builder", "--json"}
 					if !reflect.DeepEqual(args, want) {
 						t.Fatalf("placeholder lookup = %q, want %q", args, want)
 					}
-					if index == 3 {
+					if index == 5 {
 						return []byte(`{"custom_secrets":[{"env":"SLACK_APP_TOKEN","placeholder":"sbx-cs-old-app"},{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-old-bot"}]}`), nil
 					}
 					if tc.name == "missing refreshed binding" {
@@ -73,7 +73,7 @@ func TestRunSandbox(t *testing.T) {
 						interrupt()
 					}
 					return []byte(`{"custom_secrets":[{"env":"SLACK_APP_TOKEN","placeholder":"sbx-cs-new-app"},{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-new-bot"}]}`), nil
-				case 6:
+				case 11:
 					want := []string{"run", "--name", "builder", "--env", "SLACK_BOT_TOKEN=sbx-cs-new-bot", "--env", "SLACK_APP_TOKEN=sbx-cs-new-app"}
 					if !reflect.DeepEqual(args, want) || options.Stdin != stdin || options.Stdout != &stdout || options.Stderr != &stderr || options.Timeout != 0 {
 						t.Fatalf("attach args %q and options %+v", args, options)
@@ -144,4 +144,54 @@ func TestRunArguments(t *testing.T) {
 	runCLI(t, deps, []string{"run", "team"}, 1, "", "factory: See factory --help for the positional arguments.\n")
 	runCLI(t, deps, []string{"run", "team", "builder", "extra"}, 1, "", "factory: See factory --help for the positional arguments.\n")
 	runCLI(t, deps, []string{"run", "team", "--unexpected=value", "builder"}, 1, "", "factory: Unknown option '--unexpected'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- \"--unexpected\"\n")
+}
+
+func TestSameNamePinnedReplacement(t *testing.T) {
+	for _, phase := range []string{"identity probe", "final Slack probe", "refreshed bindings"} {
+		t.Run(phase, func(t *testing.T) {
+			h := adoptionFixture(t)
+			h.boxes = `[{"name":"gamma","id":"original"}]`
+			path := filepath.Join(h.team, "team", "agents.json")
+			if err := os.WriteFile(path, []byte(`{"gamma":{"sandbox":"gamma","sandboxId":"original","githubApp":"example-gamma","repository":"example/product","slackBotUser":"U123"}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			base := h.service.Runner
+			attached, replaced := false, false
+			bindings := 0
+			h.service.Runner = RunnerFunc(func(ctx context.Context, program string, args []string, options ExecOptions) ([]byte, error) {
+				if program == "sbx" && args[0] == "run" {
+					attached = true
+					return nil, nil
+				}
+				out, err := base.Run(ctx, program, args, options)
+				if program == "sbx" {
+					if args[0] == "secret" {
+						bindings++
+					}
+					joined := strings.Join(args, " ")
+					if phase == "identity probe" && strings.Contains(joined, "whoami.sh") ||
+						phase == "final Slack probe" && strings.Contains(joined, "factory-slack-verify") ||
+						phase == "refreshed bindings" && bindings == 2 {
+						h.boxes = `[{"name":"gamma","id":"replacement"}]`
+						replaced = true
+					}
+				}
+				return out, err
+			})
+			ctx := context.Background()
+			var err error
+			wantError := "The enrolled sandbox is missing or has been replaced."
+			if phase != "refreshed bindings" {
+				wantError = "Sandbox identity changed. Discover again and explicitly select its current ID."
+			}
+			if phase == "identity probe" {
+				err = h.service.Verify(ctx, h.team, "gamma")
+			} else {
+				err = h.service.Launch(ctx, ctx, h.team, "gamma", nil, nil, nil)
+			}
+			if !replaced || err == nil || err.Error() != wantError || attached {
+				t.Fatalf("replacement accepted: replaced=%v attached=%v error=%v", replaced, attached, err)
+			}
+		})
+	}
 }
