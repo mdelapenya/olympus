@@ -39,6 +39,8 @@ type Snapshot struct {
 }
 
 type Collection struct {
+	cache                   *probeCache
+	audience                *Server
 	Root, Mapping, ProbeDir string
 	Period                  time.Duration
 	Run                     Command
@@ -226,6 +228,14 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 	if period <= 0 {
 		period = 5 * time.Second
 	}
+	activePeriod := period
+	var changes <-chan struct{}
+	if c.audience != nil {
+		changes = c.audience.viewerChange
+		if !c.audience.viewers() {
+			period = max(activePeriod, time.Minute)
+		}
+	}
 	sample := c.Sample
 	if sample == nil {
 		sample = c.Inspect
@@ -355,6 +365,24 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-changes:
+			next := activePeriod
+			if !c.audience.viewers() {
+				next = max(activePeriod, time.Minute)
+			}
+			if next == period {
+				continue
+			}
+			period = next
+			if period == activePeriod {
+				for _, state := range ordered {
+					state.next = time.Time{}
+				}
+				tick()
+				drain()
+			}
+			send()
+			timer.Reset(period)
 		case <-timer.C:
 			tick()
 			drain()
@@ -365,7 +393,7 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 			delete(busy, state.agent.Name)
 			if states[state.agent.Name] == state && state.generation == finished.generation {
 				now := c.now()
-				events := state.complete(finished, now, period)
+				events := state.complete(finished, now, activePeriod)
 				for _, kind := range events {
 					sequence++
 					gitEvents = append([]Event{{Name: state.agent.Name, Kind: kind, At: now.UnixMilli(), ID: sequence}}, gitEvents...)

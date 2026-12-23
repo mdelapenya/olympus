@@ -47,15 +47,16 @@ type Server struct {
 	ticket, session           string
 	ticketUntil, sessionUntil time.Time
 
-	mu         sync.Mutex
-	members    map[string]uint64
-	generation uint64
-	latest     []byte
-	clients    map[chan []byte]struct{}
+	mu           sync.Mutex
+	members      map[string]uint64
+	generation   uint64
+	latest       []byte
+	viewerChange chan struct{}
+	clients      map[chan []byte]struct{}
 }
 
 func NewServer(config ServerConfig, port int) (*Server, error) {
-	s := &Server{config: config, port: strconv.Itoa(port), clients: make(map[chan []byte]struct{})}
+	s := &Server{viewerChange: make(chan struct{}, 1), config: config, port: strconv.Itoa(port), clients: make(map[chan []byte]struct{})}
 	if !config.Demo && config.ReaderKeyFile != "" {
 		var err error
 		s.secret, err = loadReaderKey(config.ReaderKeyFile)
@@ -68,6 +69,27 @@ func NewServer(config ServerConfig, port int) (*Server, error) {
 		s.ticketUntil = time.Now().Add(5 * time.Minute)
 	}
 	return s, nil
+}
+
+func (s *Server) viewers() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.clients) > 0
+}
+func (s *Server) notifyViewers() {
+	select {
+	case s.viewerChange <- struct{}{}:
+	default:
+	}
+}
+func (s *Server) removeViewer(queue chan []byte) {
+	if _, ok := s.clients[queue]; !ok {
+		return
+	}
+	delete(s.clients, queue)
+	if len(s.clients) == 0 {
+		s.notifyViewers()
+	}
 }
 
 func (s *Server) Publish(snapshot Snapshot) {
@@ -96,7 +118,7 @@ func (s *Server) Publish(snapshot Snapshot) {
 		select {
 		case queue <- frame:
 		default:
-			delete(s.clients, queue)
+			s.removeViewer(queue)
 			close(queue)
 		}
 	}
@@ -244,10 +266,13 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	first := s.latest
 	s.clients[queue] = struct{}{}
+	if len(s.clients) == 1 {
+		s.notifyViewers()
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.clients, queue)
+		s.removeViewer(queue)
 		s.mu.Unlock()
 	}()
 	if len(first) == 0 {
