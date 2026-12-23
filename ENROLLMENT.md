@@ -8,6 +8,11 @@ below are examples.
 ## Docker Sandboxes requirements
 
 Olympus reads the local daemon through the [Docker sandbox Go SDK](https://github.com/docker/sandbox-sdk).
+The daemon must serve the local `/v0` API. Run `olympus doctor` to check access.
+On Docker Sandboxes v0.55.0, enable `platform.allowExperimentalFeatures` and
+`feature.public-api` with `sbx settings set <key> true`, then run
+`sbx daemon restart` when it is safe to interrupt sandbox work.
+
 Keep `sbx` on PATH for environment templates, network allow rules,
 command-backed GitHub credentials and sandbox-scoped Slack credential writes.
 The SDK also handles guest commands, scoped placeholder lookup and interactive

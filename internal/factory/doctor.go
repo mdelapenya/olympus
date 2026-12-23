@@ -36,6 +36,7 @@ func doctor(ctx context.Context, args []string, out io.Writer, runner Runner) er
 		failure := cmd.program + " " + cmd.args[0] + " failed. Check ENROLLMENT.md for recovery."
 		var data []byte
 		if i == 2 {
+			failure = "Sandbox inventory failed. Check the local daemon and its /v0 API in ENROLLMENT.md."
 			data, err = service.listSandboxes(ctx, false)
 		} else {
 			data, err = runner.Run(ctx, cmd.program, cmd.args, ExecOptions{Failure: failure})
