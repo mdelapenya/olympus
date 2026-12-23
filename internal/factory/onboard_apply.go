@@ -201,14 +201,13 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 				return err
 			}
 		}
-		args := []string{"exec", p.Name, "--", "sh", "-c", `for file do test ! -e "$file" && test ! -L "$file" && test ! -e "/mnt/host$file" && test ! -L "/mnt/host$file" || exit 1; done`, "sh", credentials}
+		args := []string{"sh", "-c", `for file do test ! -e "$file" && test ! -L "$file" && test ! -e "/mnt/host$file" && test ! -L "/mnt/host$file" || exit 1; done`, "sh", credentials}
 		args = append(args, paths...)
 		args = append(args, filepath.Dir(provider))
-		if err = s.enrollmentCommand(ctx, ExecOptions{Failure: "Could not verify that private files are outside the sandbox. Inspect mounts before retrying."}, args...); err != nil {
+		if _, err = s.guest(ctx, p.Name, instance, "Could not verify that private files are outside the sandbox. Inspect mounts before retrying.", nil, args...); err != nil {
 			return err
 		}
-		if err = s.enrollmentCommand(ctx, ExecOptions{Failure: "Pinned team context could not load inside the sandbox. Check the team and upstream mounts."},
-			"exec", p.Name, "--", "sh", "-c", enrollmentContextProbe, "factory-context", p.Pin, p.Role, p.Name); err != nil {
+		if _, err = s.guest(ctx, p.Name, instance, "Pinned team context could not load inside the sandbox. Check the team and upstream mounts.", nil, "sh", "-c", enrollmentContextProbe, "factory-context", p.Pin, p.Role, p.Name); err != nil {
 			return err
 		}
 		if err = s.enrollmentCommand(ctx, ExecOptions{Failure: "sbx policy failed. Check ENROLLMENT.md for recovery."},
@@ -219,13 +218,13 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 			"secret", "set", "github", "--sandbox", p.Name, "--command", provider, "--refresh", "45m"); err != nil {
 			return err
 		}
-		if err = s.verifyGitHub(ctx, p.Name, p.GitHubApp, p.Repository); err != nil {
+		if err = s.verifyGitHub(ctx, p.Name, instance, p.GitHubApp, p.Repository); err != nil {
 			return err
 		}
 		if err = s.bindSlackTokens(ctx, p.Name, data[1], data[2]); err != nil {
 			return err
 		}
-		if err = s.verifySlack(ctx, p.Name, settings, botUser); err != nil {
+		if err = s.verifySlack(ctx, p.Name, instance, settings, botUser); err != nil {
 			return err
 		}
 		if err = s.verifySandboxID(ctx, p.Name, instance); err != nil {

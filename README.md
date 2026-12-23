@@ -9,7 +9,7 @@ revision under review.
 ## Watch the islands
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
-Greek deities, 60 conversations and 360 live events. The demo uses Go 1.25.6.
+Greek deities, 60 conversations and 360 live events. The demo uses Go 1.27.5.
 You can try the demo before creating a team. Each agent you enroll later
 gets a floating island in your own Observatory.
 
@@ -37,14 +37,17 @@ gets a floating island in your own Observatory.
 | [SECURITY.md](SECURITY.md) | Credential boundaries, review risks, and revocation |
 
 Sandbox enrollment commands require a host with Docker Sandboxes (`sbx`) and Git.
-Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
+Build Olympus with `scripts/build-observatory-go.sh` (Go 1.27.5) and put
 `build/olympus/olympus` on your PATH.
 Follow Docker's [installation and sign-in guide](https://docs.docker.com/ai/sandboxes/install/).
-The team kit includes Node.js and `gh` for context and identity checks. The setup targets
-GitHub.com and a Slack workspace. Choose the assistant runtime supported by
-your sandbox installation.
+The [team kit](kits/team-context/README.md) supplies the Go binary
+`olympus-agent`, `gh` and the GitHub identity helper. The sandbox also needs
+`sh`, Git, `curl` and `jq`. For a running sandbox, check the
+[enrollment prerequisites](ENROLLMENT.md#sandbox-prerequisites) before
+selecting it. Enrollment uses the sandbox's installed tools and bindings.
 
-Run `go test ./...` and `npm test` for offline tests. Install `jq` and either `shasum` or `sha256sum` for the PR
+Run `go test ./...` and `npm test` for offline tests. The npm suite requires
+Node.js 22 or later. Install `jq` and either `shasum` or `sha256sum` for the PR
 watcher tests. The tests use synthetic credentials and fixtures. The setup is designed for local Docker Sandboxes. The GitHub App
 credentials and Slack workspace are provisioned by each operator.
 

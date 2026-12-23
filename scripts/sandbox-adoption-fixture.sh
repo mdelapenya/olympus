@@ -15,7 +15,11 @@ cat > "$fixture/bin/sbx" <<'FIXTURE'
 set -eu
 # Real inventory checks pin the existing disposable target throughout adoption.
 case "$*" in
-  'ls --json'|'ls --format json') exec "$OLYMPUS_SMOKE_REAL_SBX" "$@" ;;
+  'ls --json'|'ls --format json')
+    if [ -n "${OLYMPUS_FIXTURE_INVENTORY:-}" ]; then
+      exec "$OLYMPUS_FIXTURE_INVENTORY" list
+    fi
+    exec "$OLYMPUS_SMOKE_REAL_SBX" "$@" ;;
 esac
 if [ "$#" = 5 ] && [ "$1" = secret ] && [ "$2" = ls ] && [ "$3" = --sandbox ] && [ "$4" = "$OLYMPUS_SMOKE_SANDBOX" ] && [ "$5" = --json ]; then
   printf '%s\n' '{"custom_secrets":[{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-fixture-bot"},{"env":"SLACK_APP_TOKEN","placeholder":"sbx-cs-fixture-app"}]}'

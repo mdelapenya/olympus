@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/mdelapenya/olympus/internal/sandboxinventory"
 )
 
 var (
@@ -148,31 +150,29 @@ func (s Service) verifyRecord(ctx context.Context, name string, record map[strin
 	return s.verifyPinnedAdoption(ctx, sandbox, verifyString(record, "sandboxId"), app, repo, settings, bot)
 }
 
-func (s Service) verifyGitHub(ctx context.Context, name, app, repo string) error {
+func (s Service) verifyGitHub(ctx context.Context, name, id, app, repo string) error {
 	const execFailure = "sbx exec failed. Check ENROLLMENT.md for recovery."
-	if _, err := s.runSandbox(ctx, execFailure, "exec", name, "--", "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", app); err != nil {
+	if _, err := s.guest(ctx, name, id, execFailure, nil, "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", app); err != nil {
 		return err
 	}
-	if _, err := s.runSandbox(ctx, execFailure, "exec", name, "--", "gh", "api", "repos/"+repo, "--silent"); err != nil {
+	if _, err := s.guest(ctx, name, id, execFailure, nil, "gh", "api", "repos/"+repo, "--silent"); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (s Service) verifySlack(ctx context.Context, name string, settings verifySettings, bot string) error {
-	env, err := s.slackEnv(ctx, name)
+func (s Service) verifySlack(ctx context.Context, name, id string, settings verifySettings, bot string) error {
+	env, err := s.slackEnv(ctx, name, id)
 	if err != nil {
 		return err
 	}
-	return s.verifySlackWithEnv(ctx, name, settings, bot, env)
+	return s.verifySlackWithEnv(ctx, name, id, settings, bot, env)
 }
 
-func (s Service) verifySlackWithEnv(ctx context.Context, name string, settings verifySettings, bot string, env []string) error {
-	args := append([]string{"exec"}, env...)
-	args = append(args, name, "--", "sh", "-c", sandboxSlackProbe, "factory-slack-verify",
-		settings.SlackWorkspaceID, bot, settings.SlackChannelID)
+func (s Service) verifySlackWithEnv(ctx context.Context, name, id string, settings verifySettings, bot string, env []string) error {
+
 	const failure = "Slack bot verification failed inside the sandbox. Check the scoped binding and effective Slack identity."
-	out, err := s.runSandbox(ctx, failure, args...)
+	out, err := s.guest(ctx, name, id, failure, env, "sh", "-c", sandboxSlackProbe, "factory-slack-verify", settings.SlackWorkspaceID, bot, settings.SlackChannelID)
 	if err != nil {
 		return err
 	}
@@ -225,25 +225,46 @@ func (s Service) enrollmentSandbox(ctx context.Context, name string) (string, er
 	return "", nil
 }
 
-func (s Service) slackEnv(ctx context.Context, name string) ([]string, error) {
+func (s Service) slackEnv(ctx context.Context, name, id string) ([]string, error) {
+	const failure = "Missing scoped Slack placeholder. Reapply the Slack bindings."
+	var bindings []sandboxinventory.Binding
+	if s.Runner == nil {
+		var err error
+		bindings, err = sandboxinventory.Bindings(ctx, name, id)
+		if errors.Is(err, sandboxinventory.ErrNoScopedList) {
+			if err := s.verifySandboxID(ctx, name, id); err != nil {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, errors.New(failure)
+		} else {
+			return slackVariables(bindings)
+		}
+	}
 	out, err := s.runSandbox(ctx, "sbx secret failed. Check ENROLLMENT.md for recovery.", "secret", "ls", "--sandbox", name, "--json")
 	if err != nil {
 		return nil, err
 	}
-	var inventory map[string]json.RawMessage
-	var bindings []map[string]json.RawMessage
-	const failure = "Missing scoped Slack placeholder. Reapply the Slack bindings."
-	if json.Unmarshal(out, &inventory) != nil || json.Unmarshal(inventory["custom_secrets"], &bindings) != nil {
+	var raw map[string]json.RawMessage
+	var rows []Metadata
+	if json.Unmarshal(out, &raw) != nil || json.Unmarshal(raw["custom_secrets"], &rows) != nil {
 		return nil, errors.New(failure)
 	}
+	for _, row := range rows {
+		bindings = append(bindings, sandboxinventory.Binding{Env: verifyString(row, "env"), Placeholder: verifyString(row, "placeholder")})
+	}
+	return slackVariables(bindings)
+}
+func slackVariables(bindings []sandboxinventory.Binding) ([]string, error) {
+	const failure = "Missing scoped Slack placeholder. Reapply the Slack bindings."
 	var env []string
 	for _, variable := range []string{"SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"} {
 		var placeholder string
 		for _, binding := range bindings {
-			if verifyString(binding, "env") != variable {
+			if binding.Env != variable {
 				continue
 			}
-			value := verifyString(binding, "placeholder")
+			value := binding.Placeholder
 			if placeholder != "" || !scopedSlackPlaceholder.MatchString(value) {
 				return nil, errors.New(failure)
 			}
@@ -252,7 +273,7 @@ func (s Service) slackEnv(ctx context.Context, name string) ([]string, error) {
 		if placeholder == "" {
 			return nil, errors.New(failure)
 		}
-		env = append(env, "--env", variable+"="+placeholder)
+		env = append(env, variable+"="+placeholder)
 	}
 	return env, nil
 }

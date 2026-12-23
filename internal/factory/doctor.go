@@ -19,6 +19,7 @@ func doctor(ctx context.Context, args []string, out io.Writer, runner Runner) er
 	if len(args) != 0 && !(len(args) == 1 && args[0] == "--") {
 		return errors.New("See factory --help for the positional arguments.")
 	}
+	service := Service{Runner: runner}
 	if runner == nil {
 		runner = commandRunner{}
 	}
@@ -33,7 +34,12 @@ func doctor(ctx context.Context, args []string, out io.Writer, runner Runner) er
 	}
 	for i, cmd := range commands {
 		failure := cmd.program + " " + cmd.args[0] + " failed. Check ENROLLMENT.md for recovery."
-		data, err := runner.Run(ctx, cmd.program, cmd.args, ExecOptions{Failure: failure})
+		var data []byte
+		if i == 2 {
+			data, err = service.listSandboxes(ctx, false)
+		} else {
+			data, err = runner.Run(ctx, cmd.program, cmd.args, ExecOptions{Failure: failure})
+		}
 		if err != nil {
 			return errors.New(failure)
 		}

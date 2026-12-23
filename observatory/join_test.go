@@ -3,7 +3,6 @@ package observatory
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,11 +118,8 @@ func TestUnmappedHostUnavailableOtherIslandsLive(t *testing.T) {
 	c, path := joinedFixture(t)
 	putMapping(t, path, `{}`)
 	c.Period = time.Hour
-	c.Run = func(_ context.Context, _, bin string, _ []string, _ io.Reader, _ int64) ([]byte, error) {
-		if bin != "sbx" {
-			t.Errorf("unexpected command %s", bin)
-		}
-		return []byte(`[{"name":"alpha","id":"id-a","status":"running"},{"name":"beta","id":"id-b","status":"stopped"},{"name":"worker-c","id":"replacement","status":"running"},{"name":"worker-d","id":"id-d","status":"running"}]`), nil
+	c.ListBoxes = func(context.Context) ([]Box, error) {
+		return []Box{{Name: "alpha", ID: "id-a", Status: "running"}, {Name: "beta", ID: "id-b", Status: "stopped"}, {Name: "worker-c", ID: "replacement", Status: "running"}, {Name: "worker-d", ID: "id-d", Status: "running"}}, nil
 	}
 	calls := make(chan string, 5)
 	c.Sample = func(_ context.Context, a Agent, _ []Box) (string, ProbeResult, error) {
@@ -201,8 +197,8 @@ func TestTeamCollectorRefreshRejectsOldCompletion(t *testing.T) {
 			putMapping(t, inventory, `{"gamma":{"sandbox":"worker-c","sandboxId":"id-c","island":5}}`)
 			putMapping(t, path, `{"gamma":{"limit":1}}`)
 			c.Period = 5 * time.Millisecond
-			c.Run = func(_ context.Context, _, _ string, _ []string, _ io.Reader, _ int64) ([]byte, error) {
-				return []byte(`[{"name":"worker-c","id":"id-c","status":"running"},{"name":"worker-new","id":"new-id","status":"running"}]`), nil
+			c.ListBoxes = func(context.Context) ([]Box, error) {
+				return []Box{{Name: "worker-c", ID: "id-c", Status: "running"}, {Name: "worker-new", ID: "new-id", Status: "running"}}, nil
 			}
 			started := make(chan Agent, 10)
 			release := make(chan struct{})

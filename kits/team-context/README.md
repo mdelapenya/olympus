@@ -16,8 +16,13 @@ creation. Inside the sandbox, the kit lives at
 | `olympus-agent team context EXTENSION-DIR ROLE [MEMBER]` | Read a team extension against its pinned factory checkout |
 | `/usr/share/sandbox/kit/team-context/olympus-agent slack post CHANNEL-ID [THREAD-TS]` | Post a message supplied on stdin with `SLACK_BOT_TOKEN` set in the environment |
 
-The kit includes `gh` for team PR discovery.
-The workload provides Git, and the PR watchers also need `jq` and either
+The kit installs `olympus-agent`, `gh` and the scripts listed above.
+Olympus invokes `/usr/share/sandbox/kit/team-context/scripts/whoami.sh`
+through `sh` for sandbox identity verification. Keep that path readable by
+the agent. Check the [sandbox prerequisites](../../ENROLLMENT.md#sandbox-prerequisites)
+before enrollment, including the GitHub and Slack bindings.
+
+The workload provides Git, `sh`, `curl` and `jq`. PR watchers also need either
 `shasum` or `sha256sum`.
 Team PR discovery takes `PR_WATCH_ROSTER` and
 `PR_WATCH_REPOS` as operator-provided inputs. For a federated team, set
@@ -37,10 +42,10 @@ or startup jobs of its own.
 ## Prepare the kit
 
 From the module root on a clean host, use your installed Go command and a
-configured Go module proxy to cache Go 1.25.6 and module dependencies.
+configured Go module proxy to cache Go 1.27.5 and module dependencies.
 
 ```sh
-GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
+GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
 ```
 
 Substitute your Go module proxy URL if you use a mirror. The cache

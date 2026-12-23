@@ -1,6 +1,6 @@
 # Contributing
 
-Before preparing either kit or running the sandbox smoke test on a fresh machine, run `GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download` from the repository root. You can substitute your module proxy. The offline build uses the same Go cache. See [the enrollment guide](ENROLLMENT.md) for details.
+Before preparing either kit or running the sandbox smoke test on a fresh machine, run `GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download` from the repository root. You can substitute your module proxy. The offline build uses the same Go cache. See [the enrollment guide](ENROLLMENT.md) for details.
 
 Run `go build ./...`, `go test ./...`, `go test -race ./...`, `go vet ./...`, and `npm test` before opening a change. For changes to a sandbox mixin, run
 `sh scripts/prepare-agent-kits.sh amd64` (use `arm64` for an arm64 sandbox)
@@ -46,7 +46,7 @@ fixture is evidence about CLI plumbing and pinned target handling only.
 The same-repository Sandbox workflow enables this fixture; fork CI receives
 no sandbox credentials. Never run these live smoke commands as an offline test.
 
-Prerequisites for either smoke: Git, jq, Go 1.25.6 and its downloaded module
+Prerequisites for either smoke: Git, jq, Go 1.27.5 and its downloaded module
 cache, an installed `sbx` signed in by the operator, a working sandbox VM
 backend (Linux CI also requires `/dev/kvm`), network access to sandbox images
 and kit package sources, and the supported Codex sandbox runtime. The script

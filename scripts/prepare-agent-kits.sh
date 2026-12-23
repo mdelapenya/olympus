@@ -8,7 +8,7 @@ esac
 test "$#" = 1 || exit 2
 
 cd "$(dirname "$0")/.."
-export GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=off
+export GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false GOPROXY=off
 export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 unset GOAMD64 GOARM64
 temp_slack=

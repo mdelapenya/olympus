@@ -9,5 +9,5 @@ app=$2
 bot=$3
 case "$app" in /*) ;; *) app="$PWD/$app";; esac
 case "$bot" in /*) ;; *) bot="$PWD/$bot";; esac
-exec env GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false \
+exec env GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false \
   go -C "$root" run ./cmd/olympus sandbox bind-slack "$sandbox" "$app" "$bot"

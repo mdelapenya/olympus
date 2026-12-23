@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/mdelapenya/olympus/internal/sandboxinventory"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,11 +30,7 @@ type Agent struct {
 	Unavailable                    bool
 }
 
-type Box struct {
-	Name   string `json:"name"`
-	ID     string `json:"id"`
-	Status string `json:"status"`
-}
+type Box = sandboxinventory.Box
 
 func Inventory(raw []byte, private bool) ([]Agent, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))

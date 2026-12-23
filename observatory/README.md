@@ -27,8 +27,10 @@ build/olympus/olympus agent list --team ../example-team
 build/olympus/olympus serve --team ../example-team
 ```
 
-Open [127.0.0.1:7777](http://127.0.0.1:7777) and select `builder`. Git
-observation needs batch SSH access to the sandbox's `<sandbox>.sbx` alias.
+Open [127.0.0.1:7777](http://127.0.0.1:7777) and select `builder`.
+Olympus uses the Docker sandbox SDK to run guest probes. If the backend
+refuses process creation with HTTP 501, configure batch SSH access to the
+sandbox's `<sandbox>.sbx` alias for the compatibility path.
 If the lamp stays amber, check [probe coverage](#what-the-lamps-mean).
 
 ### Choose private preferences
@@ -199,9 +201,11 @@ Evidence belongs to the workspace and does not establish authorship.
 Amber indicates missing evidence. Check the last sample time and coverage.
 After two missed intervals a connected reading becomes stale. A failed
 probe backs off up to 40 seconds. Check the configured host path or verify
-that batch SSH to the existing `<sandbox>.sbx` alias opens in the workspace
-with Git available. Host key verification is mandatory. The
-collector skips stopped, missing and mismatched instances before SSH.
+that the sandbox workspace has Git available. The SSH compatibility path
+requires a verified host key.
+The collector reads the local Docker sandbox daemon through the Go SDK. It
+skips stopped, missing and mismatched instances before execution and checks
+the sandbox ID again before accepting results.
 It never calls `sbx exec`, enrolls users or provisions SSH.
 
 While a dashboard event stream is open, the host rereads the roster every
@@ -241,7 +245,7 @@ activity log, island count and detail panel without reloading.
 
 Build the native controller and Linux probes with `scripts/build-observatory-go.sh`.
 The optional first argument selects the output directory (default `./build/olympus`).
-The build uses Go 1.25.6 and produces `olympus`, `olympus-linux-amd64`, and
+The build uses Go 1.27.5 and produces `olympus`, `olympus-linux-amd64`, and
 `olympus-linux-arm64`. Run `build/olympus/olympus observatory demo` for the
 synthetic view, or `build/olympus/olympus serve --probe-dir build/olympus --team TEAM_ROOT`
 for a live team. A private mapping uses `olympus observatory serve --probe-dir DIR
@@ -257,7 +261,8 @@ can return private T3 data.
 The controller listens on IPv4 loopback; `PORT` selects the port. Sandbox probes
 require Linux amd64 or arm64, a writable and executable home cache,
 `sha256sum`, `mktemp` and `timeout`. The host remembers the architecture
-by sandbox name and immutable ID. SSH uses a private socket per
-target and closes idle connections after two minutes.
+by sandbox name and immutable ID. SSH fallback uses a private socket per
+target and closes idle connections after two minutes. If the backend rejects
+SDK process creation with HTTP 501, Olympus retries the SDK after five minutes.
 Removing old probe files while the server is stopped is safe. The next
 sample restores the current version.

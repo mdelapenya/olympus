@@ -3,7 +3,6 @@ package observatory
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,9 +22,8 @@ func TestSandboxNamesInventoryMappingAndTransport(t *testing.T) {
 			if err != nil || len(roster) != 1 || roster[0].Sandbox != name {
 				t.Fatalf("roster: %+v %v", roster, err)
 			}
-			boxesRaw, _ := json.Marshal([]Box{{Name: name, ID: "id-c", Status: "running"}, {Name: "unrelated.box", ID: "other-id", Status: "running"}})
-			c.Run = func(context.Context, string, string, []string, io.Reader, int64) ([]byte, error) {
-				return boxesRaw, nil
+			c.ListBoxes = func(context.Context) ([]Box, error) {
+				return []Box{{Name: name, ID: "id-c", Status: "running"}, {Name: "unrelated.box", ID: "other-id", Status: "running"}}, nil
 			}
 			boxes, err := c.boxes(context.Background())
 			if err != nil {

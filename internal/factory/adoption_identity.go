@@ -12,12 +12,13 @@ import (
 // must never choose the first grant or guess a repository from an agent handle.
 func (s Service) installedAdoptionIdentity(ctx context.Context, sandbox string, record Metadata, settings verifySettings) error {
 	const failure = "Cannot discover the installed identity. Provision identities and scoped bindings separately, then retry adoption."
-	check := func() error { _, err := s.adoptionTarget(ctx, sandbox, verifyString(record, "sandboxId")); return err }
+	id := verifyString(record, "sandboxId")
+	check := func() error { _, err := s.adoptionTarget(ctx, sandbox, id); return err }
 	if verifyString(record, "githubApp") == "" {
 		if err := check(); err != nil {
 			return err
 		}
-		out, err := s.runSandbox(ctx, failure, "exec", sandbox, "--", "gh", "api", "graphql", "-f", "query={viewer{login}}", "-q", ".data.viewer.login")
+		out, err := s.guest(ctx, sandbox, id, failure, nil, "gh", "api", "graphql", "-f", "query={viewer{login}}", "-q", ".data.viewer.login")
 		if err != nil {
 			return err
 		}
@@ -32,7 +33,7 @@ func (s Service) installedAdoptionIdentity(ctx context.Context, sandbox string, 
 		if err := check(); err != nil {
 			return err
 		}
-		out, err := s.runSandbox(ctx, failure, "exec", sandbox, "--", "gh", "api", "/installation/repositories?per_page=100")
+		out, err := s.guest(ctx, sandbox, id, failure, nil, "gh", "api", "/installation/repositories?per_page=100")
 		if err != nil {
 			return err
 		}
@@ -56,16 +57,15 @@ func (s Service) installedAdoptionIdentity(ctx context.Context, sandbox string, 
 		if err := check(); err != nil {
 			return err
 		}
-		env, err := s.slackEnv(ctx, sandbox)
+		env, err := s.slackEnv(ctx, sandbox, id)
 		if err != nil {
 			return err
 		}
-		args := append([]string{"exec"}, env...)
-		args = append(args, sandbox, "--", "sh", "-c", adoptionSlackIdentity, "adoption-slack-identity", settings.SlackWorkspaceID)
+
 		if err := check(); err != nil {
 			return err
 		}
-		out, err := s.runSandbox(ctx, failure, args...)
+		out, err := s.guest(ctx, sandbox, id, failure, env, "sh", "-c", adoptionSlackIdentity, "adoption-slack-identity", settings.SlackWorkspaceID)
 		if err != nil {
 			return err
 		}
@@ -96,26 +96,26 @@ func (s Service) verifyPinnedAdoption(ctx context.Context, sandbox, id, app, rep
 	if err := check(); err != nil {
 		return err
 	}
-	if _, err := s.runSandbox(ctx, failure, "exec", sandbox, "--", "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", app); err != nil {
+	if _, err := s.guest(ctx, sandbox, id, failure, nil, "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", app); err != nil {
 		return err
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if _, err := s.runSandbox(ctx, failure, "exec", sandbox, "--", "gh", "api", "repos/"+repo, "--silent"); err != nil {
+	if _, err := s.guest(ctx, sandbox, id, failure, nil, "gh", "api", "repos/"+repo, "--silent"); err != nil {
 		return err
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	env, err := s.slackEnv(ctx, sandbox)
+	env, err := s.slackEnv(ctx, sandbox, id)
 	if err != nil {
 		return err
 	}
 	if err := check(); err != nil {
 		return err
 	}
-	if err := s.verifySlackWithEnv(ctx, sandbox, settings, bot, env); err != nil {
+	if err := s.verifySlackWithEnv(ctx, sandbox, id, settings, bot, env); err != nil {
 		return err
 	}
 	// The final probe can race a replacement just like earlier probes.

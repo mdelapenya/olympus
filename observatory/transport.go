@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/mdelapenya/olympus/internal/sandboxinventory"
 	"golang.org/x/sys/unix"
 )
 
@@ -55,12 +56,49 @@ var probeFailed = errors.New("Probe failed")
 var identityChanged = errors.New("Identity changed")
 var targetStopped = errors.New("Stopped")
 
-func (c Collection) command(ctx context.Context, bin string, args []string, input io.Reader) ([]byte, error) {
+func (c Collection) command(ctx context.Context, a Agent, args []string, input io.Reader) ([]byte, error) {
 	run := c.Run
+	target := c.cache.target(a)
+	var useSSH bool
+	if target != nil {
+		target.mu.Lock()
+		useSSH = time.Now().Before(target.sshUntil)
+		target.mu.Unlock()
+	}
+	if run == nil && !useSSH {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		out := &boundedOutput{remaining: commandOutputLimit, cancel: cancel}
+		err := sandboxinventory.Run(ctx, a.Sandbox, a.SandboxID, args, nil, input, out, io.Discard)
+		if err == nil && !out.exceeded && ctx.Err() == nil {
+			return out.data.Bytes(), nil
+		}
+		if !errors.Is(err, sandboxinventory.ErrNoProcesses) || ctx.Err() != nil {
+			return nil, probeFailed
+		}
+		if err := c.checkTarget(ctx, a); err != nil {
+			return nil, err
+		}
+		if target != nil {
+			target.mu.Lock()
+			target.sshUntil = time.Now().Add(5 * time.Minute)
+			target.mu.Unlock()
+		}
+	}
 	if run == nil {
 		run = RunCommand
 	}
-	output, err := run(ctx, "", bin, args, input, commandOutputLimit)
+	// Older local backends only support foreground execution over SSH.
+	ssh := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=15"}
+	if target != nil && target.socket != "" {
+		ssh = append(ssh, "-oControlMaster=auto", "-oControlPersist=120", "-S", target.socket)
+	}
+	ssh = append(ssh, a.Sandbox+".sbx")
+	if args[0] == "sh" {
+		args = append([]string(nil), args...)
+		args[2] = "'" + shellQuotedScript(args[2]) + "'"
+	}
+	output, err := run(ctx, "", "ssh", append(ssh, args...), input, commandOutputLimit)
 	if err != nil || len(output) > commandOutputLimit || ctx.Err() != nil {
 		return nil, probeFailed
 	}
@@ -70,9 +108,12 @@ func (c Collection) command(ctx context.Context, bin string, args []string, inpu
 func (c Collection) boxes(ctx context.Context) ([]Box, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	output, err := c.command(ctx, "sbx", []string{"ls", "--json"}, nil)
-	var boxes []Box
-	if err != nil || json.Unmarshal(output, &boxes) != nil || boxes == nil {
+	list := c.ListBoxes
+	if list == nil {
+		list = sandboxinventory.List
+	}
+	boxes, err := list(ctx)
+	if err != nil || boxes == nil {
 		return nil, probeFailed
 	}
 	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
@@ -83,20 +124,6 @@ func (c Collection) boxes(ctx context.Context) ([]Box, error) {
 		seenNames[box.Name], seenIDs[box.ID] = true, true
 	}
 	return boxes, nil
-}
-
-func (c Collection) guestCommand(ctx context.Context, a Agent, args []string, input io.Reader) ([]byte, error) {
-	target := c.cache.target(a)
-	ssh := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=15"}
-	if target != nil && target.socket != "" {
-		ssh = append(ssh, "-oControlMaster=auto", "-oControlPersist=120", "-S", target.socket)
-	}
-	ssh = append(ssh, a.Sandbox+".sbx")
-	if args[0] == "sh" {
-		args = append([]string(nil), args...)
-		args[2] = "'" + shellQuotedScript(args[2]) + "'"
-	}
-	return c.command(ctx, "ssh", append(ssh, args...), input)
 }
 
 func boundStatus(a Agent, boxes []Box) string {
@@ -142,7 +169,7 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 	}
 	if len(arch) == 0 {
 		var err error
-		arch, err = c.guestCommand(ctx, a, []string{"uname", "-sm"}, nil)
+		arch, err = c.command(ctx, a, []string{"uname", "-sm"}, nil)
 		if err != nil {
 			return nil, probeFailed
 		}
@@ -189,13 +216,13 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 	}
 	argv := []string{"sh", "-c", remoteProbeScript, "olympus", digest, "run"}
 	argv = append(argv, operands...)
-	output, err := c.guestCommand(ctx, a, argv, nil)
+	output, err := c.command(ctx, a, argv, nil)
 	if err == nil && string(output) == cacheMiss {
 		if err := c.checkTarget(ctx, a); err != nil {
 			return nil, err
 		}
 		argv[5] = "install"
-		output, err = c.guestCommand(ctx, a, argv, io.NewSectionReader(file, 0, stat.Size()))
+		output, err = c.command(ctx, a, argv, io.NewSectionReader(file, 0, stat.Size()))
 	}
 	if err != nil {
 		return nil, err

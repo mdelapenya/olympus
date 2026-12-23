@@ -136,10 +136,9 @@ func TestTimelineNullRejectsRemoteObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	c := Collection{ProbeDir: dir, Now: func() time.Time { return now }, Run: func(_ context.Context, _, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
-		if bin == "sbx" {
-			return []byte(`[{"name":"box","id":"one","status":"running"}]`), nil
-		}
+	c := Collection{ProbeDir: dir, Now: func() time.Time { return now }, ListBoxes: func(context.Context) ([]Box, error) {
+		return []Box{{Name: "box", ID: "one", Status: "running"}}, nil
+	}, Run: func(_ context.Context, _, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
 		if args[len(args)-1] == "-sm" {
 			return []byte("Linux x86_64"), nil
 		}
@@ -152,9 +151,13 @@ func TestTimelineNullRejectsRemoteObservation(t *testing.T) {
 }
 
 func TestCollectorDiscardsLateSandboxSuccess(t *testing.T) {
-	for _, transition := range []struct{ name, inventory, status string }{
-		{"stopped", `[{"name":"box","id":"one","status":"stopped"}]`, "Stopped"},
-		{"replaced", `[{"name":"box","id":"two","status":"running"}]`, "Identity changed"},
+	for _, transition := range []struct {
+		name      string
+		inventory Box
+		status    string
+	}{
+		{"stopped", Box{Name: "box", ID: "one", Status: "stopped"}, "Stopped"},
+		{"replaced", Box{Name: "box", ID: "two", Status: "running"}, "Identity changed"},
 	} {
 		t.Run(transition.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -170,13 +173,12 @@ func TestCollectorDiscardsLateSandboxSuccess(t *testing.T) {
 			released := make(chan struct{})
 			hash := strings.Repeat("a", 64)
 			result := []byte(fmt.Sprintf(`{"trees":[{"id":"%s","head":"%s","fingerprint":"%s","files":0,"commit":false}],"total":1}`, hash, hash, hash))
-			c := Collection{Mapping: mapping, ProbeDir: dir, Period: 10 * time.Millisecond, Run: func(ctx context.Context, _, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
-				if bin == "sbx" {
-					if changed.Load() {
-						return []byte(transition.inventory), nil
-					}
-					return []byte(`[{"name":"box","id":"one","status":"running"}]`), nil
+			c := Collection{Mapping: mapping, ProbeDir: dir, Period: 10 * time.Millisecond, ListBoxes: func(context.Context) ([]Box, error) {
+				if changed.Load() {
+					return []Box{transition.inventory}, nil
 				}
+				return []Box{{Name: "box", ID: "one", Status: "running"}}, nil
+			}, Run: func(ctx context.Context, _, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
 				if args[len(args)-1] == "-sm" {
 					return []byte("Linux x86_64"), nil
 				}
