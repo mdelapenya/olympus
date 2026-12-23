@@ -247,6 +247,9 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 		}
 		return writeEnrollmentJSON(filepath.Join(team, "agents.json"), inventory)
 	})
+	if err == nil && s.afterEnrollment != nil {
+		err = s.afterEnrollment(record)
+	}
 	return record, err
 }
 

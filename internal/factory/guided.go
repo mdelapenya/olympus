@@ -76,6 +76,15 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 		if err := snapshot.unchanged(root); err != nil {
 			return err
 		}
+		if s.afterEnrollment != nil {
+			r := adoptionRecord(metadataObject(snapshot.inventory[name]))
+			if r.Sandbox != name || r.Repository != plan.Repository || r.Role != plan.Role || r.GitHubApp != plan.GitHubApp {
+				return errors.New("The saved enrollment differs from this plan. Inspect the enrolled agent before preparation.")
+			}
+			if err := s.afterEnrollment(r); err != nil {
+				return err
+			}
+		}
 		return writeOutput(out, "Enrollment is complete and verified. Use factory run to attach to the sandbox.\n")
 	}
 	return s.finishProvision(ctx, plan, setup.SlackChannel, credentials, env, out)

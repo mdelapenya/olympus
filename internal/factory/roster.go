@@ -27,6 +27,7 @@ var (
 )
 
 type Service struct {
+	afterEnrollment       func(EnrollmentRecord) error
 	FactoryRoot           string
 	Runner                Runner
 	HTTPClient            *http.Client

@@ -20,7 +20,9 @@ const canonicalUsage = `Usage: olympus COMMAND
     --runtime codex|claude --role ROLE --mapping FILE --apply
     New sandbox: --repo REPO --workspace CHECKOUT [enrollment options]
   agent list --team DIR [--format human|tsv]
-  agent verify|run|inspect NAME --team DIR
+  agent prepare NAME --team DIR
+  agent verify NAME --team DIR [--ready]
+  agent run|inspect NAME --team DIR
   agent status [NAME] --team DIR
   agent discover --team DIR [--mapping FILE] [--format human|json]
   agent provision NAME --team DIR --env-file FILE
@@ -94,7 +96,7 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	}
 	allowed := map[string]string{
 		"enroll": "--sandbox --sandbox-id --host --workspace --runtime --role --mapping --apply --repo --github-app --credentials-dir --app-id --installation-id --key --slack-app-token-file --slack-bot-token-file --slack-bot-user",
-		"list":   "--format", "verify": "", "run": "", "inspect": "", "status": "", "discover": "--mapping --format",
+		"list":   "--format", "verify": "--ready", "prepare": "", "run": "", "inspect": "", "status": "", "discover": "--mapping --format",
 		"provision": "--env-file",
 	}
 	switch legacy[command] {
@@ -109,7 +111,7 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	if !known {
 		return fail(fmt.Errorf("Unknown agent command %q; see olympus --help.", command))
 	}
-	positional, values, parseErr := canonicalOptions(rest, "--team "+options, map[string]bool{"--apply": true, "--host": true})
+	positional, values, parseErr := canonicalOptions(rest, "--team "+options, map[string]bool{"--apply": true, "--host": true, "--ready": true})
 	if parseErr != nil {
 		return fail(parseErr)
 	}
@@ -151,6 +153,12 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	service := Service{FactoryRoot: root, Runner: deps.Runner, HTTPClient: deps.HTTPClient, Clock: deps.Clock, GitHubListen: deps.GitHubListen, GitHubApprovalTimeout: deps.GitHubApprovalTimeout}
 	format := values["--format"]
 	delete(values, "--format")
+	if command == "prepare" || command == "verify" && values["--ready"] != "" {
+		if err := service.prepare(ctx, team, name, command == "prepare", out, nil); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if command == "discover" || command == "inspect" || command == "status" {
 		var result any
 		var e error
@@ -280,6 +288,16 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	operands := []string{team}
 	if name != "" {
 		operands = append(operands, name)
+	}
+	// Fresh provisioning finishes with the same idempotent setup used for
+	// repairs. Adoption above is deliberately inventory-only.
+	if old == "provision" || old == "onboard" && values["--apply"] != "" {
+		deps.afterEnrollment = func(record EnrollmentRecord) error {
+			if err := service.prepare(ctx, team, name, true, out, &record); err != nil {
+				return fmt.Errorf("Enrollment is saved. Retry with olympus agent prepare %s --team DIR. %w", name, err)
+			}
+			return nil
+		}
 	}
 	return Run(ctx, canonicalForward(old, operands, values), stdin, out, errout, deps)
 }

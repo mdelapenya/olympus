@@ -202,7 +202,44 @@ func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
 		"Create an App-Level Token with connections:write in Basic Information. Set SLACK_APP_TOKEN_FILE and SLACK_BOT_TOKEN_FILE to private mode-600 files.\n"+
 		"Invite the bot to the channel and set FACTORY_SLACK_CHANNEL to that channel ID.\n"+retry, "")
 	write(file, []byte(base+"FACTORY_SLACK_CHANNEL=C123\nSLACK_APP_TOKEN_FILE="+app+"\nSLACK_BOT_TOKEN_FILE="+bot+"\n"))
-	runCLI(t, deps, args, 0, template+"Verified GitHub and Slack in builder (codex) and wrote team/agents.json. Use factory run to attach.\n", "")
+	if accountType == "User" {
+		// Missing startup instructions must surface as a repairable readiness failure after
+		// enrollment, without creating the sandbox again on retry.
+		canonical := []string{"agent", "provision", "builder", "--team", team, "--env-file", file}
+		var out, diag bytes.Buffer
+		if status := RunCanonical(context.Background(), canonical, nil, &out, &diag, deps); status != 1 || !strings.Contains(diag.String(), "olympus agent prepare builder") {
+			t.Fatalf("expected repair guidance after enrollment: %d %s", status, diag.String())
+		}
+		kit := filepath.Join(deps.FactoryRoot, "kits", "team-context")
+		if err := os.MkdirAll(kit, 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(kit, "olympus-agent"), []byte("kit"))
+		if err := os.Chmod(filepath.Join(kit, "olympus-agent"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		initial := deps.Runner
+		deps.Runner = RunnerFunc(func(ctx context.Context, program string, args []string, opts ExecOptions) ([]byte, error) {
+			if program == "sbx" && args[0] == "exec" {
+				for _, arg := range args {
+					switch arg {
+					case "olympus-identity", "olympus-automation":
+						return []byte("ready"), nil
+					case "olympus-install":
+						return []byte("installed"), nil
+					}
+				}
+			}
+			return initial.Run(ctx, program, args, opts)
+		})
+		diag.Reset()
+		out.Reset()
+		if status := RunCanonical(context.Background(), canonical, nil, &out, &diag, deps); status != 0 || !strings.Contains(out.String(), "Slack and GitHub watchers verified") {
+			t.Fatalf("repair failed: %d %s", status, diag.String())
+		}
+	} else {
+		runCLI(t, deps, args, 0, template+"Verified GitHub and Slack in builder (codex) and wrote team/agents.json. Use factory run to attach.\n", "")
+	}
 	before := calls
 	runCLI(t, deps, args, 0, template+"Enrollment is complete and verified. Use factory run to attach to the sandbox.\n", "")
 	if _, err := readEnrollmentFile(attemptTemplate, true); err != nil {

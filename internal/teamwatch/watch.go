@@ -23,7 +23,7 @@ import (
 const interval = 5 * time.Minute
 
 var (
-	memberPattern  = regexp.MustCompile(`^[a-z0-9]+$`)
+	memberPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	appPattern     = regexp.MustCompile(`^[a-z0-9-]+$`)
 	repoPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*$`)
 	secondsPattern = regexp.MustCompile(`^[0-9]{1,5}$`)

@@ -14,6 +14,7 @@ Replace `example-org/example-service` with a repository you can clone.
 
 ```sh
 scripts/build-observatory-go.sh
+sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
 export PATH="$PWD/build/olympus:$PATH"
 olympus doctor
 git init ../example-team
@@ -65,11 +66,54 @@ generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 
 ```sh
 olympus agent list --team ../example-team
-olympus agent verify builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
 olympus agent run builder --team ../example-team
 ```
 
 In another terminal, [watch your first agent](observatory/README.md#watch-your-first-agent).
+
+## Prepare and check a sandbox
+
+For a new sandbox, `agent provision` and `agent enroll --apply` run preparation
+after recording the verified enrollment. The CLI reports a failure if the
+sandbox cannot start work. Adoption only records the existing identity.
+Use these commands on a running sandbox with both kits and the read-only
+team and factory mounts.
+
+```sh
+olympus agent prepare builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
+```
+
+Run `prepare` after a sandbox restart or if setup stopped after enrollment.
+It checks the pinned sandbox ID, GitHub App, repository and Slack identity
+before writing anything inside the sandbox. It preserves unrelated user
+instructions. Open a fresh Codex or Claude session to load the team context
+and role. Place the member's profile in `team/builder/README.md`,
+`team/builder/soul.md` and `team/builder/portrait.png` in the team checkout.
+The profile files are optional and stay outside the product checkout.
+
+Set `FACTORY_ROLE=writer` or pass `--role writer` for a Hugo blog. On Linux
+amd64 and arm64 the host downloads missing tools and checks pinned digests
+before installation in the sandbox user's home. This role checks Hugo Extended
+0.169.0, Node.js 20 or later and the six [blog skills](https://github.com/mdelapenya/blog-skills).
+The installer supplies the Node executable only. Keep an existing compatible
+runtime or resolve conflicting files before retrying. Provide the site's
+ignored `blog-config.md` in the checkout following the skills' example.
+The operator still owns publishing decisions.
+
+One receiver in the sandbox monitors Slack mentions in the configured channel
+and scans the enrolled repository for the member's PRs and review assignments
+every five minutes. Enable Slack Socket Mode, subscribe to `app_mention`, and
+invite the bot to the channel. Do not start a second listener for the same app.
+The receiver saves mention references and PR notices under
+`~/.local/state/olympus/inbox/` in the sandbox. Sessions check the inbox on
+startup. Delivery does not launch a model turn, send replies or authorize work.
+
+Plain `agent verify` checks the enrolled identities. Add `--ready` to also
+check startup instructions, role tools and receiver health without installing
+or starting them. These checks do not prove that the provider can complete
+a model request or that Slack event subscriptions are configured correctly.
 
 ## Run enrollment steps individually
 
@@ -161,7 +205,7 @@ on the host, verifies GitHub and Slack again from inside the sandbox and writes
 in the team repository.
 
 ```sh
-olympus agent verify builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
 olympus agent list --team ../example-team --format tsv > /private/path/review-roster.tsv
 olympus agent run builder --team ../example-team
 ```
@@ -315,7 +359,7 @@ The binder verifies that the scoped App is the effective GitHub identity.
 If the identity check fails, pause GitHub writes and inspect the sandbox and
 the host's secret bindings. Add no global factory credential.
 
-Verify Slack by running the [listener](kits/slack-socket-mode/README.md) inside
+Only for a manually managed sandbox without an active receiver, verify Slack by running the [listener](kits/slack-socket-mode/README.md) inside
 the sandbox, then mention the bot in a channel it has joined. Compare the
 bot's identity with the app installed in Slack before posting. The same
 listener can be run on the host instead:
