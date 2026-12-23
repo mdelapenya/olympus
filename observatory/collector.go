@@ -32,13 +32,16 @@ type Event struct {
 }
 
 type Snapshot struct {
-	Agents  []View  `json:"agents"`
-	Events  []Event `json:"events"`
-	Problem string  `json:"problem"`
-	Period  int64   `json:"period"`
+	viewerEpoch uint64
+	Agents      []View  `json:"agents"`
+	Events      []Event `json:"events"`
+	Problem     string  `json:"problem"`
+	Period      int64   `json:"period"`
 }
 
 type Collection struct {
+	cache                   *probeCache
+	audience                *Server
 	Root, Mapping, ProbeDir string
 	Period                  time.Duration
 	Run                     Command
@@ -226,6 +229,17 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 	if period <= 0 {
 		period = 5 * time.Second
 	}
+	activePeriod := period
+	var changes <-chan struct{}
+	var viewerEpoch uint64
+	if c.audience != nil {
+		changes = c.audience.viewerChange
+		var watching bool
+		watching, viewerEpoch = c.audience.audienceState()
+		if !watching {
+			period = max(activePeriod, time.Minute)
+		}
+	}
 	sample := c.Sample
 	if sample == nil {
 		sample = c.Inspect
@@ -240,7 +254,7 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 	problem := ""
 	done := make(chan collectionCompletion, 6)
 	send := func() {
-		snapshot := Snapshot{Agents: make([]View, 0, len(ordered)), Events: append([]Event{}, gitEvents...), Problem: problem, Period: period.Milliseconds()}
+		snapshot := Snapshot{viewerEpoch: viewerEpoch, Agents: make([]View, 0, len(ordered)), Events: append([]Event{}, gitEvents...), Problem: problem, Period: period.Milliseconds()}
 		cutoff := c.now().Add(-runtimeWindow).UnixMilli()
 		for _, state := range ordered {
 			view := state.view
@@ -281,11 +295,14 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		queue = nil
 		roster, err := c.roster()
 		if err != nil {
+			// Do not replay an old roster or its events when refresh fails.
+			gitEvents = nil
+			ordered = nil
 			problem = "Cannot read team inventory"
 			if diagnostic, ok := err.(joinError); ok {
 				problem = diagnostic.Error()
 			}
-			for _, state := range ordered {
+			for _, state := range states {
 				state.generation++
 				state.trees = nil
 				state.runtime = nil
@@ -355,6 +372,23 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-changes:
+			watching, epoch := c.audience.audienceState()
+			// Disconnect and reconnect notifications may coalesce. Each new
+			// audience needs a roster read even if the polling interval is unchanged.
+			if watching && epoch != viewerEpoch {
+				viewerEpoch = epoch
+				period = activePeriod
+				tick()
+				drain()
+			} else if !watching {
+				viewerEpoch = epoch
+				period = max(activePeriod, time.Minute)
+			} else {
+				continue
+			}
+			send()
+			timer.Reset(period)
 		case <-timer.C:
 			tick()
 			drain()
@@ -365,7 +399,7 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 			delete(busy, state.agent.Name)
 			if states[state.agent.Name] == state && state.generation == finished.generation {
 				now := c.now()
-				events := state.complete(finished, now, period)
+				events := state.complete(finished, now, activePeriod)
 				for _, kind := range events {
 					sequence++
 					gitEvents = append([]Event{{Name: state.agent.Name, Kind: kind, At: now.UnixMilli(), ID: sequence}}, gitEvents...)

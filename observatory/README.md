@@ -204,8 +204,10 @@ with Git available. Host key verification is mandatory. The
 collector skips stopped, missing and mismatched instances before SSH.
 It never calls `sbx exec`, enrolls users or provisions SSH.
 
-Every five seconds the host rereads the roster and starts up to six
-concurrent probes with a 12-second timeout. Large rosters can take several
+While a dashboard event stream is open, the host rereads the roster every
+five seconds. With no viewers it checks once a minute. The first viewer
+triggers an immediate refresh. Up to six probes run concurrently with a
+45-second deadline per sample. Large rosters can take several
 cycles. The probe checks linked worktrees including detached ones, two at
 a time. A positive limit selects the primary tree plus others by root
 directory modification time. Edits inside nested directories might not
@@ -221,8 +223,9 @@ not trigger commit celebrations. This is a sampled view, not an audit log.
 ## Trust boundary
 
 Use only trusted workspaces, SSH configuration and inventory. The host
-sends the architecture-specific probe over SSH stdin and runs it from a
-private temporary directory that is removed on exit. Opaque fingerprints and
+stores the Linux probe under `$HOME/.cache/olympus/probes/<sha256>` in each
+sandbox. It checks the digest before execution and uploads a verified
+replacement on a cache miss. The cache holds executables only. Opaque fingerprints and
 counts return to the collector. No App credentials, chats, patches or PR
 watch state are needed. The activity stream includes display aliases, artwork
 indices, source types, counts, timing and event labels. No external assets
@@ -252,9 +255,9 @@ with the binary on PATH. The probe emits JSON to stdout. The read command
 can return private T3 data.
 
 The controller listens on IPv4 loopback; `PORT` selects the port. Sandbox probes
-require verified SSH aliases and a writable, executable temporary directory
-on Linux amd64 or arm64. Each
-sample transfers the architecture-specific probe over SSH, so its binary size
-and polling frequency determine transfer costs. Verify those assumptions and
-throughput for each sandbox before live cutover. Building does not deploy or
-install anything remotely.
+require Linux amd64 or arm64, a writable and executable home cache,
+`sha256sum`, `mktemp` and `timeout`. The host remembers the architecture
+by sandbox name and immutable ID. SSH uses a private socket per
+target and closes idle connections after two minutes.
+Removing old probe files while the server is stopped is safe. The next
+sample restores the current version.

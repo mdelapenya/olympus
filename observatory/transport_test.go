@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestRemoteProbeTransferAndCleanup(t *testing.T) {
+func TestRemoteProbeTransferAndReuse(t *testing.T) {
 	dir := t.TempDir()
 	artifact := `#!/bin/sh
 printf '%s' "$0" > "$OLYMPUS_TEST_PATH"
@@ -30,7 +30,7 @@ printf '%s\n' "$OLYMPUS_TEST_RESPONSE"
 	writeExecutable("olympus-linux-amd64", artifact)
 	writeExecutable("timeout", "#!/bin/sh\nshift 3\nexec \"$@\"\n")
 	writeExecutable("ssh", `#!/bin/sh
-[ "$1 $2 $3 $4 $5" = "-T -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=3 test-box.sbx" ] || exit 15
+[ "$1 $2 $3 $4 $5" = "-T -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=15 test-box.sbx" ] || exit 15
 shift 5
 if [ "$*" = "uname -sm" ]; then
  printf 'Linux x86_64\n'
@@ -39,6 +39,7 @@ else
 fi
 `)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("HOME", dir)
 	marker := filepath.Join(dir, "remote-path")
 	t.Setenv("OLYMPUS_TEST_PATH", marker)
 	hash := strings.Repeat("a", 64)
@@ -57,7 +58,7 @@ fi
 		t.Fatalf("unbound transfer: %v", err)
 	}
 	boxes := []Box{{Name: agent.Sandbox, ID: agent.SandboxID, Status: "running"}}
-	for _, fail := range []bool{false, true} {
+	for _, fail := range []bool{false, false, true} {
 		if fail {
 			t.Setenv("OLYMPUS_TEST_FAIL", "yes")
 		}
@@ -69,8 +70,8 @@ fi
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(filepath.Dir(string(path))); !os.IsNotExist(err) {
-			t.Fatalf("remote directory remains: %v", err)
+		if _, err := os.Stat(string(path)); err != nil {
+			t.Fatalf("missing cached executable: %v", err)
 		}
 	}
 }
@@ -84,7 +85,7 @@ func TestRemoteProbeCancellation(t *testing.T) {
 			t.Errorf("unexpected command %s %v", bin, args)
 		}
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > 12*time.Second {
+		if !ok || time.Until(deadline) > 20*time.Millisecond {
 			t.Error("probe deadline missing")
 		}
 		<-ctx.Done()
@@ -113,13 +114,16 @@ func TestPrivateDetailRechecksSandboxIdentity(t *testing.T) {
 		case "sbx":
 			inventories++
 			id := "original"
-			if inventories > 4 {
+			if inventories > 5 {
 				id = "replacement"
 			}
 			return []byte(fmt.Sprintf(`[{"name":"box","id":"%s","status":"running"}]`, id)), nil
 		case "ssh":
 			if args[len(args)-1] == "-sm" {
 				return []byte("Linux aarch64\n"), nil
+			}
+			if input == nil {
+				return []byte(cacheMiss), nil
 			}
 			probes++
 			content, err := io.ReadAll(input)
@@ -132,7 +136,7 @@ func TestPrivateDetailRechecksSandboxIdentity(t *testing.T) {
 			return nil, nil
 		}
 	}}
-	if detail, err := c.ReadActivity(context.Background(), "reader", "threads", 0, 0); detail != nil || err == nil || inventories != 5 || probes != 1 {
+	if detail, err := c.ReadActivity(context.Background(), "reader", "threads", 0, 0); detail != nil || err == nil || inventories != 6 || probes != 1 {
 		t.Fatalf("detail=%s error=%v inventories=%d probes=%d", detail, err, inventories, probes)
 	}
 }

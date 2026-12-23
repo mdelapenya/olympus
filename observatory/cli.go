@@ -230,6 +230,13 @@ func runHTTP(ctx context.Context, config ServerConfig, collection Collection, st
 	}
 	defer listener.Close()
 	actual := listener.Addr().(*net.TCPAddr).Port
+	if !config.Demo {
+		collection.cache = newProbeCache()
+		defer collection.cache.close()
+		if config.ReadActivity != nil {
+			config.ReadActivity = collection.ReadActivity
+		}
+	}
 	handler, err := NewServer(config, actual)
 	if err != nil {
 		return err
@@ -248,6 +255,7 @@ func runHTTP(ctx context.Context, config ServerConfig, collection Collection, st
 	go func() {
 		defer close(collected)
 		if !config.Demo {
+			collection.audience = handler
 			collection.Collect(ctx, handler.Publish)
 		}
 	}()

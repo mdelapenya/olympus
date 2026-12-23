@@ -16,12 +16,40 @@ import (
 
 const commandOutputLimit = 8 << 20
 const artifactLimit = 32 << 20
-const remoteProbeScript = `umask 077
-dir=$(mktemp -d /tmp/olympus.XXXXXXXXXX) || exit 1
-trap 'rm -rf -- "$dir"' EXIT
-trap 'exit 1' HUP INT TERM
-cat > "$dir/olympus" && chmod 700 "$dir/olympus" || exit 1
-timeout -k 1s 11s "$dir/olympus" observatory probe "$@"`
+const cacheMiss = "olympus-cache-miss"
+
+// Publish only a complete, verified executable. Concurrent installers of the
+// same digest can safely replace one another. Never cache probe output.
+const remoteProbeScript = `set -eu
+umask 077
+dir="${HOME:?}/.cache/olympus/probes"
+digest=$1
+mode=$2
+shift 2
+probe="$dir/$digest"
+valid() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+    sum=$(sha256sum < "$1") || return 1
+    [ "${sum%% *}" = "$digest" ]
+}
+if [ "$mode" = install ]; then
+    mkdir -p "$dir"
+    [ ! -L "$dir" ] && [ -d "$dir" ] || exit 1
+    chmod 700 "$dir"
+    tmp=$(mktemp "$dir/.upload.XXXXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cat > "$tmp"
+    chmod 700 "$tmp"
+    valid "$tmp" || exit 1
+    [ ! -d "$probe" ] || exit 1
+    mv -f "$tmp" "$probe"
+    trap - EXIT
+elif ! valid "$probe"; then
+    printf olympus-cache-miss
+    exit 0
+fi
+exec timeout -k 1s 11s "$probe" observatory probe "$@"`
 
 var probeFailed = errors.New("Probe failed")
 var identityChanged = errors.New("Identity changed")
@@ -55,6 +83,20 @@ func (c Collection) boxes(ctx context.Context) ([]Box, error) {
 		seenNames[box.Name], seenIDs[box.ID] = true, true
 	}
 	return boxes, nil
+}
+
+func (c Collection) guestCommand(ctx context.Context, a Agent, args []string, input io.Reader) ([]byte, error) {
+	target := c.cache.target(a)
+	ssh := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=15"}
+	if target != nil && target.socket != "" {
+		ssh = append(ssh, "-oControlMaster=auto", "-oControlPersist=120", "-S", target.socket)
+	}
+	ssh = append(ssh, a.Sandbox+".sbx")
+	if args[0] == "sh" {
+		args = append([]string(nil), args...)
+		args[2] = "'" + shellQuotedScript(args[2]) + "'"
+	}
+	return c.command(ctx, "ssh", append(ssh, args...), input)
 }
 
 func boundStatus(a Agent, boxes []Box) string {
@@ -91,10 +133,19 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 	if err := c.checkTarget(ctx, a); err != nil {
 		return nil, err
 	}
-	ssh := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=3", a.Sandbox + ".sbx"}
-	arch, err := c.command(ctx, "ssh", append(append([]string{}, ssh...), "uname", "-sm"), nil)
-	if err != nil {
-		return nil, probeFailed
+	target := c.cache.target(a)
+	var arch []byte
+	if target != nil {
+		target.mu.Lock()
+		arch = []byte(target.arch)
+		target.mu.Unlock()
+	}
+	if len(arch) == 0 {
+		var err error
+		arch, err = c.guestCommand(ctx, a, []string{"uname", "-sm"}, nil)
+		if err != nil {
+			return nil, probeFailed
+		}
 	}
 	var artifact string
 	switch string(bytes.TrimSpace(arch)) {
@@ -104,6 +155,11 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 		artifact = "olympus-linux-arm64"
 	default:
 		return nil, probeFailed
+	}
+	if target != nil {
+		target.mu.Lock()
+		target.arch = string(arch)
+		target.mu.Unlock()
 	}
 	dir := c.ProbeDir
 	if dir == "" {
@@ -127,8 +183,20 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 	if err := c.checkTarget(ctx, a); err != nil {
 		return nil, err
 	}
-	argv := append(ssh, "sh", "-c", "'"+shellQuotedScript(remoteProbeScript)+"'", "olympus")
-	output, err := c.command(ctx, "ssh", append(argv, operands...), io.NewSectionReader(file, 0, stat.Size()))
+	digest, err := c.cache.digest(file, stat)
+	if err != nil {
+		return nil, probeFailed
+	}
+	argv := []string{"sh", "-c", remoteProbeScript, "olympus", digest, "run"}
+	argv = append(argv, operands...)
+	output, err := c.guestCommand(ctx, a, argv, nil)
+	if err == nil && string(output) == cacheMiss {
+		if err := c.checkTarget(ctx, a); err != nil {
+			return nil, err
+		}
+		argv[5] = "install"
+		output, err = c.guestCommand(ctx, a, argv, io.NewSectionReader(file, 0, stat.Size()))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +226,7 @@ func shellQuotedScript(script string) string {
 }
 
 func (c Collection) Inspect(ctx context.Context, a Agent, boxes []Box) (string, ProbeResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	var result ProbeResult
 	var err error
@@ -213,7 +281,7 @@ func (c Collection) ReadActivity(ctx context.Context, name, kind string, ref, pa
 	if c.Mapping == "" || ref < 0 || page < 0 || ref > largestSafeInteger || page > largestSafeInteger {
 		return nil, observationError
 	}
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	a, err := c.readerAgent(name)
 	if err != nil {
