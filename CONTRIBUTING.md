@@ -28,7 +28,7 @@ GitHub or Slack identities or start an interactive agent.
 The smoke discovers its own existing disposable sandbox under a different
 agent handle, rejects preview/apply without installed identity bindings, checks
 that inventory is unchanged, and compares the exact canonical TSV bytes with
-the retained legacy roster command. It checks the sandbox ID before and after
+the watcher’s TSV contract. It checks the sandbox ID before and after
 adoption attempts. Existing user sandboxes are never selected or removed.
 
 For a positive adoption fixture, run:
@@ -62,7 +62,7 @@ sh scripts/sandbox-adoption-fixture.test.sh
 ```
 
 The last command builds the host CLI and exercises the positive adapter,
-retry, exact legacy/canonical TSV and stale-ID refusal using fake Git and sbx
+retry, exact roster TSV and stale-ID refusal using fake Git and sbx
 executables. It invokes neither host Git nor live sandboxes and requires the
 cached Go toolchain and jq. The credential-free Test workflow runs it too.
 

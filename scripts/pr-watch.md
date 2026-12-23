@@ -41,7 +41,7 @@ the same member name and state directory as the team watcher.
 If a watcher leaves a state lock, verify its owner stopped before removing
 the lock. Keep the delivery files so unacknowledged observations can replay.
 
-## Upgrade a receiving session
+## Set up a receiving session
 
 Install a native `olympus-agent` alongside `pr-watch.sh`, or set
 `PR_WATCH_HELPER` to the helper's absolute path. The operator binary also
@@ -49,8 +49,5 @@ accepts `olympus team watch`. In the team kit, use
 `/usr/share/sandbox/kit/team-context/olympus-agent team watch`. The binary
 finds the kit helper under its adjacent `scripts/` directory.
 
-Keep the existing roster, repository list, shared status directory and
-`XDG_STATE_HOME` settings so the new command replays pending deliveries and
-the shell helper continues to handle ACKs. Stop the old receiving command
-before starting its replacement to keep one receiver per App. To upgrade a
-kit, rerun its preparation script and compose it with the new binary.
+Run one receiver per App. Keep `XDG_STATE_HOME` stable so the watcher can
+replay pending deliveries and the shell helper can acknowledge them.

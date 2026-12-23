@@ -19,14 +19,14 @@ Rearm after checking the result. The history fallback catches recent top-level
 mentions. Use Slack itself to recover missed thread replies after an outage.
 The listener restricts WebSocket connections to the two listed Slack endpoints.
 
-## Prepare and upgrade
+## Prepare the kit
 
 From the checkout, cache the pinned toolchain and dependencies with
 `GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download`.
 Then run `sh scripts/prepare-agent-kits.sh amd64` or substitute `arm64` to match
-the sandbox. Rerun preparation after source changes and before composing the
-kit. Upgrade an existing sandbox by composing the refreshed kit and switching
-the receiver to its installed command above.
+the sandbox. Prepare the kit before composing it with the agent workload.
+
+## Run on the host
 
 On Darwin or Linux, build a native host binary from the checkout.
 
@@ -41,13 +41,10 @@ cp kits/slack-socket-mode/README.md /private/path/README.md
 )
 ```
 
-Source only a trusted shell-compatible file. For a Node env file that uses
-different syntax, export the two token variables through your existing secret
-loader. Stop the old receiver before running the native command. Keep the
-same bot identity and state root. Existing cursors at
+Source only a trusted shell-compatible file. Run one receiver per App.
+The listener tracks deliveries in
 `$XDG_STATE_HOME/software-factory/slack-listen.v3/BOT.json` (default state root
-`~/.local/state`) are reused. The cursor tracks deliveries. Continue recording
-handled-work acknowledgments through the existing channel process.
+`~/.local/state`). Record handled-work acknowledgments separately in the channel.
 
 With `SLACK_LISTENER_WAKE_ONLY=1`, the listener reports `wake` for one live
 mention and skips history and cursor state.
