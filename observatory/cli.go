@@ -15,6 +15,7 @@ import (
 )
 
 const cliUsage = `Usage:
+  olympus serve --team TEAM_ROOT [--mapping FILE] [--probe-dir DIR]
   olympus observatory serve [--probe-dir DIR] TEAM_ROOT
   olympus observatory serve [--probe-dir DIR] --mapping FILE [--login] [--profiles TEAM_ROOT]
   olympus observatory demo
@@ -100,38 +101,87 @@ func runObservatory(ctx context.Context, args []string, stdout, stderr io.Writer
 func parseServe(args []string) (ServerConfig, Collection, error) {
 	var cfg ServerConfig
 	var collection Collection
-	var profiles string
-	invalid := errors.New("invalid serve arguments")
+	var profiles, team string
+	invalid := errors.New("invalid serve arguments: use --team DIR [--mapping FILE], or --mapping FILE [--profiles DIR]")
+	seen := map[string]bool{}
+	operands := false
 	for len(args) > 0 {
 		current := args[0]
 		args = args[1:]
-		var dest *string
-		switch current {
-		case "--login":
-			if cfg.Login {
-				return cfg, collection, invalid
-			}
-			cfg.Login = true
-			continue
-		case "--profiles":
-			dest = &profiles
-		case "--mapping":
-			dest = &collection.Mapping
-		case "--probe-dir":
-			dest = &collection.ProbeDir
-		default:
-			if strings.HasPrefix(current, "-") || current == "" || collection.Root != "" {
-				return cfg, collection, invalid
-			}
-			collection.Root = current
+		if !operands && current == "--" {
+			operands = true
 			continue
 		}
-		if *dest != "" || len(args) == 0 || args[0] == "" || strings.HasPrefix(args[0], "--") {
+		value, hasValue := "", false
+		if !operands && strings.HasPrefix(current, "--") {
+			current, value, hasValue = strings.Cut(current, "=")
+		}
+		if !operands && strings.HasPrefix(current, "--") {
+			if seen[current] {
+				return cfg, collection, invalid
+			}
+			seen[current] = true
+			if current == "--login" {
+				if hasValue {
+					return cfg, collection, invalid
+				}
+				cfg.Login = true
+				continue
+			}
+			var dest *string
+			switch current {
+			case "--team":
+				dest = &team
+			case "--profiles":
+				dest = &profiles
+			case "--mapping":
+				dest = &collection.Mapping
+			case "--probe-dir":
+				dest = &collection.ProbeDir
+			default:
+				return cfg, collection, invalid
+			}
+			if !hasValue {
+				if len(args) == 0 || strings.HasPrefix(args[0], "--") {
+					return cfg, collection, invalid
+				}
+				value, args = args[0], args[1:]
+			}
+			if value == "" {
+				return cfg, collection, invalid
+			}
+			*dest = value
+			continue
+		}
+		if !operands && strings.HasPrefix(current, "-") || current == "" || collection.Root != "" {
 			return cfg, collection, invalid
 		}
-		*dest, args = args[0], args[1:]
+		collection.Root = current
 	}
-	if (collection.Root == "") == (collection.Mapping == "") || (collection.Mapping == "" && (profiles != "" || cfg.Login)) {
+	if team != "" {
+		if collection.Root != "" || profiles != "" {
+			return cfg, collection, invalid
+		}
+		collection.Root = team
+	} else if collection.Root != "" && (collection.Mapping != "" || profiles != "") {
+		return cfg, collection, invalid
+	}
+	if collection.Root == "" && collection.Mapping == "" {
+		// Cwd is considered only when it itself contains a valid team inventory.
+		cwd, err := os.Getwd()
+		if err != nil {
+			return cfg, collection, invalid
+		}
+		raw, err := readTeamInventory(cwd)
+		if err != nil {
+			return cfg, collection, errors.New("pass --team DIR from outside a team root")
+		}
+		if _, err := Inventory(raw, false); err != nil {
+			return cfg, collection, errors.New("pass --team DIR with a valid team inventory")
+		}
+		collection.Root = cwd
+	}
+	if collection.Mapping == "" && (profiles != "" || cfg.Login) {
 		return cfg, collection, invalid
 	}
 	if collection.ProbeDir == "" {
@@ -152,6 +202,9 @@ func parseServe(args []string) (ServerConfig, Collection, error) {
 	}
 	if collection.Mapping != "" {
 		cfg.ProfilesRoot = profiles
+		if collection.Root != "" {
+			cfg.ProfilesRoot = collection.Root
+		}
 		cfg.ReaderKeyFile = os.Getenv("OLYMPUS_READER_KEY_FILE")
 		cfg.ReadActivity = collection.ReadActivity
 	} else {
@@ -251,4 +304,13 @@ func runProbe(ctx context.Context, args []string, stdout io.Writer) error {
 		return failure
 	}
 	return nil
+}
+
+// ServeTeamRoot validates serve arguments and reports the team selected for
+// observation. An empty root denotes standalone mapping mode. The canonical
+// dispatcher can additionally validate this root as a team checkout before it
+// starts the server, without duplicating Observatory's argument parser.
+func ServeTeamRoot(args []string) (string, error) {
+	_, collection, err := parseServe(args)
+	return collection.Root, err
 }

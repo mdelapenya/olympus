@@ -136,7 +136,10 @@ func TestTimelineNullRejectsRemoteObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	c := Collection{ProbeDir: dir, Now: func() time.Time { return now }, Run: func(_ context.Context, _, _ string, args []string, _ io.Reader, _ int64) ([]byte, error) {
+	c := Collection{ProbeDir: dir, Now: func() time.Time { return now }, Run: func(_ context.Context, _, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
+		if bin == "sbx" {
+			return []byte(`[{"name":"box","id":"one","status":"running"}]`), nil
+		}
 		if args[len(args)-1] == "-sm" {
 			return []byte("Linux x86_64"), nil
 		}

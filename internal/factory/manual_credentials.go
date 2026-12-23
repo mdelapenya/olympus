@@ -50,10 +50,8 @@ func readManualCredential(path string) ([]byte, error) {
 	return readEnrollmentFile(file, true)
 }
 
-var manualSandboxName = regexp.MustCompile("^[a-zA-Z0-9.-]+$")
-
 func (s Service) bindManualSlack(ctx context.Context, sandbox string, paths []string) error {
-	if !manualSandboxName.MatchString(sandbox) {
+	if !validSandboxName(sandbox) {
 		return errors.New("Invalid sandbox name.")
 	}
 	var tokens [2][]byte

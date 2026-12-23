@@ -27,3 +27,47 @@ func TestObservatoryCLI(t *testing.T) {
 		t.Fatal("mapping mode reader settings")
 	}
 }
+
+func TestCanonicalServeTeamParser(t *testing.T) {
+	c, _ := joinedFixture(t)
+	cfg, collection, err := parseServe([]string{"--mapping=private.json", "--team=" + c.Root, "--probe-dir", c.Root})
+	if err != nil || collection.Root != c.Root || collection.Mapping == "" || cfg.ProfilesRoot != c.Root || cfg.ReadActivity == nil {
+		t.Fatalf("joined parser: %+v %+v %v", cfg, collection, err)
+	}
+	for _, args := range [][]string{
+		{c.Root, "--team", c.Root}, {"--team", c.Root, "--team=" + c.Root},
+		{"--team", c.Root, "--profiles", c.Root}, {"--team"}, {"--team="},
+		{"--team", c.Root, "--unknown"}, {"--mapping=x", "--mapping=y"},
+		{"--team", c.Root, "extra"}, {"--team", c.Root, "--login=true"},
+	} {
+		if _, _, err := parseServe(args); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	t.Chdir(c.Root)
+	_, collection, err = parseServe(nil)
+	if err != nil || collection.Root != c.Root {
+		t.Fatalf("cwd team: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if _, _, err := parseServe(nil); err == nil {
+		t.Fatal("guessed team outside cwd")
+	}
+	_, collection, err = parseServe([]string{"--", "team=literal"})
+	if err != nil || !strings.HasSuffix(collection.Root, "team=literal") {
+		t.Fatal("operand changed after --")
+	}
+}
+
+func TestServeTeamRootForCanonicalDispatcher(t *testing.T) {
+	c, _ := joinedFixture(t)
+	if root, err := ServeTeamRoot([]string{"--team", c.Root}); err != nil || root != c.Root {
+		t.Fatalf("root=%q err=%v", root, err)
+	}
+	if root, err := ServeTeamRoot([]string{"--mapping", "private.json"}); err != nil || root != "" {
+		t.Fatalf("mapping root=%q err=%v", root, err)
+	}
+	if _, err := ServeTeamRoot([]string{"--team", c.Root, "--team", c.Root}); err == nil {
+		t.Fatal("unvalidated repeated targeting")
+	}
+}

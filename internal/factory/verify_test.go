@@ -19,22 +19,26 @@ func TestVerifySandbox(t *testing.T) {
 		wantError                 string
 		calls                     int
 	}{
-		{"verified", inventory, bindings, false, "", 5},
-		{"replacement", `[{"name":"builder","id":"replacement"}]`, bindings, false, "The enrolled sandbox is missing or has been replaced.", 1},
+		{"verified", inventory, bindings, false, "", 9},
+		{"replacement", `[{"name":"builder","id":"replacement"}]`, bindings, false, "Sandbox identity changed. Discover again and explicitly select its current ID.", 1},
 		{"malformed inventory", `private data`, bindings, false, "Could not read the local sandbox inventory.", 1},
-		{"missing binding", inventory, `{}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 4},
-		{"raw credential", inventory, `{"custom_secrets":[{"env":"SLACK_BOT_TOKEN","placeholder":"xoxb-private"}]}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 4},
-		{"duplicate binding", inventory, `{"custom_secrets":[{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-one"},{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-two"}]}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 4},
-		{"probe failure", inventory, bindings, true, "Slack bot verification failed inside the sandbox. Check the scoped binding and effective Slack identity.", 5},
-		{"missing guest tools", inventory, bindings, false, "Slack verification requires curl and jq inside the sandbox.", 5},
+		{"missing binding", inventory, `{}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 6},
+		{"raw credential", inventory, `{"custom_secrets":[{"env":"SLACK_BOT_TOKEN","placeholder":"xoxb-private"}]}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 6},
+		{"duplicate binding", inventory, `{"custom_secrets":[{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-one"},{"env":"SLACK_BOT_TOKEN","placeholder":"sbx-cs-two"}]}`, false, "Missing scoped Slack placeholder. Reapply the Slack bindings.", 6},
+		{"probe failure", inventory, bindings, true, "Slack bot verification failed inside the sandbox. Check the scoped binding and effective Slack identity.", 8},
+		{"missing guest tools", inventory, bindings, false, "Slack verification requires curl and jq inside the sandbox.", 8},
 	}
 	expected := [][]string{
-		{"ls", "--format", "json"},
+		{"ls", "--json"},
 		{"exec", "builder", "--", "sh", "/usr/share/sandbox/kit/team-context/scripts/whoami.sh", "example-builder"},
+		{"ls", "--json"},
 		{"exec", "builder", "--", "gh", "api", "repos/example/product", "--silent"},
+		{"ls", "--json"},
 		{"secret", "ls", "--sandbox", "builder", "--json"},
+		{"ls", "--json"},
 		{"exec", "--env", "SLACK_BOT_TOKEN=sbx-cs-bot", "--env", "SLACK_APP_TOKEN=sbx-cs-app",
 			"builder", "--", "sh", "-c", sandboxSlackProbe, "factory-slack-verify", "T123", "U123", "C123"},
+		{"ls", "--json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,11 +63,11 @@ func TestVerifySandbox(t *testing.T) {
 					t.Fatalf("unexpected sandbox command %q", args)
 				}
 				switch index {
-				case 0:
+				case 0, 2, 4, 6, 8:
 					return []byte(tc.inventory), nil
-				case 3:
+				case 5:
 					return []byte(tc.bindings), nil
-				case 4:
+				case 7:
 					if tc.probeFails {
 						return []byte("private websocket ticket"), errors.New("private child error")
 					}

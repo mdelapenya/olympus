@@ -25,6 +25,55 @@ and confirms that `verify` and `run` reject a stale sandbox ID. The exit trap
 removes the sandbox. The test uses synthetic team data and does not provision
 GitHub or Slack identities or start an interactive agent.
 
+The smoke discovers its own existing disposable sandbox under a different
+agent handle, rejects preview/apply without installed identity bindings, checks
+that inventory is unchanged, and compares the exact canonical TSV bytes with
+the retained legacy roster command. It checks the sandbox ID before and after
+adoption attempts. Existing user sandboxes are never selected or removed.
+
+For a positive adoption fixture, run:
+
+```sh
+SANDBOX_ADOPTION_FIXTURE=1 sh scripts/sandbox-smoke.sh
+```
+
+This opt-in path uses `scripts/sandbox-adoption-fixture.sh`: real disposable
+inventory/ID reads with synthetic identity and scoped-binding responses from
+a strict host adapter. It checks preview, apply, verify and byte-identical
+retry. The adapter rejects provisioning and attachment commands. It does not
+install guest identity probes or establish real GitHub/Slack bindings; a passing
+fixture is evidence about CLI plumbing and pinned target handling only.
+The same-repository Sandbox workflow enables this fixture; fork CI receives
+no sandbox credentials. Never run these live smoke commands as an offline test.
+
+Prerequisites for either smoke: Git, jq, Go 1.25.6 and its downloaded module
+cache, an installed `sbx` signed in by the operator, a working sandbox VM
+backend (Linux CI also requires `/dev/kvm`), network access to sandbox images
+and kit package sources, and the supported Codex sandbox runtime. The script
+builds local guest binaries and creates/removes only its generated environment.
+It runs Git in temporary host and guest checkouts. Shell syntax checks require
+none of those live prerequisites:
+
+```sh
+bash -n scripts/sandbox-smoke.sh
+sh -n scripts/sandbox-adoption-fixture.sh
+sh -n scripts/bind-slack.sh
+sh scripts/sandbox-adoption-fixture.test.sh
+```
+
+The last command builds the host CLI and exercises the positive adapter,
+retry, exact legacy/canonical TSV and stale-ID refusal using fake Git and sbx
+executables. It invokes neither host Git nor live sandboxes and requires the
+cached Go toolchain and jq. The credential-free Test workflow runs it too.
+
+Successful adoption against actual effective identities additionally needs an
+operator-prepared disposable sandbox with scoped GitHub repository grants,
+Slack bot/app bindings, channel membership, and installed `gh`, `curl`, `jq`
+and the team identity probe. The fixture cannot validate those credentials,
+provider refresh, policy or external API availability. Do that separately with
+explicit operational authorization; do not point this smoke at an existing
+user sandbox or provision live identities from fork CI.
+
 Use synthetic data in documentation and fixtures. Keep App IDs, workspace
 IDs, real repository names, credential files, and operator details in the
 operator's private configuration. Describe changes to credential scope or

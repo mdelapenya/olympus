@@ -24,6 +24,8 @@ cat > "$dir/olympus" && chmod 700 "$dir/olympus" || exit 1
 timeout -k 1s 11s "$dir/olympus" observatory probe "$@"`
 
 var probeFailed = errors.New("Probe failed")
+var identityChanged = errors.New("Identity changed")
+var targetStopped = errors.New("Stopped")
 
 func (c Collection) command(ctx context.Context, bin string, args []string, input io.Reader) ([]byte, error) {
 	run := c.Run
@@ -45,11 +47,25 @@ func (c Collection) boxes(ctx context.Context) ([]Box, error) {
 	if err != nil || json.Unmarshal(output, &boxes) != nil || boxes == nil {
 		return nil, probeFailed
 	}
+	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
+	for _, box := range boxes {
+		if !validSandboxName(box.Name) || !agentAlias.MatchString(box.ID) || seenNames[box.Name] || seenIDs[box.ID] {
+			return nil, probeFailed
+		}
+		seenNames[box.Name], seenIDs[box.ID] = true, true
+	}
 	return boxes, nil
 }
 
 func boundStatus(a Agent, boxes []Box) string {
-	if !agentAlias.MatchString(a.Sandbox) || !agentAlias.MatchString(a.SandboxID) {
+	seenNames, seenIDs := map[string]bool{}, map[string]bool{}
+	for _, box := range boxes {
+		if seenNames[box.Name] || seenIDs[box.ID] {
+			return "Unavailable"
+		}
+		seenNames[box.Name], seenIDs[box.ID] = true, true
+	}
+	if !validSandboxName(a.Sandbox) || !agentAlias.MatchString(a.SandboxID) {
 		return "Unavailable"
 	}
 	for _, box := range boxes {
@@ -72,6 +88,9 @@ func boundStatus(a Agent, boxes []Box) string {
 }
 
 func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]byte, error) {
+	if err := c.checkTarget(ctx, a); err != nil {
+		return nil, err
+	}
 	ssh := []string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=3", a.Sandbox + ".sbx"}
 	arch, err := c.command(ctx, "ssh", append(append([]string{}, ssh...), "uname", "-sm"), nil)
 	if err != nil {
@@ -105,8 +124,18 @@ func (c Collection) remote(ctx context.Context, a Agent, operands []string) ([]b
 	}
 	defer file.Close()
 
+	if err := c.checkTarget(ctx, a); err != nil {
+		return nil, err
+	}
 	argv := append(ssh, "sh", "-c", "'"+shellQuotedScript(remoteProbeScript)+"'", "olympus")
-	return c.command(ctx, "ssh", append(argv, operands...), io.NewSectionReader(file, 0, stat.Size()))
+	output, err := c.command(ctx, "ssh", append(argv, operands...), io.NewSectionReader(file, 0, stat.Size()))
+	if err != nil {
+		return nil, err
+	}
+	if err := c.checkTarget(ctx, a); err != nil {
+		return nil, err
+	}
+	return output, nil
 }
 
 func openProbeArtifact(path string, expected os.FileInfo) (*os.File, error) {
@@ -133,6 +162,9 @@ func (c Collection) Inspect(ctx context.Context, a Agent, boxes []Box) (string, 
 	defer cancel()
 	var result ProbeResult
 	var err error
+	if a.Unavailable {
+		return "Unavailable", result, nil
+	}
 	if a.Limit < 0 || int64(a.Limit) > largestSafeInteger {
 		return "Probe failed", result, probeFailed
 	}
@@ -151,6 +183,9 @@ func (c Collection) Inspect(ctx context.Context, a Agent, boxes []Box) (string, 
 		}
 		var output []byte
 		output, err = c.remote(ctx, a, []string{"observe", strconv.Itoa(a.Limit), mode})
+		if err == identityChanged || err == targetStopped {
+			return err.Error(), result, nil
+		}
 		if err == nil {
 			var status string
 			status, result, err = decodeObservation(output, a.T3)
@@ -213,7 +248,7 @@ func (c Collection) readerAgent(name string) (Agent, error) {
 	roster, err := c.roster()
 	if err == nil {
 		for _, agent := range roster {
-			if agent.Name == name && agent.T3 {
+			if agent.Name == name && agent.T3 && !agent.Unavailable {
 				return agent, nil
 			}
 		}
@@ -224,4 +259,21 @@ func (c Collection) readerAgent(name string) (Agent, error) {
 func (c Collection) running(ctx context.Context, a Agent) bool {
 	boxes, err := c.boxes(ctx)
 	return err == nil && boundStatus(a, boxes) == "Connected"
+}
+
+func (c Collection) checkTarget(ctx context.Context, a Agent) error {
+	boxes, err := c.boxes(ctx)
+	if err != nil {
+		return probeFailed
+	}
+	switch boundStatus(a, boxes) {
+	case "Connected":
+		return nil
+	case "Identity changed":
+		return identityChanged
+	case "Stopped":
+		return targetStopped
+	default:
+		return probeFailed
+	}
 }

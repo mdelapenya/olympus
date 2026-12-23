@@ -3,7 +3,6 @@ package observatory
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -193,15 +192,14 @@ func (c Collection) now() time.Time {
 }
 
 func (c Collection) roster() ([]Agent, error) {
-	path := c.Mapping
-	if path == "" {
-		path = filepath.Join(c.Root, "team", "agents.json")
+	if c.Root != "" {
+		return c.teamRoster()
 	}
-	raw, err := readRoster(path)
+	raw, err := readRoster(c.Mapping)
 	if err != nil {
 		return nil, err
 	}
-	return Inventory(raw, c.Mapping != "")
+	return Inventory(raw, true)
 }
 
 type collectionState struct {
@@ -284,9 +282,14 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		roster, err := c.roster()
 		if err != nil {
 			problem = "Cannot read team inventory"
+			if diagnostic, ok := err.(joinError); ok {
+				problem = diagnostic.Error()
+			}
 			for _, state := range ordered {
 				state.generation++
 				state.trees = nil
+				state.runtime = nil
+				state.view = View{Name: state.agent.Name, Art: state.agent.Art, Source: state.view.Source, Status: "Unavailable"}
 			}
 			return
 		}
@@ -324,6 +327,11 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		}
 		now := c.now()
 		for _, state := range ordered {
+			if state.agent.Unavailable {
+				state.generation++
+				state.complete(collectionCompletion{status: "Unavailable"}, now, period)
+				continue
+			}
 			if state.agent.Host == "" {
 				status := boundStatus(state.agent, boxes)
 				if status != "Connected" {

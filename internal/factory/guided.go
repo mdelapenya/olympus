@@ -41,17 +41,17 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 	if err != nil {
 		return err
 	}
-	agents, err := ReadAgents(root)
-	root.Close()
+	defer root.Close()
+	snapshot, err := captureVerification(root)
 	if err != nil {
 		return err
 	}
-	runtime := verifyString(metadataObject(agents[name]), "runtime")
+	runtime := verifyString(metadataObject(snapshot.inventory[name]), "runtime")
 	if runtime != "" {
 		if runtime != input.Runtime {
 			return errors.New("The engineer is already enrolled with the " + runtime + " runtime.")
 		}
-		if err := s.Verify(ctx, directory, name); err != nil {
+		if err := s.verifyCapturedRecord(ctx, root, name, snapshot); err != nil {
 			return err
 		}
 		input.AllowMissingChannel = false
@@ -70,6 +70,9 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 		return err
 	}
 	if runtime != "" {
+		if err := snapshot.unchanged(root); err != nil {
+			return err
+		}
 		return writeOutput(out, "Enrollment is complete and verified. Use factory run to attach to the sandbox.\n")
 	}
 	return s.finishProvision(ctx, plan, setup.SlackChannel, credentials, env, out)

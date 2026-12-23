@@ -17,10 +17,16 @@ const largestSafeInteger = 1<<53 - 1
 var observationError = errors.New("Invalid observation")
 var agentAlias = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 
+// Sandbox names follow sbx validation rather than engineer or immutable ID syntax.
+var sandboxName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]+$`)
+
+func validSandboxName(name string) bool { return name != "default" && sandboxName.MatchString(name) }
+
 type Agent struct {
 	Name, Sandbox, SandboxID, Host string
 	Limit, Art                     int
 	T3                             bool
+	Unavailable                    bool
 }
 
 type Box struct {
@@ -46,7 +52,9 @@ func Inventory(raw []byte, private bool) ([]Agent, error) {
 		if !ok || !agentAlias.MatchString(name) {
 			return nil, observationError
 		}
-		if _, exists := entries[name]; !exists {
+		if _, exists := entries[name]; exists {
+			return nil, observationError
+		} else {
 			names = append(names, name)
 		}
 		var row json.RawMessage
@@ -90,7 +98,18 @@ func Inventory(raw []byte, private bool) ([]Agent, error) {
 					a.Limit = int(n)
 				}
 			}
-			a.T3 = string(row["t3"]) == "true"
+			if value := row["t3"]; len(value) > 0 && string(value) != "null" {
+				if json.Unmarshal(value, &a.T3) != nil {
+					return nil, observationError
+				}
+			}
+		}
+		// A tracked host record is metadata, never local execution authority.
+		if !private && !jsonTruthy(row["sandbox"]) && jsonTruthy(row["host"]) {
+			if json.Unmarshal(row["host"], &a.Host) != nil {
+				return nil, observationError
+			}
+			a.Unavailable = true
 		}
 		keys := []string{a.Host}
 		if a.Host != "" {
@@ -99,7 +118,7 @@ func Inventory(raw []byte, private bool) ([]Agent, error) {
 			}
 		} else {
 			if json.Unmarshal(row["sandbox"], &a.Sandbox) != nil || json.Unmarshal(row["sandboxId"], &a.SandboxID) != nil ||
-				!agentAlias.MatchString(a.Sandbox) || !agentAlias.MatchString(a.SandboxID) {
+				!validSandboxName(a.Sandbox) || !agentAlias.MatchString(a.SandboxID) {
 				return nil, observationError
 			}
 			keys = []string{"name:" + a.Sandbox, "id:" + a.SandboxID}

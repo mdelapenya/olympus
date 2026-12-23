@@ -61,6 +61,8 @@ jobs:
       - name: Initialize the Sandbox network policy
         run: sbx policy init deny-all
       - name: Exercise the Olympus CLI end to end with a disposable sandbox
+        env:
+          SANDBOX_ADOPTION_FIXTURE: '1'
         run: sh scripts/sandbox-smoke.sh
       - name: Sign out of Docker Sandboxes
         if: always()

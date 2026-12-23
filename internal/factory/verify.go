@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -51,6 +52,11 @@ func readVerifySettings(root *os.File) (verifySettings, error) {
 	if err != nil || len(data) > maxMetadata || json.Unmarshal(data, &config) != nil {
 		return settings, invalid
 	}
+	return parseVerifySettings(config)
+}
+
+func parseVerifySettings(config Metadata) (verifySettings, error) {
+	var settings verifySettings
 	var version float64
 	if json.Unmarshal(config["version"], &version) != nil || version != 1 || !verifyCommit.MatchString(verifyString(config, "upstreamCommit")) {
 		return settings, errors.New("Set the factory upstream commit.")
@@ -75,32 +81,71 @@ func (s Service) Verify(ctx context.Context, directory, name string) error {
 		return err
 	}
 	defer root.Close()
-	settings, err := readVerifySettings(root)
+	snapshot, err := captureVerification(root)
 	if err != nil {
 		return err
 	}
-	agents, err := ReadAgents(root)
+	return s.verifyCapturedRecord(ctx, root, name, snapshot)
+}
+
+// Reports and probes use one captured enrollment and settings pair. Reopening
+// by handle could verify a different identity than the one the caller reports.
+type verificationSnapshot struct {
+	inventory   Metadata
+	settings    Metadata
+	settingsErr error
+}
+
+func captureVerification(root *os.File) (verificationSnapshot, error) {
+	inventory, err := ReadAgents(root)
+	if err != nil {
+		return verificationSnapshot{}, err
+	}
+	settings, settingsErr := ReadSettings(root)
+	return verificationSnapshot{inventory: inventory, settings: settings, settingsErr: settingsErr}, nil
+}
+
+func (snapshot verificationSnapshot) unchanged(root *os.File) error {
+	inventory, err := ReadAgents(root)
+	settings, settingsErr := ReadSettings(root)
+	if err != nil || settingsErr != nil || !reflect.DeepEqual(Metadata(inventory), snapshot.inventory) || !reflect.DeepEqual(settings, snapshot.settings) {
+		return errors.New("Team enrollment or settings changed during verification. Retry the operation.")
+	}
+	return nil
+}
+
+func (s Service) verifyCapturedRecord(ctx context.Context, root *os.File, name string, snapshot verificationSnapshot) error {
+	if snapshot.settingsErr != nil {
+		return snapshot.settingsErr
+	}
+	settings, err := parseVerifySettings(snapshot.settings)
 	if err != nil {
 		return err
 	}
-	var record map[string]json.RawMessage
-	_ = json.Unmarshal(agents[name], &record)
+	if err := snapshot.unchanged(root); err != nil {
+		return err
+	}
+	if err := s.verifyRecord(ctx, name, metadataObject(snapshot.inventory[name]), settings); err != nil {
+		return err
+	}
+	return snapshot.unchanged(root)
+}
+
+func (s Service) verifyRecord(ctx context.Context, name string, record map[string]json.RawMessage, settings verifySettings) error {
+	if verifyString(record, "host") != "" {
+		return errors.New("Host runtime verification is unavailable. Use explicit private mapping for observation; host commands are never inferred from metadata.")
+	}
 	app := verifyString(record, "githubApp")
 	repo := verifyString(record, "repository")
 	bot := verifyString(record, "slackBotUser")
+	sandbox := verifyString(record, "sandbox")
 	repoPrefix := settings.GitHubOrganization + "/"
-	if !handle.MatchString(name) || verifyString(record, "sandbox") != name ||
-		!githubName.MatchString(app) || !strings.HasPrefix(repo, repoPrefix) ||
-		!verifyRepo.MatchString(strings.TrimPrefix(repo, repoPrefix)) || !verifyBot.MatchString(bot) {
-		return errors.New("No valid enrollment for that engineer.")
+	if !handle.MatchString(name) || !validSandboxName(sandbox) || verifyString(record, "sandboxId") == "" || !githubName.MatchString(app) || !strings.HasPrefix(repo, repoPrefix) || !verifyRepo.MatchString(strings.TrimPrefix(repo, repoPrefix)) || !verifyBot.MatchString(bot) {
+		return errors.New("No valid enrollment for that engineer. Configure GitHub identity, repository and Slack bot before adoption.")
 	}
-	if err := s.verifySandboxID(ctx, name, verifyString(record, "sandboxId")); err != nil {
-		return err
-	}
-	if err := s.verifyGitHub(ctx, name, app, repo); err != nil {
-		return err
-	}
-	return s.verifySlack(ctx, name, settings, bot)
+	// An engineer handle matching its sandbox name does not establish identity.
+	// Every enrolled target must remain pinned throughout the external probes.
+	return s.verifyPinnedAdoption(ctx, sandbox, verifyString(record, "sandboxId"), app, repo, settings, bot)
 }
 
 func (s Service) verifyGitHub(ctx context.Context, name, app, repo string) error {
@@ -119,6 +164,10 @@ func (s Service) verifySlack(ctx context.Context, name string, settings verifySe
 	if err != nil {
 		return err
 	}
+	return s.verifySlackWithEnv(ctx, name, settings, bot, env)
+}
+
+func (s Service) verifySlackWithEnv(ctx context.Context, name string, settings verifySettings, bot string, env []string) error {
 	args := append([]string{"exec"}, env...)
 	args = append(args, name, "--", "sh", "-c", sandboxSlackProbe, "factory-slack-verify",
 		settings.SlackWorkspaceID, bot, settings.SlackChannelID)
@@ -161,21 +210,16 @@ func (s Service) verifySandboxID(ctx context.Context, name, expected string) err
 }
 
 func (s Service) enrollmentSandbox(ctx context.Context, name string) (string, error) {
-	out, err := s.runSandbox(ctx, "sbx ls failed. Check ENROLLMENT.md for recovery.", "ls", "--format", "json")
+	inventory, err := s.sandboxInventory(ctx, false)
 	if err != nil {
 		return "", err
 	}
-	var inventory []map[string]json.RawMessage
-	if json.Unmarshal(out, &inventory) != nil || inventory == nil {
-		return "", errors.New("Could not read the local sandbox inventory.")
-	}
 	for _, entry := range inventory {
 		if verifyString(entry, "name") == name {
-			id := verifyString(entry, "id")
-			if id == "" {
-				return "", errors.New("Could not identify the sandbox.")
+			if sandboxStopped(entry) {
+				return "", errors.New("Sandbox is stopped or unavailable. Recover it separately before use.")
 			}
-			return id, nil
+			return verifyString(entry, "id"), nil
 		}
 	}
 	return "", nil

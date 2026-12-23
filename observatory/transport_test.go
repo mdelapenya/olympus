@@ -43,7 +43,12 @@ fi
 	t.Setenv("OLYMPUS_TEST_PATH", marker)
 	hash := strings.Repeat("a", 64)
 	t.Setenv("OLYMPUS_TEST_RESPONSE", fmt.Sprintf(`{"trees":[{"id":"%s","head":"%s","fingerprint":"%s","files":0,"commit":false}],"total":1}`, hash, hash, hash))
-	c := Collection{ProbeDir: dir}
+	c := Collection{ProbeDir: dir, Run: func(ctx context.Context, cwd, bin string, args []string, input io.Reader, limit int64) ([]byte, error) {
+		if bin == "sbx" {
+			return []byte(`[{"name":"test-box","id":"one","status":"running"}]`), nil
+		}
+		return RunCommand(ctx, cwd, bin, args, input, limit)
+	}}
 	agent := Agent{Sandbox: "test-box", SandboxID: "one", Limit: 2}
 	if status, _, err := c.Inspect(context.Background(), agent, []Box{{Name: agent.Sandbox, ID: "two", Status: "running"}}); status != "Identity changed" || err != nil {
 		t.Fatalf("%q %v", status, err)
@@ -72,6 +77,9 @@ fi
 
 func TestRemoteProbeCancellation(t *testing.T) {
 	c := Collection{ProbeDir: t.TempDir(), Run: func(ctx context.Context, _ string, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
+		if bin == "sbx" {
+			return []byte(`[{"name":"box","id":"id","status":"running"}]`), nil
+		}
 		if bin != "ssh" || args[len(args)-2] != "uname" {
 			t.Errorf("unexpected command %s %v", bin, args)
 		}
@@ -105,7 +113,7 @@ func TestPrivateDetailRechecksSandboxIdentity(t *testing.T) {
 		case "sbx":
 			inventories++
 			id := "original"
-			if inventories > 1 {
+			if inventories > 4 {
 				id = "replacement"
 			}
 			return []byte(fmt.Sprintf(`[{"name":"box","id":"%s","status":"running"}]`, id)), nil
@@ -124,7 +132,7 @@ func TestPrivateDetailRechecksSandboxIdentity(t *testing.T) {
 			return nil, nil
 		}
 	}}
-	if detail, err := c.ReadActivity(context.Background(), "reader", "threads", 0, 0); detail != nil || err == nil || inventories != 2 || probes != 1 {
+	if detail, err := c.ReadActivity(context.Background(), "reader", "threads", 0, 0); detail != nil || err == nil || inventories != 5 || probes != 1 {
 		t.Fatalf("detail=%s error=%v inventories=%d probes=%d", detail, err, inventories, probes)
 	}
 }
@@ -159,5 +167,43 @@ func TestArtifactFIFOReplacement(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("opening FIFO blocked")
+	}
+}
+
+func TestRemoteRechecksPinnedIdentityBeforeTransfer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "olympus-linux-amd64"), []byte("probe"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	checks, transfers := 0, 0
+	c := Collection{ProbeDir: dir, Run: func(_ context.Context, _, bin string, args []string, input io.Reader, _ int64) ([]byte, error) {
+		if bin == "sbx" {
+			checks++
+			id := "pinned"
+			if checks > 1 {
+				id = "replacement"
+			}
+			return []byte(fmt.Sprintf(`[{"name":"worker-c","id":"%s","status":"running"}]`, id)), nil
+		}
+		if input != nil {
+			transfers++
+		}
+		return []byte("Linux x86_64"), nil
+	}}
+	status, _, err := c.Inspect(context.Background(), Agent{Name: "gamma", Sandbox: "worker-c", SandboxID: "pinned"}, []Box{{Name: "worker-c", ID: "pinned", Status: "running"}})
+	if err != nil || status != "Identity changed" || checks != 2 || transfers != 0 {
+		t.Fatalf("status=%s err=%v checks=%d transfers=%d", status, err, checks, transfers)
+	}
+}
+
+func TestDuplicateSandboxIdentityUnavailable(t *testing.T) {
+	a := Agent{Sandbox: "box", SandboxID: "id"}
+	for _, boxes := range [][]Box{
+		{{Name: "box", ID: "id", Status: "running"}, {Name: "box", ID: "other", Status: "running"}},
+		{{Name: "box", ID: "id", Status: "running"}, {Name: "other", ID: "id", Status: "running"}},
+	} {
+		if status := boundStatus(a, boxes); status != "Unavailable" {
+			t.Fatalf("duplicate selected: %s", status)
+		}
 	}
 }
