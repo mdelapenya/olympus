@@ -10,19 +10,18 @@ revision under review.
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
 Greek deities, 60 conversations and 360 live events. The demo uses Go 1.25.6.
-Run `scripts/build-observatory-go.sh`, then use
-`build/olympus/olympus serve --team ../example-team` to watch a live team at
-[127.0.0.1:7777](http://127.0.0.1:7777). Each enrollment adds a floating island.
-See [Observatory](observatory/README.md) for SSH requirements and private mappings.
+You can try the demo before creating a team. Each agent you enroll later
+gets a floating island in your own Observatory.
 
 ## Start with one agent
 
-1. Choose an agent handle, a role, a runtime and one GitHub repository.
-   Select an existing sandbox explicitly or plan a new one.
-2. Follow [Enrollment](ENROLLMENT.md) to configure your team and enroll the
-   agent with `olympus agent`. The CLI verifies both identities
-   before adding the agent to your team's inventory.
-3. Assign a task using the [operating model](WORKFLOWS.md). Add a second agent
+1. Pick a lowercase handle such as `builder`, a runtime (`codex` or `claude`)
+   and a GitHub repository for the agent to work on.
+2. Follow [guided enrollment](ENROLLMENT.md#guided-enrollment-from-the-cli)
+   to build Olympus, create a team and prepare the agent's checkout.
+3. [Start the Observatory](observatory/README.md#watch-your-first-agent)
+   to see the agent's island. Git activity works without access to T3 history.
+4. Assign a task using the [operating model](WORKFLOWS.md). Add a second agent
    with its own Apps when you want independent review.
 
 | Path | Purpose |
@@ -52,9 +51,6 @@ credentials and Slack workspace are provisioned by each operator.
 The native Observatory can be built with `scripts/build-observatory-go.sh`; see
 [its guide](observatory/README.md#native-observatory) for commands and deployment assumptions.
 
-Use `olympus init TEAM` for configuration, `olympus agent discover --team TEAM`
-for a read-only target inventory and `olympus agent list --team TEAM` for a
-readable roster. Automation uses `--format tsv`. Preview adoption by exact sandbox
-name, then apply with the reviewed `--sandbox-id`; an agent handle never implies
-a sandbox name. Existing `olympus factory` aliases remain supported. See the
-[migration and pilot checklist](ENROLLMENT.md#existing-targets-and-migration).
+Use `olympus agent list --team ../example-team` for a readable roster.
+Automation can request `--format tsv`. If you already have a running sandbox,
+follow the [existing target checklist](ENROLLMENT.md#enroll-an-existing-target).

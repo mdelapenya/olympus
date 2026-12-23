@@ -7,23 +7,37 @@ below are examples.
 
 ## Guided enrollment from the CLI
 
-Build Olympus with `scripts/build-observatory-go.sh` (Go 1.25.6) and put
-`build/olympus/olympus` on your PATH. Canonical commands are available
-through `olympus agent`.
-
-Start with a separate team Git repository and a dedicated clone of the
-product repository. Copy the [env file template](federation/example/enrollment.env.example)
-to a mode-600 file outside all sandbox mounts. Choose `codex` or
-`claude` in `FACTORY_RUNTIME` and fill in the checkout, organization, repo,
-credential directory and Slack workspace. The CLI reads this file directly.
-Create the credential directory with mode 700 and keep each token in its own
-mode-600 file. Fill in the token file paths as Slack issues them.
+Start in the Olympus checkout with Git, Go 1.25.6 and a signed-in Docker
+Sandboxes installation. Use a lowercase handle such as `builder` consistently
+for enrollment, the team profile and the private Observatory mapping.
+Replace `example-org/example-service` with a repository you can clone.
 
 ```sh
+scripts/build-observatory-go.sh
+export PATH="$PWD/build/olympus:$PATH"
 olympus doctor
 git init ../example-team
-install -m 600 federation/example/enrollment.env.example /private/path/enrollment.env
-olympus agent provision builder --team ../example-team --env-file /private/path/enrollment.env
+git clone https://github.com/example-org/example-service.git ../example-service-builder
+private="$HOME/.config/olympus/builder"
+mkdir -p -m 700 "$private" "$private/credentials"
+test -e "$private/enrollment.env" || install -m 600 federation/example/enrollment.env.example "$private/enrollment.env"
+```
+
+Edit `$private/enrollment.env`, your private copy of the
+[template](federation/example/enrollment.env.example). Set `FACTORY_RUNTIME` to `codex`
+or `claude`, `FACTORY_GITHUB_ORG` to the organization and `FACTORY_REPO` to
+the repository name alone. Set `FACTORY_WORKSPACE` to the absolute path of
+the product clone and `FACTORY_CREDENTIALS_DIR` to the absolute path of
+`$private/credentials`. Enter literal paths and the Slack workspace ID.
+Keep each token in a separate mode-600 file outside all sandbox mounts.
+
+Guided enrollment initializes the team and mounts one writable product
+checkout per agent. Olympus checks that its Git origin matches the configured
+repository. Granting the GitHub App access to more repositories does not
+clone them or add workspaces.
+
+```sh
+olympus agent provision builder --team ../example-team --env-file "$private/enrollment.env"
 ```
 
 Follow the approval and credential instructions printed by the CLI. After you
@@ -45,8 +59,12 @@ generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 [sandbox environment file reference](https://docs.docker.com/ai/sandboxes/configuration/environment-files/).
 
 ```sh
+olympus agent list --team ../example-team
+olympus agent verify builder --team ../example-team
 olympus agent run builder --team ../example-team
 ```
+
+In another terminal, [watch your first agent](observatory/README.md#watch-your-first-agent).
 
 ## Run enrollment steps individually
 
@@ -338,7 +356,7 @@ depend on the installed Sandbox version.
 See [GitHub](github/manifests/example.json) and
 [Slack](slack/manifests/example.json) for example manifests.
 
-## Existing targets and migration
+## Enroll an existing target
 
 `olympus init TEAM` configures a team; profiles alone do not authorize a target.
 Discover and inspect before choosing an existing sandbox:
@@ -356,6 +374,8 @@ A changed ID requires a fresh review; do not silently adopt a replacement.
 Host enrollment requires explicit `--host --workspace PATH`; host execution is
 unavailable until a safe attachment is supported. An unmapped host is unavailable
 in the observatory; tracked host paths alone never authorize local probes. Discovery, preview and inspection do not provision identities.
+
+### Command compatibility
 
 | Earlier command | Canonical command |
 | --- | --- |

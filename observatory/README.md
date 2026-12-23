@@ -5,18 +5,62 @@ the time of the last successful sample and recent activity. List gives a compact
 keyboard-accessible view. Pause motion stops the scenery and event effects.
 The initial setting follows the device's reduced motion preference.
 
-Build the Observatory from the Olympus root, then choose a launch mode.
+To try the offline demo, run these commands from the Olympus checkout.
 
 ```sh
 scripts/build-observatory-go.sh
 build/olympus/olympus observatory demo
-build/olympus/olympus serve --team ../example-team
-build/olympus/olympus observatory serve --mapping /path/to/observatory.local.json
 ```
 
 Open [the observatory](http://127.0.0.1:7777) on the same host. Set `PORT` to
 change the port or use `PORT=0` to allocate a port and print its URL. Stop with
 Ctrl+C. Demo generates synthetic activity offline.
+
+## Watch your first agent
+
+Follow [guided enrollment](../ENROLLMENT.md#guided-enrollment-from-the-cli)
+to build Olympus and enroll `builder`. From the Olympus checkout, confirm the
+handle and start the viewer.
+
+```sh
+build/olympus/olympus agent list --team ../example-team
+build/olympus/olympus serve --team ../example-team
+```
+
+Open [127.0.0.1:7777](http://127.0.0.1:7777) and select `builder`. Git
+observation needs batch SSH access to the sandbox's `<sandbox>.sbx` alias.
+If the lamp stays amber, check [probe coverage](#what-the-lamps-mean).
+
+### Choose private preferences
+
+For sandbox Git activity alone, skip this step. To choose artwork or limit
+worktree coverage, create `$HOME/.config/olympus/team.json` outside the team
+repository with permissions `0600`. Use the exact lowercase handle from
+`agent list` as the key, even when the sandbox has a different name.
+
+```json
+{
+  "builder": {"island": 3, "limit": 4}
+}
+```
+
+Stop the first server with Ctrl+C and start it with your private file.
+
+```sh
+build/olympus/olympus serve --team ../example-team \
+  --mapping "$HOME/.config/olympus/team.json"
+```
+
+Only include enrolled handles. If the viewer reports an unknown handle,
+compare the keys with `agent list`, including case. Team inventory supplies
+the sandbox name and pinned ID, so you can leave both out of the mapping.
+For an enrolled host agent, explicitly include its matching absolute
+`host` path to authorize observation.
+
+To opt an agent into [T3 activity](#sessions-tools-and-subagents), add
+`"t3": true` to that agent's private entry. Putting it in the shared
+inventory cannot enable history. [Conversation access](#private-conversation-reader)
+also requires a reader key or one-time login.
 
 ## A living roster
 
@@ -27,13 +71,11 @@ record starts a fresh baseline. Every poll rereads inventory and mapping;
 results from the previous target generation cannot overwrite the new one. An empty object is a valid team. A missing
 or malformed inventory shows a warning and suspends new sampling until fixed.
 
-For a team, use `olympus serve --team TEAM --mapping PRIVATE_FILE` to join a
-separate operator-owned JSON mapping by handle. It can add observation options
-such as `limit`, `island` and opt-in `t3`. Conflicting sandbox names/IDs,
-host targets versus tracked sandboxes and unknown handles fail; a mapping does
-not replace pinned identity. An unmapped host is unavailable: tracked host
-metadata alone never authorizes local execution. Explicit private mapping is
-required for host observation.
+If a private entry specifies a target, it must match the team record.
+Conflicting names, IDs or host paths cause the join to fail. A host without
+private authorization stays unavailable while other islands remain live.
+
+## Watch workspaces without a team
 
 Standalone `olympus observatory serve --mapping FILE [--profiles TEAM]` retains
 its independent mapping-only mode. Use distinct aliases and one entry per
@@ -41,8 +83,8 @@ workspace. Update by atomic rename.
 
 ```json
 {
-  "Builder": {"sandbox":"builder","sandboxId":"example-id","island":3},
-  "Observer": {"host":"/absolute/path/to/checkout","island":0,"limit":4}
+  "builder": {"sandbox":"worker-c","sandboxId":"example-id","island":3},
+  "observer": {"host":"/absolute/path/to/checkout","island":0,"limit":4}
 }
 ```
 
@@ -141,9 +183,8 @@ The default is `dist/olympus/` relative to the working directory.
 The exporter updates the eight demo files and preserves other files in the
 destination. The static page blocks network connections to data sources.
 
-For existing installations, rebuild the native binary using
-`scripts/build-observatory-go.sh` and replace calls to the old Node builder
-with `olympus observatory export`. `npm run build:demo` remains a local alias
+Build the native binary with `scripts/build-observatory-go.sh` and run
+`olympus observatory export`. `npm run build:demo` is a local alias
 from the checkout. Pass an explicit output directory when invoking an installed
 binary from another directory.
 
