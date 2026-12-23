@@ -17,7 +17,7 @@ temp=$(mktemp -d "$kit/.agent-build.XXXXXXXX")
 trap 'rm -rf "$temp" "$temp_slack"' EXIT
 go build -trimpath -o "$temp/olympus-agent" ./cmd/olympus-agent
 go version -m "$temp/olympus-agent" > "$temp/build-info"
-grep -Eq ': go1\.25\.6$' "$temp/build-info"
+test "$(head -n 1 "$temp/build-info")" = "$temp/olympus-agent: $GOTOOLCHAIN"
 grep -Eq '^[[:space:]]*path[[:space:]]+github.com/mdelapenya/olympus/cmd/olympus-agent$' "$temp/build-info"
 for entry in GOOS=linux GOARCH="$arch" CGO_ENABLED=0; do
   grep -Eq "^[[:space:]]*build[[:space:]]+${entry}$" "$temp/build-info"
