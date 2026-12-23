@@ -32,10 +32,11 @@ type Event struct {
 }
 
 type Snapshot struct {
-	Agents  []View  `json:"agents"`
-	Events  []Event `json:"events"`
-	Problem string  `json:"problem"`
-	Period  int64   `json:"period"`
+	viewerEpoch uint64
+	Agents      []View  `json:"agents"`
+	Events      []Event `json:"events"`
+	Problem     string  `json:"problem"`
+	Period      int64   `json:"period"`
 }
 
 type Collection struct {
@@ -230,9 +231,12 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 	}
 	activePeriod := period
 	var changes <-chan struct{}
+	var viewerEpoch uint64
 	if c.audience != nil {
 		changes = c.audience.viewerChange
-		if !c.audience.viewers() {
+		var watching bool
+		watching, viewerEpoch = c.audience.audienceState()
+		if !watching {
 			period = max(activePeriod, time.Minute)
 		}
 	}
@@ -250,7 +254,7 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 	problem := ""
 	done := make(chan collectionCompletion, 6)
 	send := func() {
-		snapshot := Snapshot{Agents: make([]View, 0, len(ordered)), Events: append([]Event{}, gitEvents...), Problem: problem, Period: period.Milliseconds()}
+		snapshot := Snapshot{viewerEpoch: viewerEpoch, Agents: make([]View, 0, len(ordered)), Events: append([]Event{}, gitEvents...), Problem: problem, Period: period.Milliseconds()}
 		cutoff := c.now().Add(-runtimeWindow).UnixMilli()
 		for _, state := range ordered {
 			view := state.view
@@ -291,11 +295,14 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		queue = nil
 		roster, err := c.roster()
 		if err != nil {
+			// Do not replay an old roster or its events when refresh fails.
+			gitEvents = nil
+			ordered = nil
 			problem = "Cannot read team inventory"
 			if diagnostic, ok := err.(joinError); ok {
 				problem = diagnostic.Error()
 			}
-			for _, state := range ordered {
+			for _, state := range states {
 				state.generation++
 				state.trees = nil
 				state.runtime = nil
@@ -366,20 +373,19 @@ func (c Collection) Collect(ctx context.Context, publish func(Snapshot)) {
 		case <-ctx.Done():
 			return
 		case <-changes:
-			next := activePeriod
-			if !c.audience.viewers() {
-				next = max(activePeriod, time.Minute)
-			}
-			if next == period {
-				continue
-			}
-			period = next
-			if period == activePeriod {
-				for _, state := range ordered {
-					state.next = time.Time{}
-				}
+			watching, epoch := c.audience.audienceState()
+			// Disconnect and reconnect notifications may coalesce. Each new
+			// audience needs a roster read even if the polling interval is unchanged.
+			if watching && epoch != viewerEpoch {
+				viewerEpoch = epoch
+				period = activePeriod
 				tick()
 				drain()
+			} else if !watching {
+				viewerEpoch = epoch
+				period = max(activePeriod, time.Minute)
+			} else {
+				continue
 			}
 			send()
 			timer.Reset(period)

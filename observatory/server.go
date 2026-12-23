@@ -52,6 +52,7 @@ type Server struct {
 	generation   uint64
 	latest       []byte
 	viewerChange chan struct{}
+	viewerEpoch  uint64 // zero for servers without an audience-aware collector
 	clients      map[chan []byte]struct{}
 }
 
@@ -71,10 +72,13 @@ func NewServer(config ServerConfig, port int) (*Server, error) {
 	return s, nil
 }
 
-func (s *Server) viewers() bool {
+func (s *Server) audienceState() (bool, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.clients) > 0
+	if s.viewerEpoch == 0 {
+		s.viewerEpoch = 1
+	}
+	return len(s.clients) > 0, s.viewerEpoch
 }
 func (s *Server) notifyViewers() {
 	select {
@@ -104,6 +108,10 @@ func (s *Server) Publish(snapshot Snapshot) {
 	frame := append(append([]byte("data: "), data...), '\n', '\n')
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// An idle sample can finish while the first viewer is waiting for a fresh roster.
+	if snapshot.viewerEpoch != 0 && snapshot.viewerEpoch != s.viewerEpoch {
+		return
+	}
 	s.generation++
 	members := make(map[string]uint64, len(snapshot.Agents))
 	for _, agent := range snapshot.Agents {
@@ -264,11 +272,15 @@ func (s *Server) serveRead(w http.ResponseWriter, r *http.Request) {
 func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	queue := make(chan []byte, 1)
 	s.mu.Lock()
-	first := s.latest
 	s.clients[queue] = struct{}{}
 	if len(s.clients) == 1 {
+		if s.viewerEpoch != 0 {
+			s.viewerEpoch++
+			s.latest = nil
+		}
 		s.notifyViewers()
 	}
+	first := s.latest
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

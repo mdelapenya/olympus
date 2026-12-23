@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A server owns its multiplexing sockets. A replacement using the same
@@ -21,8 +23,9 @@ type probeCache struct {
 	files   map[string]cachedArtifact
 }
 type cachedArtifact struct {
-	stat   os.FileInfo
-	digest string
+	stat    os.FileInfo
+	changed unix.Timespec
+	digest  string
 }
 type probeTarget struct {
 	name, socket string
@@ -63,10 +66,18 @@ func (p *probeCache) close() {
 	_ = os.RemoveAll(p.dir)
 }
 func (p *probeCache) digest(f *os.File, stat os.FileInfo) (string, error) {
-	if p != nil {
+	// An in-place replacement may preserve both size and mtime. Check
+	// the open file's change time and rehash on coarse or missing timestamps.
+	var info unix.Stat_t
+	cacheable := p != nil && unix.Fstat(int(f.Fd()), &info) == nil && info.Ctim.Nsec != 0
+	// Some filesystems give consecutive writes the same clock tick.
+	if cacheable && time.Since(time.Unix(info.Ctim.Unix())) < time.Second {
+		cacheable = false
+	}
+	if cacheable {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if old, ok := p.files[f.Name()]; ok && os.SameFile(stat, old.stat) && stat.Size() == old.stat.Size() && stat.ModTime() == old.stat.ModTime() {
+		if old, ok := p.files[f.Name()]; ok && old.changed == info.Ctim && os.SameFile(stat, old.stat) && stat.Size() == old.stat.Size() && stat.ModTime() == old.stat.ModTime() {
 			return old.digest, nil
 		}
 	}
@@ -75,8 +86,8 @@ func (p *probeCache) digest(f *os.File, stat os.FileInfo) (string, error) {
 		return "", err
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	if p != nil {
-		p.files[f.Name()] = cachedArtifact{stat, digest}
+	if cacheable {
+		p.files[f.Name()] = cachedArtifact{stat: stat, changed: info.Ctim, digest: digest}
 	}
 	return digest, nil
 }
