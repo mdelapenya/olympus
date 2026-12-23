@@ -157,7 +157,7 @@ read private activity, so keep it out of shared logs. The browser removes
 the fragment and exchanges it once for an eight-hour session held in tab
 memory. Lock or reload to forget it. Restart the server to revoke it or
 issue a fresh link. The existing key file can also be enabled as a fallback.
-This replaces the macOS same-login option. The listener remains restricted
+The listener remains restricted
 to loopback. For a trusted local forward use the same local port.
 
 The archive lists project conversations beyond the sampled feed, newest

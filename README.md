@@ -53,4 +53,4 @@ The native Observatory can be built with `scripts/build-observatory-go.sh`; see
 
 Use `olympus agent list --team ../example-team` for a readable roster.
 Automation can request `--format tsv`. If you already have a running sandbox,
-follow the [existing target checklist](ENROLLMENT.md#enroll-an-existing-target).
+follow the [sandbox enrollment guide](ENROLLMENT.md#enroll-a-running-sandbox-or-a-host-checkout).

@@ -181,19 +181,6 @@ can use a stable path independently of where you installed Olympus. The
 enrollment checks use the sandbox's shell tools, including Git, `curl` and
 `jq`.
 
-Existing sandboxes may still resolve GitHub credentials through an installed
-Node provider. Keep its private directory and host Node executable available
-until the GitHub binding has been replaced and verified.
-
-- For an interrupted enrollment, rerun the same Olympus `agent enroll --apply`
-  command with the original credential directory. Olympus validates the old
-  provider and creates a sibling `github-native` directory before rebinding.
-- For an enrolled sandbox, use `olympus github install-provider`
-  with the existing private configuration and PEM and a new private destination.
-  Pass the printed launcher path to `scripts/bind-github.sh` with the sandbox
-  name, App slug and repository as shown under manual enrollment. Run
-  `olympus agent verify NAME --team TEAM` before retiring the old provider.
-
 The kit exposes the pinned team instructions through `olympus-agent team context`.
 Before running `agent enroll --apply` or creating an environment from a generated
 template, prepare the team kit for the sandbox architecture. See the [team kit
@@ -356,75 +343,50 @@ depend on the installed Sandbox version.
 See [GitHub](github/manifests/example.json) and
 [Slack](slack/manifests/example.json) for example manifests.
 
-## Enroll an existing target
+## Enroll a running sandbox or a host checkout
 
-`olympus init TEAM` configures a team; profiles alone do not authorize a target.
-Discover and inspect before choosing an existing sandbox:
+Start with a separate team Git repository. From the Olympus checkout, configure
+the team using your GitHub organization and Slack workspace and channel IDs.
+You can omit `--team` only when running from the team repository root.
 
 ```sh
+olympus init ../example-team --github-org example-org \
+  --slack-workspace TEXAMPLE --slack-channel CEXAMPLE
 olympus agent discover --team ../example-team
+```
+
+### Sandbox
+
+Choose a running sandbox with the team identity probe, GitHub App access
+and scoped Slack bindings already in place. Discovery and preview do not
+create a sandbox or install credentials. Preview may query the installed
+identities. Stop after the preview for a read-only check.
+
+```sh
 olympus agent enroll builder --team ../example-team --sandbox worker-c --runtime codex
-# Review the displayed ID, then supply that exact ID:
-olympus agent enroll builder --team ../example-team --sandbox worker-c --sandbox-id DISPLAYED_ID --runtime codex --apply
+```
+
+Compare the displayed sandbox ID with `sbx ls --json`. Check the repository,
+runtime and role. If the ID matches, copy the printed apply command or
+substitute that ID for `DISPLAYED_ID` below. If the ID changes, stop and
+verify the target again.
+
+```sh
+olympus agent enroll builder --team ../example-team --sandbox worker-c \
+  --sandbox-id DISPLAYED_ID --runtime codex --apply
 olympus agent inspect builder --team ../example-team
 olympus agent status --team ../example-team
 ```
 
-A changed ID requires a fresh review; do not silently adopt a replacement.
-Host enrollment requires explicit `--host --workspace PATH`; host execution is
-unavailable until a safe attachment is supported. An unmapped host is unavailable
-in the observatory; tracked host paths alone never authorize local probes. Discovery, preview and inspection do not provision identities.
+### Host checkout
 
-### Command compatibility
+Preview with an absolute path to the checkout you want to observe.
 
-| Earlier command | Canonical command |
-| --- | --- |
-| `factory doctor` | `doctor` |
-| `factory manifest github/slack ...` | `manifest github/slack ...` |
-| `factory provision TEAM NAME --env-file FILE` | `agent provision NAME --team TEAM --env-file FILE` |
-| `factory setup TEAM` | `init TEAM` |
-| `factory onboard TEAM NAME` | `agent enroll NAME --team TEAM` |
-| `factory roster TEAM` | `agent list --team TEAM --format tsv` |
-| `factory verify/run TEAM NAME` | `agent verify/run NAME --team TEAM` |
-| `factory provision-github/slack TEAM NAME` | `agent provision github/slack NAME --team TEAM` |
-| `factory sandbox-template TEAM NAME` | `agent provision env NAME --team TEAM` |
-| `factory install-github-provider` | `github install-provider` |
-| `factory bind-slack` | `sandbox bind-slack` |
+```sh
+olympus agent enroll observer --team ../example-team --host --workspace /absolute/canonical/checkout
+```
 
-Legacy `factory` aliases remain supported during migration; update callers before
-retiring them. No alias removal is scheduled in this change; legacy argument
-ordering, streams and exit behavior remain supported. Guest `olympus-agent`
-commands retain their vocabulary. Canonical list defaults to human-readable
-columns; automation must request `--format tsv`. To roll back a caller, restore its previous alias and preserve the
-inventory and pinned IDs. Do not remove credentials or replace a target as a
-rollback shortcut.
-
-### Profile-only teams and read-only pilot
-
-Run `olympus init TEAM --github-org ORG --slack-workspace T... --slack-channel C...`
-for an existing team with profiles but no configuration. Init preserves the
-upstream pin and does not enroll profiles or create targets. Missing targets
-remain missing until explicitly selected. Team commands may omit `--team`
-only from the validated team root itself; ancestors are never searched.
-
-1. Run `agent discover --team TEAM` and reconcile missing, ambiguous, stopped
-   or changed-ID entries. Do not start stopped sandboxes during discovery.
-2. Preview with `agent enroll NAME --team TEAM --sandbox EXACT_NAME`; compare
-   the displayed immutable ID with `sbx ls --json`. Preview may read installed
-   identities; it never creates or repairs bindings.
-3. Run `agent inspect NAME --team TEAM` for enrolled records and confirm the
-   repository grants, Slack workspace/bot/channel and required tools. Missing
-   bindings need separate provisioning or recovery; adoption never provisions.
-4. Review the team root, role, runtime and target with the operator. A read-only
-   pilot ends before `--apply`, provider installation, listener startup or run.
-
-For an explicitly authorized local checkout, preview
-`olympus agent enroll observer --team TEAM --host --workspace /absolute/canonical/checkout`.
-Review before repeating with `--apply`. This records authorization without
-launching a runtime. Host verify/run remain unavailable. A private Observatory
-mapping must explicitly authorize observation; no fallback to host is inferred.
-
-Keep a reviewed copy of inventory and private mapping before applying changes.
-For inventory rollback, reconcile the original target ID and restore only the
-reviewed record through the normal team review process; do not copy private
-credentials into inventory or reuse an ID from a replaced sandbox.
+Review the path before repeating the command with `--apply`. Host enrollment
+records the checkout without launching a runtime. Host verification and
+execution are unavailable. To authorize observation, include the same
+`host` path in your [private mapping](observatory/README.md#choose-private-preferences).
