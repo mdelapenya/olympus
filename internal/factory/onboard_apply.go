@@ -72,7 +72,7 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 	if !slackAppSecret.MatchString(appSecret) || !slackBotSecret.MatchString(botSecret) {
 		return record, errors.New("Expected private files containing the Slack app-level and bot tokens.")
 	}
-	config := GitHubConfig{Organization: p.Organization, AppID: input.AppID, InstallationID: input.InstallationID, Slug: p.GitHubApp, Repositories: []string{p.Repo}, Permissions: p.Permissions}
+	config := GitHubConfig{Personal: p.Personal, Organization: p.Organization, AppID: input.AppID, InstallationID: input.InstallationID, Slug: p.GitHubApp, Repositories: []string{p.Repo}, Permissions: p.Permissions}
 	if err = validateGitHubConfig(config); err != nil {
 		return record, err
 	}
@@ -90,7 +90,7 @@ func (s Service) Enroll(ctx context.Context, p EnrollmentPlan, input EnrollInput
 		if err != nil {
 			return err
 		}
-		if settings.GitHubOrganization != p.Organization || settings.SlackWorkspaceID != p.SlackWorkspace || settings.SlackChannelID != p.SlackChannel {
+		if settings.Personal != p.Personal || settings.GitHubOrganization != p.Organization || settings.SlackWorkspaceID != p.SlackWorkspace || settings.SlackChannelID != p.SlackChannel {
 			return errors.New("Team settings changed. Regenerate the enrollment plan.")
 		}
 		if verifyString(saved, "upstreamCommit") != p.Pin {

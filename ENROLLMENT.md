@@ -2,7 +2,7 @@
 
 Use one GitHub App and one Slack App per agent. A sandbox name can differ
 from the agent handle; runtime (`codex` or `claude`) is independent of the target. Pick your
-organization, repository, sandbox and bot names before enrolling. The values
+GitHub owner, repository, sandbox and bot names before enrolling. The values
 below are examples.
 
 ## Guided enrollment from the CLI
@@ -25,8 +25,13 @@ test -e "$private/enrollment.env" || install -m 600 federation/example/enrollmen
 
 Edit `$private/enrollment.env`, your private copy of the
 [template](federation/example/enrollment.env.example). Set `FACTORY_RUNTIME` to `codex`
-or `claude`, `FACTORY_GITHUB_ORG` to the organization and `FACTORY_REPO` to
-the repository name alone. Set `FACTORY_WORKSPACE` to the absolute path of
+or `claude` and `FACTORY_REPO` to the repository name alone. Choose one GitHub owner.
+
+- For an organization, set `FACTORY_GITHUB_ORG` to its name.
+- For a personal account, replace that line with `FACTORY_GITHUB_USER=your-login`.
+  Approve registration while signed in as that user and select only the intended repository.
+
+Set `FACTORY_WORKSPACE` to the absolute path of
 the product clone and `FACTORY_CREDENTIALS_DIR` to the absolute path of
 `$private/credentials`. Enter literal paths and the Slack workspace ID.
 Keep each token in a separate mode-600 file outside all sandbox mounts.
@@ -83,6 +88,7 @@ olympus agent enroll builder --team ../example-team \
   --repo example-service --workspace ../example-service-builder
 ```
 
+For a personal account, use `--github-user your-login` in place of `--github-org example-org`.
 `init` writes `factory.json` and preserves an existing upstream pin. Use the
 workspace and channel IDs from Slack, including for private channels. The
 channel is the first place the bot needs to read. Invite the bot to it
@@ -142,7 +148,7 @@ olympus agent enroll builder --team ../example-team \
 ```
 
 By default the CLI uses the `engineer` role, the `codex` runtime and the
-`<organization>-<handle>` GitHub App slug. Set `--role`, `--runtime claude`
+`<owner>-<handle>` GitHub App slug. Set `--role`, `--runtime claude`
 or `--github-app` in both commands when you want different values. The CLI
 uses the standard engineer permission profile for all roles. Use the manual
 procedure below for a custom grant profile, such as a read-only reviewer.
@@ -207,13 +213,13 @@ remove the corresponding record from `team/agents.json` after access is revoked.
 ### 1. Register a GitHub App
 
 Generate a permission profile to use when creating the app in your GitHub
-organization's settings.
+account settings.
 
 ```sh
 olympus manifest github example-factory-builder https://example.com/factory
 ```
 
-In **Organization settings → Developer settings → GitHub Apps**, create a
+In the owner’s **Settings → Developer settings → GitHub Apps**, create a
 private App for the agent, disable webhooks, and set the repository permissions
 shown by the command. If the role only reviews, use Contents read and retain
 only the permissions it needs. Keep your provider configuration consistent with
@@ -229,7 +235,8 @@ Make a private copy of [the provider example](github/examples/provider.json)
 and replace its values. Set `organization` to the installation owner and list
 only the repository names, without owner prefixes. The provider verifies the
 App and selected installation, requests a short-lived token with the listed
-permissions and checks its repository list.
+permissions and checks its repository list. For a personal installation, also set
+`"personal": true` in the provider JSON and use the login for `organization`.
 
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
@@ -346,7 +353,7 @@ See [GitHub](github/manifests/example.json) and
 ## Enroll a running sandbox or a host checkout
 
 Start with a separate team Git repository. From the Olympus checkout, configure
-the team using your GitHub organization and Slack workspace and channel IDs.
+the team using your GitHub owner and Slack workspace and channel IDs.
 You can omit `--team` only when running from the team repository root.
 
 ```sh

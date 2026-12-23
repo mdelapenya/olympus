@@ -14,7 +14,7 @@ import (
 const canonicalUsage = `Usage: olympus COMMAND
 
   doctor
-  init TEAM --github-org ORG --slack-workspace T... --slack-channel C...
+  init TEAM (--github-org ORG | --github-user LOGIN) --slack-workspace T... --slack-channel C...
   agent enroll NAME --team DIR [options]
     --sandbox NAME [--sandbox-id ID] | --host --workspace PATH
     --runtime codex|claude --role ROLE --mapping FILE --apply
@@ -64,7 +64,7 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 		return Run(ctx, append([]string{"install-github-provider"}, args[2:]...), stdin, out, errout, deps)
 	}
 	if args[0] == "init" {
-		positionals, values, e := canonicalOptions(args[1:], "--github-org --slack-workspace --slack-channel", nil)
+		positionals, values, e := canonicalOptions(args[1:], "--github-org --github-user --slack-workspace --slack-channel", nil)
 		if e != nil {
 			return fail(e)
 		}

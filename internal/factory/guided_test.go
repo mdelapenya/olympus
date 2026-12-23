@@ -67,6 +67,11 @@ func TestProvisionCLI(t *testing.T) {
 }
 
 func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
+	t.Run("organization", func(t *testing.T) { testGuidedProvision(t, "FACTORY_GITHUB_ORG", "Organization") })
+	t.Run("personal", func(t *testing.T) { testGuidedProvision(t, "FACTORY_GITHUB_USER", "User") })
+}
+
+func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
 	team, workspace, deps := onboardFixture(t)
 	credentials := filepath.Join(filepath.Dir(team), "credentials")
 	state := filepath.Join(credentials, "builder-apps")
@@ -86,7 +91,7 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 	write(filepath.Join(state, "github.pem"), pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 	write(filepath.Join(state, "github.json"), []byte(`{"appId":5,"slug":"example-builder","repository":"example/service"}`))
 	file := filepath.Join(credentials, "enrollment.env")
-	base := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_ORG=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
+	base := fmt.Sprintf("FACTORY_RUNTIME=codex\n"+ownerKey+"=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
 	write(file, []byte(base))
 	p, err := (Service{FactoryRoot: deps.FactoryRoot, Runner: deps.Runner}).Plan(context.Background(), team, "builder", PlanInput{Repo: "service", Workspace: workspace})
 	if err != nil {
@@ -117,7 +122,7 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 		case "/app":
 			body = `{"id":5,"slug":"example-builder"}`
 		case "/app/installations/6":
-			body = `{"id":6,"app_id":5,"app_slug":"example-builder","repository_selection":"selected","suspended_at":null,"account":{"type":"Organization","login":"example"}}`
+			body = `{"id":6,"app_id":5,"app_slug":"example-builder","repository_selection":"selected","suspended_at":null,"account":{"type":"` + accountType + `","login":"example"}}`
 		case "/app/installations/6/access_tokens":
 			body = fmt.Sprintf(`{"token":"ghs_testInstallationToken","expires_at":%q,"permissions":%s}`, now.Add(time.Hour).Format(time.RFC3339), grants)
 		case "/installation/repositories":

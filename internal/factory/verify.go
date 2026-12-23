@@ -24,6 +24,7 @@ var (
 
 type verifySettings struct {
 	GitHubOrganization string
+	Personal           bool
 	SlackWorkspaceID   string
 	SlackChannelID     string
 }
@@ -55,6 +56,17 @@ func readVerifySettings(root *os.File) (verifySettings, error) {
 	return parseVerifySettings(config)
 }
 
+// An ambiguous owner is invalid even when both names match.
+func githubOwner(team Metadata) (string, bool) {
+	if _, user := team["githubUser"]; user {
+		if _, org := team["githubOrganization"]; org {
+			return "", false
+		}
+		return verifyString(team, "githubUser"), true
+	}
+	return verifyString(team, "githubOrganization"), false
+}
+
 func parseVerifySettings(config Metadata) (verifySettings, error) {
 	var settings verifySettings
 	var version float64
@@ -63,14 +75,15 @@ func parseVerifySettings(config Metadata) (verifySettings, error) {
 	}
 	var team map[string]json.RawMessage
 	if json.Unmarshal(config["team"], &team) == nil {
-		settings = verifySettings{
-			GitHubOrganization: verifyString(team, "githubOrganization"),
+		owner, personal := githubOwner(team)
+		settings = verifySettings{Personal: personal,
+			GitHubOrganization: owner,
 			SlackWorkspaceID:   verifyString(team, "slackWorkspaceId"),
 			SlackChannelID:     verifyString(team, "slackChannelId"),
 		}
 	}
 	if !githubName.MatchString(settings.GitHubOrganization) || !verifyWorkspace.MatchString(settings.SlackWorkspaceID) || !verifyChannel.MatchString(settings.SlackChannelID) {
-		return settings, errors.New("Configure the team GitHub organization, Slack workspace and channel with setup.")
+		return settings, errors.New("Configure the team GitHub owner, Slack workspace and channel with setup.")
 	}
 	return settings, nil
 }

@@ -17,14 +17,17 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 		return err
 	}
 	env := parseProvisionEnv(string(data))
-	setup := SetupInput{Organization: env["FACTORY_GITHUB_ORG"], SlackWorkspace: env["FACTORY_SLACK_WORKSPACE"], SlackChannel: env["FACTORY_SLACK_CHANNEL"], AllowMissingChannel: true}
+	setup := SetupInput{User: env["FACTORY_GITHUB_USER"], Organization: env["FACTORY_GITHUB_ORG"], SlackWorkspace: env["FACTORY_SLACK_WORKSPACE"], SlackChannel: env["FACTORY_SLACK_CHANNEL"], AllowMissingChannel: true}
 	input := PlanInput{Repo: env["FACTORY_REPO"], Workspace: env["FACTORY_WORKSPACE"], Runtime: env["FACTORY_RUNTIME"], Role: env["FACTORY_ROLE"], App: env["FACTORY_GITHUB_APP"], AllowMissingChannel: true}
 	credentials := env["FACTORY_CREDENTIALS_DIR"]
 	if input.Runtime != "codex" && input.Runtime != "claude" {
 		return errors.New("Choose a coding agent in the env file: FACTORY_RUNTIME=codex or FACTORY_RUNTIME=claude.")
 	}
-	if setup.Organization == "" || input.Repo == "" || input.Workspace == "" || credentials == "" || setup.SlackWorkspace == "" {
-		return errors.New("Fill in the GitHub organization, repository, checkout, credential directory, and Slack workspace in the env file.")
+	if setup.User != "" && setup.Organization != "" {
+		return errors.New("Set only one of FACTORY_GITHUB_USER and FACTORY_GITHUB_ORG.")
+	}
+	if (setup.Organization == "" && setup.User == "") || input.Repo == "" || input.Workspace == "" || credentials == "" || setup.SlackWorkspace == "" {
+		return errors.New("Fill in the GitHub owner, repository, checkout, credential directory, and Slack workspace in the env file.")
 	}
 	mounts := make([]string, 0, 3)
 	for _, mount := range []string{directory, input.Workspace, s.FactoryRoot} {

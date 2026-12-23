@@ -23,7 +23,15 @@ import (
 	"time"
 )
 
+func githubAccountType(personal bool) string {
+	if personal {
+		return "User"
+	}
+	return "Organization"
+}
+
 type GitHubConfig struct {
+	Personal       bool              `json:"personal,omitempty"`
 	Organization   string            `json:"organization"`
 	AppID          int64             `json:"appId"`
 	InstallationID int64             `json:"installationId"`
@@ -228,7 +236,7 @@ func (s Service) IssueToken(ctx context.Context, c GitHubConfig, key []byte) (st
 		return "", err
 	}
 	if install.ID != c.InstallationID || install.AppID != c.AppID || install.AppSlug != c.Slug || install.Selection != "selected" ||
-		string(install.Suspension) != "null" || !strings.EqualFold(install.Account.Login, c.Organization) || install.Account.Type != "Organization" {
+		string(install.Suspension) != "null" || !strings.EqualFold(install.Account.Login, c.Organization) || install.Account.Type != githubAccountType(c.Personal) {
 		return "", errors.New("installation identity or scope mismatch")
 	}
 	requested := maps.Clone(c.Permissions)

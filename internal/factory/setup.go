@@ -15,8 +15,8 @@ import (
 )
 
 type SetupInput struct {
-	Organization, SlackWorkspace, SlackChannel string
-	AllowMissingChannel                        bool
+	Organization, User, SlackWorkspace, SlackChannel string
+	AllowMissingChannel                              bool
 }
 
 type Metadata map[string]json.RawMessage
@@ -49,12 +49,25 @@ func (s Service) Setup(ctx context.Context, directory string, input SetupInput) 
 		if json.Unmarshal(config["version"], &version) != nil || version != 1 || !verifyCommit.MatchString(pin) {
 			return errors.New("Set the factory upstream commit.")
 		}
-		if !githubName.MatchString(input.Organization) || !verifyWorkspace.MatchString(input.SlackWorkspace) ||
+		owner := input.Organization
+		if input.User != "" {
+			if owner != "" {
+				return errors.New("Choose either a GitHub organization or a personal account.")
+			}
+			owner = input.User
+		}
+		if !githubName.MatchString(owner) || !verifyWorkspace.MatchString(input.SlackWorkspace) ||
 			!(input.AllowMissingChannel && input.SlackChannel == "" || verifyChannel.MatchString(input.SlackChannel)) {
-			return errors.New("Configure the team GitHub organization, Slack workspace and channel with setup.")
+			return errors.New("Configure the team GitHub owner, Slack workspace and channel with setup.")
 		}
 		team := metadataObject(config["team"])
-		team["githubOrganization"] = jsonString(input.Organization)
+		if input.User != "" {
+			delete(team, "githubOrganization")
+			team["githubUser"] = jsonString(input.User)
+		} else {
+			delete(team, "githubUser")
+			team["githubOrganization"] = jsonString(input.Organization)
+		}
 		team["slackWorkspaceId"] = jsonString(input.SlackWorkspace)
 		if input.SlackChannel == "" {
 			delete(team, "slackChannelId")
@@ -204,7 +217,7 @@ func parseSetup(args []string) ([]string, SetupInput, error) {
 		}
 		option, value, inline := strings.Cut(arg, "=")
 		switch option {
-		case required[0], required[1], required[2]:
+		case "--github-user", required[0], required[1], required[2]:
 			if !inline {
 				i++
 				if i == len(args) {
@@ -228,6 +241,12 @@ func parseSetup(args []string) ([]string, SetupInput, error) {
 	if err != nil {
 		return nil, SetupInput{}, err
 	}
+	if _, user := values["--github-user"]; user {
+		if _, org := values["--github-org"]; org {
+			return nil, SetupInput{}, errors.New("Choose either --github-org or --github-user.")
+		}
+		required[0] = "--github-user"
+	}
 	var missing []string
 	for _, option := range required {
 		if values[option] == "" {
@@ -237,5 +256,5 @@ func parseSetup(args []string) ([]string, SetupInput, error) {
 	if len(missing) > 0 {
 		return nil, SetupInput{}, errors.New("Missing options " + strings.Join(missing, ", "))
 	}
-	return positionals, SetupInput{Organization: values[required[0]], SlackWorkspace: values[required[1]], SlackChannel: values[required[2]]}, nil
+	return positionals, SetupInput{Organization: values["--github-org"], User: values["--github-user"], SlackWorkspace: values[required[1]], SlackChannel: values[required[2]]}, nil
 }
