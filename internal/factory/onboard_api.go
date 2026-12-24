@@ -102,7 +102,9 @@ func (s Service) enrollmentRequestWithTimeout(ctx context.Context, method, endpo
 	if err != nil {
 		return 0, errors.New("Could not prepare enrollment API request.")
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Content-Type", contentType)
 	if req.URL.Host == "api.github.com" {
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -145,6 +147,19 @@ func (s Service) github(ctx context.Context, path, token string, input, target a
 		return GitHubStatusError(status)
 	}
 	return nil
+}
+
+// GitHub's public users endpoint resolves both organization and personal logins
+// before the operator has created an App.
+func (s Service) personalOwner(ctx context.Context, owner string) (bool, error) {
+	var account struct{ Login, Type string }
+	if err := s.github(ctx, "/users/"+owner, "", nil, &account); err != nil {
+		return false, errors.New("Could not look up FACTORY_GITHUB_OWNER on GitHub. Check the login and retry.")
+	}
+	if !strings.EqualFold(account.Login, owner) || (account.Type != "User" && account.Type != "Organization") {
+		return false, errors.New("GitHub did not return a matching user or organization for FACTORY_GITHUB_OWNER.")
+	}
+	return account.Type == "User", nil
 }
 
 func (s Service) DiscoverInstallation(ctx context.Context, appID int64, repository string, key []byte) (int64, error) {

@@ -54,7 +54,7 @@ func TestProvisionCLI(t *testing.T) {
 	}
 	team, workspace, deps := onboardFixture(t)
 	file := filepath.Join(team, "enrollment.env")
-	env := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_ORG=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE=%q\nFACTORY_CREDENTIALS_DIR=/unused\nFACTORY_SLACK_WORKSPACE=T123\n", workspace)
+	env := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_OWNER=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE=%q\nFACTORY_CREDENTIALS_DIR=/unused\nFACTORY_SLACK_WORKSPACE=T123\n", workspace)
 	if err := os.WriteFile(file, []byte(env), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -67,11 +67,11 @@ func TestProvisionCLI(t *testing.T) {
 }
 
 func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
-	t.Run("organization", func(t *testing.T) { testGuidedProvision(t, "FACTORY_GITHUB_ORG", "Organization") })
-	t.Run("personal", func(t *testing.T) { testGuidedProvision(t, "FACTORY_GITHUB_USER", "User") })
+	t.Run("organization", func(t *testing.T) { testGuidedProvision(t, "Organization") })
+	t.Run("personal", func(t *testing.T) { testGuidedProvision(t, "User") })
 }
 
-func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
+func testGuidedProvision(t *testing.T, accountType string) {
 	team, workspace, deps := onboardFixture(t)
 	credentials := filepath.Join(filepath.Dir(team), "credentials")
 	state := filepath.Join(credentials, "builder-apps")
@@ -91,7 +91,7 @@ func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
 	write(filepath.Join(state, "github.pem"), pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 	write(filepath.Join(state, "github.json"), []byte(`{"appId":5,"slug":"example-builder","repository":"example/service"}`))
 	file := filepath.Join(credentials, "enrollment.env")
-	base := fmt.Sprintf("FACTORY_RUNTIME=codex\n"+ownerKey+"=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
+	base := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_OWNER=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
 	write(file, []byte(base))
 	p, err := (Service{FactoryRoot: deps.FactoryRoot, Runner: deps.Runner}).Plan(context.Background(), team, "builder", PlanInput{Repo: "service", Workspace: workspace})
 	if err != nil {
@@ -106,6 +106,11 @@ func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
 		calls++
 		status, body := 200, `{"ok":true}`
 		switch req.URL.Path {
+		case "/users/example":
+			if req.Method != "GET" || req.Header.Values("Authorization") != nil {
+				t.Fatal("owner lookup must be a public GET")
+			}
+			body = `{"login":"Example","type":"` + accountType + `"}`
 		case "/repos/example/service/installation":
 			body = `{"app_id":5,"id":6}`
 			if !installed {
@@ -254,4 +259,27 @@ func testGuidedProvision(t *testing.T, ownerKey, accountType string) {
 	}
 	write(file, []byte(strings.Replace(base, "codex", "claude", 1)))
 	runCLI(t, deps, args, 1, "", "factory: The engineer is already enrolled with the codex runtime.\n")
+}
+
+func TestOwnerLookupRejectsUnverifiedAccounts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"not found", 404, "{}"},
+		{"rate limited", 403, "{}"},
+		{"wrong login", 200, `{"login":"another","type":"Organization"}`},
+		{"unsupported type", 200, `{"login":"example","type":"Bot"}`},
+		{"missing type", 200, `{"login":"example"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Service{HTTPClient: &http.Client{Transport: onboardTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}}
+			if _, err := s.personalOwner(context.Background(), "example"); err == nil || !strings.Contains(err.Error(), "FACTORY_GITHUB_OWNER") {
+				t.Fatalf("expected owner lookup failure, got %v", err)
+			}
+		})
+	}
 }

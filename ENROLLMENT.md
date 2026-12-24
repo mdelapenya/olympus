@@ -26,11 +26,11 @@ test -e "$private/enrollment.env" || install -m 600 federation/example/enrollmen
 
 Edit `$private/enrollment.env`, your private copy of the
 [template](federation/example/enrollment.env.example). Set `FACTORY_RUNTIME` to `codex`
-or `claude` and `FACTORY_REPO` to the repository name alone. Choose one GitHub owner.
-
-- For an organization, set `FACTORY_GITHUB_ORG` to its name.
-- For a personal account, replace that line with `FACTORY_GITHUB_USER=your-login`.
-  Approve registration while signed in as that user and select only the intended repository.
+or `claude` and `FACTORY_REPO` to the repository name alone. Set
+`FACTORY_GITHUB_OWNER` to the organization or personal login that owns the
+repository. Olympus looks up the account type on GitHub before registering
+the App. For a personal account, sign in as that user to approve registration
+and select only the intended repository.
 
 Set `FACTORY_WORKSPACE` to the absolute path of
 the product clone and `FACTORY_CREDENTIALS_DIR` to the absolute path of
