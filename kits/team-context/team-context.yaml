@@ -3,14 +3,17 @@ schemaVersion: "3"
 kind: mixin
 displayName: Factory team kit
 description: Team operating rules and reusable sandbox workflow commands
-version: "0.2.2"
+version: "0.2.3"
 capabilities:
   - type: com.docker.sandbox/agent-context@2
     config:
       content: |
-        Read the workspace's team rules before taking work.
+        Load your identity before the first reply of every session.
         For a factory-enrolled sandbox, load the pinned team rules with
         /usr/share/sandbox/kit/team-context/olympus-agent team context /workspace/factory-team "$FACTORY_ROLE" "$FACTORY_MEMBER"
+        Use the role, README.md and soul.md loaded by that command. Your official
+        portrait, when present, is /workspace/factory-team/team/$FACTORY_MEMBER/portrait.png.
+        Ignore duplicate profiles outside the team mount. Report missing context.
         Team workflow commands are in /usr/share/sandbox/kit/team-context/scripts/.
         Read /usr/share/sandbox/kit/team-context/README.md for usage.
         Verify your scoped GitHub bot identity and the repository before writing.

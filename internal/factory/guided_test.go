@@ -54,7 +54,7 @@ func TestProvisionCLI(t *testing.T) {
 	}
 	team, workspace, deps := onboardFixture(t)
 	file := filepath.Join(team, "enrollment.env")
-	env := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_ORG=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE=%q\nFACTORY_CREDENTIALS_DIR=/unused\nFACTORY_SLACK_WORKSPACE=T123\n", workspace)
+	env := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_OWNER=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE=%q\nFACTORY_CREDENTIALS_DIR=/unused\nFACTORY_SLACK_WORKSPACE=T123\n", workspace)
 	if err := os.WriteFile(file, []byte(env), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +67,11 @@ func TestProvisionCLI(t *testing.T) {
 }
 
 func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
+	t.Run("organization", func(t *testing.T) { testGuidedProvision(t, "Organization") })
+	t.Run("personal", func(t *testing.T) { testGuidedProvision(t, "User") })
+}
+
+func testGuidedProvision(t *testing.T, accountType string) {
 	team, workspace, deps := onboardFixture(t)
 	credentials := filepath.Join(filepath.Dir(team), "credentials")
 	state := filepath.Join(credentials, "builder-apps")
@@ -86,7 +91,7 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 	write(filepath.Join(state, "github.pem"), pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
 	write(filepath.Join(state, "github.json"), []byte(`{"appId":5,"slug":"example-builder","repository":"example/service"}`))
 	file := filepath.Join(credentials, "enrollment.env")
-	base := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_ORG=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
+	base := fmt.Sprintf("FACTORY_RUNTIME=codex\nFACTORY_GITHUB_OWNER=example\nFACTORY_REPO=service\nFACTORY_WORKSPACE='%s'\nFACTORY_CREDENTIALS_DIR='%s'\nFACTORY_SLACK_WORKSPACE=T123\n", workspace, credentials)
 	write(file, []byte(base))
 	p, err := (Service{FactoryRoot: deps.FactoryRoot, Runner: deps.Runner}).Plan(context.Background(), team, "builder", PlanInput{Repo: "service", Workspace: workspace})
 	if err != nil {
@@ -101,6 +106,11 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 		calls++
 		status, body := 200, `{"ok":true}`
 		switch req.URL.Path {
+		case "/users/example":
+			if req.Method != "GET" || req.Header.Values("Authorization") != nil {
+				t.Fatal("owner lookup must be a public GET")
+			}
+			body = `{"login":"Example","type":"` + accountType + `"}`
 		case "/repos/example/service/installation":
 			body = `{"app_id":5,"id":6}`
 			if !installed {
@@ -117,7 +127,7 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 		case "/app":
 			body = `{"id":5,"slug":"example-builder"}`
 		case "/app/installations/6":
-			body = `{"id":6,"app_id":5,"app_slug":"example-builder","repository_selection":"selected","suspended_at":null,"account":{"type":"Organization","login":"example"}}`
+			body = `{"id":6,"app_id":5,"app_slug":"example-builder","repository_selection":"selected","suspended_at":null,"account":{"type":"` + accountType + `","login":"example"}}`
 		case "/app/installations/6/access_tokens":
 			body = fmt.Sprintf(`{"token":"ghs_testInstallationToken","expires_at":%q,"permissions":%s}`, now.Add(time.Hour).Format(time.RFC3339), grants)
 		case "/installation/repositories":
@@ -197,7 +207,44 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 		"Create an App-Level Token with connections:write in Basic Information. Set SLACK_APP_TOKEN_FILE and SLACK_BOT_TOKEN_FILE to private mode-600 files.\n"+
 		"Invite the bot to the channel and set FACTORY_SLACK_CHANNEL to that channel ID.\n"+retry, "")
 	write(file, []byte(base+"FACTORY_SLACK_CHANNEL=C123\nSLACK_APP_TOKEN_FILE="+app+"\nSLACK_BOT_TOKEN_FILE="+bot+"\n"))
-	runCLI(t, deps, args, 0, template+"Verified GitHub and Slack in builder (codex) and wrote team/agents.json. Use factory run to attach.\n", "")
+	if accountType == "User" {
+		// Missing startup instructions must surface as a repairable readiness failure after
+		// enrollment, without creating the sandbox again on retry.
+		canonical := []string{"agent", "provision", "builder", "--team", team, "--env-file", file}
+		var out, diag bytes.Buffer
+		if status := RunCanonical(context.Background(), canonical, nil, &out, &diag, deps); status != 1 || !strings.Contains(diag.String(), "olympus agent prepare builder") {
+			t.Fatalf("expected repair guidance after enrollment: %d %s", status, diag.String())
+		}
+		kit := filepath.Join(deps.FactoryRoot, "kits", "team-context")
+		if err := os.MkdirAll(kit, 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(kit, "olympus-agent"), []byte("kit"))
+		if err := os.Chmod(filepath.Join(kit, "olympus-agent"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		initial := deps.Runner
+		deps.Runner = RunnerFunc(func(ctx context.Context, program string, args []string, opts ExecOptions) ([]byte, error) {
+			if program == "sbx" && args[0] == "exec" {
+				for _, arg := range args {
+					switch arg {
+					case "olympus-identity", "olympus-automation":
+						return []byte("ready"), nil
+					case "olympus-install":
+						return []byte("installed"), nil
+					}
+				}
+			}
+			return initial.Run(ctx, program, args, opts)
+		})
+		diag.Reset()
+		out.Reset()
+		if status := RunCanonical(context.Background(), canonical, nil, &out, &diag, deps); status != 0 || !strings.Contains(out.String(), "Slack and GitHub watchers verified") {
+			t.Fatalf("repair failed: %d %s", status, diag.String())
+		}
+	} else {
+		runCLI(t, deps, args, 0, template+"Verified GitHub and Slack in builder (codex) and wrote team/agents.json. Use factory run to attach.\n", "")
+	}
 	before := calls
 	runCLI(t, deps, args, 0, template+"Enrollment is complete and verified. Use factory run to attach to the sandbox.\n", "")
 	if _, err := readEnrollmentFile(attemptTemplate, true); err != nil {
@@ -212,4 +259,27 @@ func TestGuidedProvisionPausesResumesAndVerifies(t *testing.T) {
 	}
 	write(file, []byte(strings.Replace(base, "codex", "claude", 1)))
 	runCLI(t, deps, args, 1, "", "factory: The engineer is already enrolled with the codex runtime.\n")
+}
+
+func TestOwnerLookupRejectsUnverifiedAccounts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"not found", 404, "{}"},
+		{"rate limited", 403, "{}"},
+		{"wrong login", 200, `{"login":"another","type":"Organization"}`},
+		{"unsupported type", 200, `{"login":"example","type":"Bot"}`},
+		{"missing type", 200, `{"login":"example"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Service{HTTPClient: &http.Client{Transport: onboardTransport(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}}
+			if _, err := s.personalOwner(context.Background(), "example"); err == nil || !strings.Contains(err.Error(), "FACTORY_GITHUB_OWNER") {
+				t.Fatalf("expected owner lookup failure, got %v", err)
+			}
+		})
+	}
 }

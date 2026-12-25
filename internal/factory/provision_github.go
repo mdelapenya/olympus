@@ -27,6 +27,13 @@ type GitHubRegistration struct {
 
 var githubManifestCode = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+func (p EnrollmentPlan) registrationURL() string {
+	if p.Personal {
+		return "https://github.com/settings/apps/new"
+	}
+	return "https://github.com/organizations/" + p.Organization + "/settings/apps/new"
+}
+
 func (s Service) provisionGitHubCLI(ctx context.Context, args []string, values map[string]string, out io.Writer) error {
 	if app, set := values["--github-app"]; set && app == "" {
 		return errors.New("Use a short engineer handle and lowercase GitHub App slug.")
@@ -123,7 +130,7 @@ func (s Service) registerGitHub(ctx context.Context, p EnrollmentPlan, key, meta
 		manifest[field], _ = json.Marshal(value)
 	}
 	payload, _ := json.Marshal(manifest)
-	action := "https://github.com/organizations/" + p.Organization + "/settings/apps/new?state=" + nonce
+	action := p.registrationURL() + "?state=" + nonce
 	form := `<!doctype html><title>Register GitHub App</title><form method="post" action="` + html.EscapeString(action) + `"><input type="hidden" name="manifest" value="` + html.EscapeString(string(payload)) + `"><button>Register GitHub App</button></form>`
 
 	type result struct {
@@ -229,12 +236,12 @@ func (s Service) exchangeGitHubManifest(ctx context.Context, p EnrollmentPlan, c
 	var reply struct {
 		ID        int64
 		Slug, PEM string
-		Owner     struct{ Login string }
+		Owner     struct{ Login, Type string }
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMetadata+1))
 	if err != nil || len(data) > maxMetadata || resp.StatusCode < 200 || resp.StatusCode >= 300 ||
 		json.Unmarshal(data, &reply) != nil || !validAppID(reply.ID) || reply.Slug != p.GitHubApp ||
-		!strings.EqualFold(reply.Owner.Login, p.Organization) || !validManifestPEM(reply.PEM) || ctx.Err() != nil {
+		reply.Owner.Type != githubAccountType(p.Personal) || !strings.EqualFold(reply.Owner.Login, p.Organization) || !validManifestPEM(reply.PEM) || ctx.Err() != nil {
 		return app, failure
 	}
 	app = GitHubRegistration{AppID: reply.ID, Slug: reply.Slug, Repository: p.Repository}

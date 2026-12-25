@@ -72,7 +72,7 @@ func TestSetupRejectsInvalidInputsAndUnsafeMetadata(t *testing.T) {
 	team, gitDir, deps, _ := setupFixture(t)
 	args := []string{"setup", team, "--github-org=example", "--slack-workspace=T123", "--slack-channel=C123"}
 	runCLI(t, deps, append(args, "--slack-channel="), 1, "", "factory: Missing options --slack-channel\n")
-	runCLI(t, deps, append(args, "--slack-channel=wrong"), 1, "", "factory: Configure the team GitHub organization, Slack workspace and channel with setup.\n")
+	runCLI(t, deps, append(args, "--slack-channel=wrong"), 1, "", "factory: Configure the team GitHub owner, Slack workspace and channel with setup.\n")
 	lock := filepath.Join(gitDir, "factory-onboard.lock")
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
@@ -124,5 +124,14 @@ func TestSetupGuidedChannelAndInvalidPin(t *testing.T) {
 		if err != nil || string(actual) != contents || *heads != 1 {
 			t.Fatalf("settings or pin changed after failure: %s, %v, %d HEAD reads", actual, err, *heads)
 		}
+	}
+}
+
+func TestConflictingGitHubOwners(t *testing.T) {
+	if _, _, err := parseSetup([]string{"team", "--github-user=example", "--github-org=example", "--slack-workspace=T123", "--slack-channel=C123"}); err == nil {
+		t.Fatal("accepted conflicting owner options")
+	}
+	if owner, _ := githubOwner(Metadata{"githubUser": jsonString("example"), "githubOrganization": jsonString("example")}); owner != "" {
+		t.Fatal("accepted conflicting team ownership")
 	}
 }

@@ -20,7 +20,16 @@ import (
 )
 
 func TestGitHubRegistrationCallbackAndReuse(t *testing.T) {
+	t.Run("organization", func(t *testing.T) {
+		testRegistration(t, "--github-org", "Organization", "https://github.com/organizations/example/settings/apps/new")
+	})
+	t.Run("personal", func(t *testing.T) {
+		testRegistration(t, "--github-user", "User", "https://github.com/settings/apps/new")
+	})
+}
+func testRegistration(t *testing.T, option, accountType, endpoint string) {
 	team, workspace, deps := onboardFixture(t)
+	runCLI(t, deps, []string{"setup", team, option, "example", "--slack-workspace=T123", "--slack-channel=C123"}, 0, "Wrote factory.json with upstream revision "+setupTestPin+"\n", "")
 	template, err := os.ReadFile("../../github/manifests/example.json")
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +58,7 @@ func TestGitHubRegistrationCallbackAndReuse(t *testing.T) {
 		case <-req.Context().Done():
 			return nil, req.Context().Err()
 		}
-		body, _ := json.Marshal(map[string]any{"slug": "example-builder", "id": 123, "owner": map[string]string{"login": "EXAMPLE"}, "pem": string(key), "client_secret": "discard-me"})
+		body, _ := json.Marshal(map[string]any{"slug": "example-builder", "id": 123, "owner": map[string]string{"login": "EXAMPLE", "type": accountType}, "pem": string(key), "client_secret": "discard-me"})
 		return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	})}
 	s := Service{FactoryRoot: deps.FactoryRoot, Runner: deps.Runner, HTTPClient: deps.HTTPClient, GitHubApprovalTimeout: time.Second}
@@ -108,7 +117,10 @@ func TestGitHubRegistrationCallbackAndReuse(t *testing.T) {
 		}
 		return string(body)
 	}
-	if body := html.UnescapeString(fetch(start, "", 200)); !strings.Contains(body, "/organizations/example/settings/apps/new?state=") ||
+	if !strings.HasPrefix(p.GitHubRegistration, endpoint+"?") {
+		t.Fatal(p.GitHubRegistration)
+	}
+	if body := html.UnescapeString(fetch(start, "", 200)); !strings.Contains(body, endpoint+"?state=") ||
 		!strings.Contains(body, `"redirect_url"`) || !strings.Contains(body, `"default_permissions"`) {
 		t.Fatalf("unexpected manifest form: %s", body)
 	}
@@ -191,8 +203,8 @@ func TestGitHubRegistrationRejectsInvalidExchange(t *testing.T) {
 		response string
 	}{
 		{"redirect", 302, "discard-me"},
-		{"malformed PEM", 201, `{"id":123,"slug":"example-builder","owner":{"login":"example"},"pem":"-----BEGIN RSA PRIVATE KEY-----\ndiscard-me"}`},
-		{"invalid ID", 201, `{"id":9007199254740992,"slug":"example-builder","owner":{"login":"example"},"pem":"discard-me"}`},
+		{"malformed PEM", 201, `{"id":123,"slug":"example-builder","owner":{"login":"example","type":"Organization"},"pem":"-----BEGIN RSA PRIVATE KEY-----\ndiscard-me"}`},
+		{"invalid ID", 201, `{"id":9007199254740992,"slug":"example-builder","owner":{"login":"example","type":"Organization"},"pem":"discard-me"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Service{HTTPClient: &http.Client{Transport: onboardTransport(func(req *http.Request) (*http.Response, error) {

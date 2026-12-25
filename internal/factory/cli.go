@@ -18,9 +18,10 @@ import (
 	"unicode/utf8"
 )
 
-const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  manifest github APP-SLUG HTTPS-HOMEPAGE\n  manifest slack BOT-NAME\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM --github-org ORG --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n  provision-slack TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR --config-token-file FILE [--github-app SLUG]\n  provision TEAM NAME --env-file FILE\n  install-github-provider CONFIG KEY DESTINATION\n  bind-slack SANDBOX APP_TOKEN_FILE BOT_TOKEN_FILE\n  sandbox-template TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--runtime codex|claude] [--github-app SLUG]\n"
+const usage = "Usage: olympus factory COMMAND\n\n  doctor\n  manifest github APP-SLUG HTTPS-HOMEPAGE\n  manifest slack BOT-NAME\n  roster TEAM\n  verify TEAM NAME\n  run TEAM NAME\n  setup TEAM (--github-org ORG | --github-user LOGIN) --slack-workspace T... --slack-channel C...\n  onboard TEAM NAME --repo REPO --workspace CHECKOUT [--role ROLE] [--runtime codex|claude] [--github-app SLUG]\n  onboard TEAM NAME ... --apply --credentials-dir DIR [--app-id ID --installation-id ID --key FILE]\n    --slack-app-token-file FILE --slack-bot-token-file FILE --slack-bot-user U...\n  provision-github TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--github-app SLUG]\n  provision-slack TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR --config-token-file FILE [--github-app SLUG]\n  provision TEAM NAME --env-file FILE\n  install-github-provider CONFIG KEY DESTINATION\n  bind-slack SANDBOX APP_TOKEN_FILE BOT_TOKEN_FILE\n  sandbox-template TEAM NAME --repo REPO --workspace CHECKOUT --credentials-dir DIR [--runtime codex|claude] [--github-app SLUG]\n"
 
 type Deps struct {
+	afterEnrollment       func(EnrollmentRecord) error
 	AttachContext         context.Context
 	FactoryRoot           string
 	Runner                Runner
@@ -106,7 +107,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return err
 		}
 	}
-	service := Service{FactoryRoot: root, Runner: deps.Runner, HTTPClient: deps.HTTPClient, Clock: deps.Clock, GitHubListen: deps.GitHubListen, GitHubApprovalTimeout: deps.GitHubApprovalTimeout}
+	service := Service{afterEnrollment: deps.afterEnrollment, FactoryRoot: root, Runner: deps.Runner, HTTPClient: deps.HTTPClient, Clock: deps.Clock, GitHubListen: deps.GitHubListen, GitHubApprovalTimeout: deps.GitHubApprovalTimeout}
 	if args[0] == "sandbox-template" {
 		values := onboardValues
 		plan, err := service.Plan(ctx, positionals[0], positionals[1], PlanInput{Repo: values["--repo"], Workspace: values["--workspace"], Runtime: values["--runtime"], Role: values["--role"], App: values["--github-app"]})

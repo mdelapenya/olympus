@@ -17,14 +17,18 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 		return err
 	}
 	env := parseProvisionEnv(string(data))
-	setup := SetupInput{Organization: env["FACTORY_GITHUB_ORG"], SlackWorkspace: env["FACTORY_SLACK_WORKSPACE"], SlackChannel: env["FACTORY_SLACK_CHANNEL"], AllowMissingChannel: true}
+	owner := env["FACTORY_GITHUB_OWNER"]
+	setup := SetupInput{SlackWorkspace: env["FACTORY_SLACK_WORKSPACE"], SlackChannel: env["FACTORY_SLACK_CHANNEL"], AllowMissingChannel: true}
 	input := PlanInput{Repo: env["FACTORY_REPO"], Workspace: env["FACTORY_WORKSPACE"], Runtime: env["FACTORY_RUNTIME"], Role: env["FACTORY_ROLE"], App: env["FACTORY_GITHUB_APP"], AllowMissingChannel: true}
 	credentials := env["FACTORY_CREDENTIALS_DIR"]
 	if input.Runtime != "codex" && input.Runtime != "claude" {
 		return errors.New("Choose a coding agent in the env file: FACTORY_RUNTIME=codex or FACTORY_RUNTIME=claude.")
 	}
-	if setup.Organization == "" || input.Repo == "" || input.Workspace == "" || credentials == "" || setup.SlackWorkspace == "" {
-		return errors.New("Fill in the GitHub organization, repository, checkout, credential directory, and Slack workspace in the env file.")
+	if !githubName.MatchString(owner) {
+		return errors.New("Set FACTORY_GITHUB_OWNER to a GitHub organization or personal login.")
+	}
+	if input.Repo == "" || input.Workspace == "" || credentials == "" || setup.SlackWorkspace == "" {
+		return errors.New("Fill in the GitHub owner, repository, checkout, credential directory, and Slack workspace in the env file.")
 	}
 	mounts := make([]string, 0, 3)
 	for _, mount := range []string{directory, input.Workspace, s.FactoryRoot} {
@@ -55,12 +59,26 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 			return err
 		}
 		input.AllowMissingChannel = false
-	} else if _, err := s.Setup(ctx, directory, setup); err != nil {
-		return err
+	} else {
+		personal, err := s.personalOwner(ctx, owner)
+		if err != nil {
+			return err
+		}
+		if personal {
+			setup.User = owner
+		} else {
+			setup.Organization = owner
+		}
+		if _, err := s.Setup(ctx, directory, setup); err != nil {
+			return err
+		}
 	}
 	plan, err := s.Plan(ctx, directory, name, input)
 	if err != nil {
 		return err
+	}
+	if !strings.EqualFold(plan.Organization, owner) {
+		return errors.New("FACTORY_GITHUB_OWNER differs from the configured team owner.")
 	}
 	template, err := WriteSandboxEnvironment(plan, credentials)
 	if err != nil {
@@ -72,6 +90,15 @@ func (s Service) Provision(ctx context.Context, directory, name, envFile string,
 	if runtime != "" {
 		if err := snapshot.unchanged(root); err != nil {
 			return err
+		}
+		if s.afterEnrollment != nil {
+			r := adoptionRecord(metadataObject(snapshot.inventory[name]))
+			if r.Sandbox != name || r.Repository != plan.Repository || r.Role != plan.Role || r.GitHubApp != plan.GitHubApp {
+				return errors.New("The saved enrollment differs from this plan. Inspect the enrolled agent before preparation.")
+			}
+			if err := s.afterEnrollment(r); err != nil {
+				return err
+			}
 		}
 		return writeOutput(out, "Enrollment is complete and verified. Use factory run to attach to the sandbox.\n")
 	}

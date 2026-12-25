@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/mdelapenya/olympus/internal/automation"
 	"github.com/mdelapenya/olympus/internal/slacklisten"
 	"github.com/mdelapenya/olympus/internal/slackpost"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
@@ -22,6 +23,8 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "automation":
+			return automation.Run(ctx, args[1:])
 		case "slack-post":
 			return slackpost.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 		case "slack-listen":

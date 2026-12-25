@@ -2,7 +2,7 @@
 
 Use one GitHub App and one Slack App per agent. A sandbox name can differ
 from the agent handle; runtime (`codex` or `claude`) is independent of the target. Pick your
-organization, repository, sandbox and bot names before enrolling. The values
+GitHub owner, repository, sandbox and bot names before enrolling. The values
 below are examples.
 
 ## Guided enrollment from the CLI
@@ -14,6 +14,7 @@ Replace `example-org/example-service` with a repository you can clone.
 
 ```sh
 scripts/build-observatory-go.sh
+sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
 export PATH="$PWD/build/olympus:$PATH"
 olympus doctor
 git init ../example-team
@@ -25,8 +26,13 @@ test -e "$private/enrollment.env" || install -m 600 federation/example/enrollmen
 
 Edit `$private/enrollment.env`, your private copy of the
 [template](federation/example/enrollment.env.example). Set `FACTORY_RUNTIME` to `codex`
-or `claude`, `FACTORY_GITHUB_ORG` to the organization and `FACTORY_REPO` to
-the repository name alone. Set `FACTORY_WORKSPACE` to the absolute path of
+or `claude` and `FACTORY_REPO` to the repository name alone. Set
+`FACTORY_GITHUB_OWNER` to the organization or personal login that owns the
+repository. Olympus looks up the account type on GitHub before registering
+the App. For a personal account, sign in as that user to approve registration
+and select only the intended repository.
+
+Set `FACTORY_WORKSPACE` to the absolute path of
 the product clone and `FACTORY_CREDENTIALS_DIR` to the absolute path of
 `$private/credentials`. Enter literal paths and the Slack workspace ID.
 Keep each token in a separate mode-600 file outside all sandbox mounts.
@@ -60,11 +66,54 @@ generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 
 ```sh
 olympus agent list --team ../example-team
-olympus agent verify builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
 olympus agent run builder --team ../example-team
 ```
 
 In another terminal, [watch your first agent](observatory/README.md#watch-your-first-agent).
+
+## Prepare and check a sandbox
+
+For a new sandbox, `agent provision` and `agent enroll --apply` run preparation
+after recording the verified enrollment. The CLI reports a failure if the
+sandbox cannot start work. Adoption only records the existing identity.
+Use these commands on a running sandbox with both kits and the read-only
+team and factory mounts.
+
+```sh
+olympus agent prepare builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
+```
+
+Run `prepare` after a sandbox restart or if setup stopped after enrollment.
+It checks the pinned sandbox ID, GitHub App, repository and Slack identity
+before writing anything inside the sandbox. It preserves unrelated user
+instructions. Open a fresh Codex or Claude session to load the team context
+and role. Place the member's profile in `team/builder/README.md`,
+`team/builder/soul.md` and `team/builder/portrait.png` in the team checkout.
+The profile files are optional and stay outside the product checkout.
+
+Set `FACTORY_ROLE=writer` or pass `--role writer` for a Hugo blog. On Linux
+amd64 and arm64 the host downloads missing tools and checks pinned digests
+before installation in the sandbox user's home. This role checks Hugo Extended
+0.169.0, Node.js 20 or later and the six [blog skills](https://github.com/mdelapenya/blog-skills).
+The installer supplies the Node executable only. Keep an existing compatible
+runtime or resolve conflicting files before retrying. Provide the site's
+ignored `blog-config.md` in the checkout following the skills' example.
+The operator still owns publishing decisions.
+
+One receiver in the sandbox monitors Slack mentions in the configured channel
+and scans the enrolled repository for the member's PRs and review assignments
+every five minutes. Enable Slack Socket Mode, subscribe to `app_mention`, and
+invite the bot to the channel. Do not start a second listener for the same app.
+The receiver saves mention references and PR notices under
+`~/.local/state/olympus/inbox/` in the sandbox. Sessions check the inbox on
+startup. Delivery does not launch a model turn, send replies or authorize work.
+
+Plain `agent verify` checks the enrolled identities. Add `--ready` to also
+check startup instructions, role tools and receiver health without installing
+or starting them. These checks do not prove that the provider can complete
+a model request or that Slack event subscriptions are configured correctly.
 
 ## Run enrollment steps individually
 
@@ -83,6 +132,7 @@ olympus agent enroll builder --team ../example-team \
   --repo example-service --workspace ../example-service-builder
 ```
 
+For a personal account, use `--github-user your-login` in place of `--github-org example-org`.
 `init` writes `factory.json` and preserves an existing upstream pin. Use the
 workspace and channel IDs from Slack, including for private channels. The
 channel is the first place the bot needs to read. Invite the bot to it
@@ -142,7 +192,7 @@ olympus agent enroll builder --team ../example-team \
 ```
 
 By default the CLI uses the `engineer` role, the `codex` runtime and the
-`<organization>-<handle>` GitHub App slug. Set `--role`, `--runtime claude`
+`<owner>-<handle>` GitHub App slug. Set `--role`, `--runtime claude`
 or `--github-app` in both commands when you want different values. The CLI
 uses the standard engineer permission profile for all roles. Use the manual
 procedure below for a custom grant profile, such as a read-only reviewer.
@@ -155,7 +205,7 @@ on the host, verifies GitHub and Slack again from inside the sandbox and writes
 in the team repository.
 
 ```sh
-olympus agent verify builder --team ../example-team
+olympus agent verify builder --team ../example-team --ready
 olympus agent list --team ../example-team --format tsv > /private/path/review-roster.tsv
 olympus agent run builder --team ../example-team
 ```
@@ -207,13 +257,13 @@ remove the corresponding record from `team/agents.json` after access is revoked.
 ### 1. Register a GitHub App
 
 Generate a permission profile to use when creating the app in your GitHub
-organization's settings.
+account settings.
 
 ```sh
 olympus manifest github example-factory-builder https://example.com/factory
 ```
 
-In **Organization settings → Developer settings → GitHub Apps**, create a
+In the owner’s **Settings → Developer settings → GitHub Apps**, create a
 private App for the agent, disable webhooks, and set the repository permissions
 shown by the command. If the role only reviews, use Contents read and retain
 only the permissions it needs. Keep your provider configuration consistent with
@@ -229,7 +279,8 @@ Make a private copy of [the provider example](github/examples/provider.json)
 and replace its values. Set `organization` to the installation owner and list
 only the repository names, without owner prefixes. The provider verifies the
 App and selected installation, requests a short-lived token with the listed
-permissions and checks its repository list.
+permissions and checks its repository list. For a personal installation, also set
+`"personal": true` in the provider JSON and use the login for `organization`.
 
 ```sh
 mkdir -p -m 700 "$HOME/.local/share/software-factory"
@@ -308,7 +359,7 @@ The binder verifies that the scoped App is the effective GitHub identity.
 If the identity check fails, pause GitHub writes and inspect the sandbox and
 the host's secret bindings. Add no global factory credential.
 
-Verify Slack by running the [listener](kits/slack-socket-mode/README.md) inside
+Only for a manually managed sandbox without an active receiver, verify Slack by running the [listener](kits/slack-socket-mode/README.md) inside
 the sandbox, then mention the bot in a channel it has joined. Compare the
 bot's identity with the app installed in Slack before posting. The same
 listener can be run on the host instead:
@@ -346,7 +397,7 @@ See [GitHub](github/manifests/example.json) and
 ## Enroll a running sandbox or a host checkout
 
 Start with a separate team Git repository. From the Olympus checkout, configure
-the team using your GitHub organization and Slack workspace and channel IDs.
+the team using your GitHub owner and Slack workspace and channel IDs.
 You can omit `--team` only when running from the team repository root.
 
 ```sh

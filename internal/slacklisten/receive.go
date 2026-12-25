@@ -3,6 +3,7 @@ package slacklisten
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 )
 
@@ -18,7 +19,7 @@ type envelope struct {
 	Payload struct{ Event event }
 }
 
-func readSocket(ctx context.Context, conn socket, packets chan<- result) {
+func (l *listener) readSocket(ctx context.Context, conn socket, packets chan<- result) {
 	send := func(p result) {
 		select {
 		case packets <- p:
@@ -34,6 +35,10 @@ func readSocket(ctx context.Context, conn socket, packets chan<- result) {
 		var packet envelope
 		if json.Unmarshal(data, &packet) != nil {
 			continue
+		}
+		if packet.Type == "events_api" && packet.Payload.Event.Type == "app_mention" && l.persist(packet.Payload.Event) != nil {
+			send(result{failure: permanent("writing delivery failed")})
+			return
 		}
 		switch string(packet.ID) {
 		case "", "null", "false", "0", `""`:
@@ -84,7 +89,10 @@ func (l *listener) receive(parent context.Context, ticket string) (int, *failure
 	}
 	packets := make(chan result)
 	socketDone := make(chan struct{})
-	go func() { defer close(socketDone); readSocket(ctx, conn, packets) }()
+	// The socket reader sees a snapshot. report advances the main cursor at return.
+	reader := *l
+	reader.cursors = maps.Clone(l.cursors)
+	go func() { defer close(socketDone); reader.readSocket(ctx, conn, packets) }()
 	defer func() { cancel(); conn.Close(); <-socketDone }()
 	var pending event
 	var grace <-chan time.Time
@@ -141,6 +149,10 @@ func (l *listener) receive(parent context.Context, ticket string) (int, *failure
 			// History precedes buffered live events on equal timestamps.
 			pending = oldest(recovered.event, pending)
 			healthySince = l.now()
+			if l.Connected != nil {
+				l.Connected(true)
+				defer l.Connected(false)
+			}
 			schedule()
 		case <-grace:
 			return l.report(pending), nil

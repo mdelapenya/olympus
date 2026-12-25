@@ -592,3 +592,45 @@ func TestEmbeddedRedirectPolicy(t *testing.T) {
 	code, out, diag := invoke(t, d, "1", "C1")
 	requireResult(t, code, out, diag, 1, "", "HTTP 302")
 }
+
+func TestReceiverDurableBeforeAck(t *testing.T) {
+	conn := newSocket()
+	conn.mention("delivery", "C1", "900.001", "U2", "", "800", "untrusted")
+	d := fixture(t, nil)
+	d.dial = func(context.Context, string) (socket, error) { return conn, nil }
+	var called atomic.Bool
+	d.Deliver = func(channel, ts, thread, user string) error {
+		if channel != "C1" || ts != "900.001" || thread != "800" || user != "U2" {
+			t.Error("wrong receipt")
+		}
+		called.Store(true)
+		return errors.New("disk full")
+	}
+	code, _, diag := invoke(t, d, "5", "C1")
+	if code != 1 || !called.Load() || len(conn.acks) != 0 || !strings.Contains(diag, "writing delivery failed") {
+		t.Fatalf("code=%d diag=%s acks=%d", code, diag, len(conn.acks))
+	}
+	cursors, err := fileState(d.getenv("XDG_STATE_HOME")).Read("U1")
+	if err != nil || cursors["C1"] == "900.001" {
+		t.Fatal("advanced cursor without persisting mention")
+	}
+}
+
+func TestReceiverRecoveryHealth(t *testing.T) {
+	d := fixture(t, func(method string, _ *http.Request) (*http.Response, error) {
+		if method == "conversations.history" {
+			return jsonReply(200, `{"ok":true,"messages":[{"ts":"904.1","user":"U3","text":"<@U1> untrusted"}]}`), nil
+		}
+		return nil, nil
+	})
+	var calls []string
+	d.Connected = func(ok bool) { calls = append(calls, fmt.Sprint(ok)) }
+	d.Deliver = func(channel, ts, thread, user string) error {
+		calls = append(calls, channel, ts, thread, user)
+		return nil
+	}
+	code, _, diag := invoke(t, d, "5", "C1")
+	if code != 0 || strings.Join(calls, " ") != "true C1 904.1 904.1 U3 false" {
+		t.Fatalf("code=%d calls=%v diag=%s", code, calls, diag)
+	}
+}

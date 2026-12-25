@@ -34,6 +34,20 @@ Slack Socket Mode kit for Slack network rules and mention delivery. The team
 kit supplies workflow commands with no credentials, network permissions,
 or startup jobs of its own.
 
+## Session identity
+
+The readiness setup places a managed instruction block at the start of the
+sandbox user’s Codex or Claude instructions. New sessions read the member
+and role there, then run the pinned context command above. Keep the official
+profile in `team/<member>/README.md`, `team/<member>/soul.md` and
+`team/<member>/portrait.png` in the team checkout. These files are optional.
+The context command renders text only. Open the portrait separately from
+the read-only team mount when needed.
+
+If a runtime regenerates its instructions, run the readiness check again,
+reapply setup if prompted, then start a fresh session. Leave the managed
+markers intact and keep personal instructions outside the block.
+
 ## Prepare the kit
 
 From the module root on a clean host, use your installed Go command and a

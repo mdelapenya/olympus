@@ -22,6 +22,7 @@ type PlanInput struct {
 }
 
 type EnrollmentPlan struct {
+	Personal                                                                       bool
 	Root, FactoryRoot, Name, Workspace, Repo, Repository, Runtime, Role, GitHubApp string
 	Organization, SlackWorkspace, SlackChannel, GitHubRegistration, Pin            string
 	SlackManifest                                                                  Metadata
@@ -102,9 +103,10 @@ func (s Service) Plan(ctx context.Context, directory, name string, input PlanInp
 	if json.Unmarshal(config["version"], &version) != nil || version != 1 || !verifyCommit.MatchString(p.Pin) {
 		return p, errors.New("Set the factory upstream commit.")
 	}
-	p.Organization, p.SlackWorkspace, p.SlackChannel = verifyString(team, "githubOrganization"), verifyString(team, "slackWorkspaceId"), verifyString(team, "slackChannelId")
+	p.Organization, p.Personal = githubOwner(team)
+	p.SlackWorkspace, p.SlackChannel = verifyString(team, "slackWorkspaceId"), verifyString(team, "slackChannelId")
 	if !githubName.MatchString(p.Organization) || !verifyWorkspace.MatchString(p.SlackWorkspace) || (!verifyChannel.MatchString(p.SlackChannel) && !(input.AllowMissingChannel && team["slackChannelId"] == nil)) {
-		return p, errors.New("Configure the team GitHub organization, Slack workspace and channel with setup.")
+		return p, errors.New("Configure the team GitHub owner, Slack workspace and channel with setup.")
 	}
 	p.Root, p.Name, p.Repo, p.Role, p.Runtime, p.GitHubApp = root.Name(), name, input.Repo, input.Role, input.Runtime, input.App
 	if p.Role == "" {
@@ -172,7 +174,7 @@ func (s Service) Plan(ctx context.Context, directory, name string, input PlanInp
 			query.Set(grant, level)
 		}
 	}
-	p.GitHubRegistration = "https://github.com/organizations/" + p.Organization + "/settings/apps/new?" + query.Encode()
+	p.GitHubRegistration = p.registrationURL() + "?" + query.Encode()
 	return p, nil
 }
 

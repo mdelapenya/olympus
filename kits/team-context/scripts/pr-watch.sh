@@ -32,7 +32,7 @@ repo=$1 n=$2
 case "$repo" in *[!a-zA-Z0-9_./-]*|/*|*/|*/*/*|*/..|../*|*/.|./*) usage;; */*) ;; *) usage;; esac
 decimal "$n" && [ "$n" != 0 ] || usage
 owner=${PR_WATCH_OWNER:-}
-case "$owner" in ''|*[!a-z0-9]*) usage;; esac
+case "$owner" in ''|-*|*-|*--*|*[!a-z0-9-]*) usage;; esac
 repo_key=$(printf '%s' "$repo" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 state=${XDG_STATE_HOME:-$HOME/.local/state}/software-factory/pr-watch/durable/$owner/$repo_key
 f="$state/$n.delivery"

@@ -27,12 +27,12 @@ func providerFixture(t *testing.T) (GitHubConfig, *rsa.PrivateKey, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := GitHubConfig{"example-org", 1, 2, "example-bot", []string{"example-service"}, map[string]string{"contents": "read", "metadata": "read"}}
+	cfg := GitHubConfig{false, "example-org", 1, 2, "example-bot", []string{"example-service"}, map[string]string{"contents": "read", "metadata": "read"}}
 	return cfg, key, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 }
 
 func TestProviderValidation(t *testing.T) {
-	config := GitHubConfig{"example-org", 1, 2, "example-bot", []string{"example-service"}, map[string]string{"contents": "read", "metadata": "read"}}
+	config := GitHubConfig{false, "example-org", 1, 2, "example-bot", []string{"example-service"}, map[string]string{"contents": "read", "metadata": "read"}}
 	if err := validateGitHubConfig(config); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +61,7 @@ func TestProviderScopedToken(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, path, old, replacement string }{
 		{name: "valid"},
+		{"wrong account type", "/app/installations/2", "Organization", "User"},
 		{"wrong app", "/app", "example-bot", "wrong"},
 		{"all repositories", "/app/installations/2", "selected", "all"},
 		{"suspended", "/app/installations/2", "null", `"2025-01-01"`},

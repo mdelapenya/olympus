@@ -67,14 +67,19 @@ func (f fileState) Write(bot string, cursors map[string]string) error {
 }
 
 type Dependencies struct {
-	getenv func(string) string
-	client *http.Client
-	dial   func(context.Context, string) (socket, error)
-	state  state
-	now    func() time.Time
-	random func() float64
-	wait   func(context.Context, time.Duration)
-	after  func(time.Duration) (<-chan time.Time, func())
+	// Connected reports a working socket after the history recovery check.
+	Connected func(bool)
+	// Deliver persists a mention before advancing the cursor or acknowledging a
+	// live packet. A recovered mention can also arrive live, so it must be idempotent.
+	Deliver func(channel, timestamp, thread, user string) error
+	getenv  func(string) string
+	client  *http.Client
+	dial    func(context.Context, string) (socket, error)
+	state   state
+	now     func() time.Time
+	random  func() float64
+	wait    func(context.Context, time.Duration)
+	after   func(time.Duration) (<-chan time.Time, func())
 }
 
 type listener struct {
@@ -310,12 +315,29 @@ func (l *listener) history(ctx context.Context) (event, *failure) {
 	return first, nil
 }
 
+func (l *listener) persist(e event) error {
+	if l.Deliver == nil || !l.eligible(e) {
+		return nil
+	}
+	thread, user := e.Thread, e.User
+	if !timestamp.MatchString(thread) {
+		thread = e.TS
+	}
+	if !userID.MatchString(user) {
+		user = "?"
+	}
+	return l.Deliver(e.Channel, e.TS, thread, user)
+}
+
 func (l *listener) report(e event) int {
 	if l.wakeOnly {
 		if _, err := fmt.Fprintln(l.out, "wake"); err != nil {
 			return l.fail("writing delivery failed")
 		}
 		return 0
+	}
+	if l.persist(e) != nil {
+		return l.fail("writing delivery failed")
 	}
 	l.cursors[e.Channel] = e.TS
 	if l.state.Write(l.user, l.cursors) != nil {
@@ -371,5 +393,19 @@ func readmePath() string {
 			return path
 		}
 	}
-	return "https://github.com/astrallove/constellation-public/blob/main/kits/slack-socket-mode/README.md"
+	return "https://github.com/mdelapenya/olympus/blob/main/kits/slack-socket-mode/README.md"
+}
+
+// Receiver supplies only the two runtime credentials to an unattended listener.
+// Interactive options (such as wake-only mode) must not disable delivery.
+func Receiver(app, bot string) Dependencies {
+	return Dependencies{getenv: func(key string) string {
+		switch key {
+		case "SLACK_APP_TOKEN":
+			return app
+		case "SLACK_BOT_TOKEN":
+			return bot
+		}
+		return ""
+	}}
 }
