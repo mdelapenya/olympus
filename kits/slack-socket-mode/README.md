@@ -22,7 +22,7 @@ The listener restricts WebSocket connections to the two listed Slack endpoints.
 ## Prepare the kit
 
 From the checkout, cache the pinned toolchain and dependencies with
-`GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download`.
+`GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download`.
 Then run `sh scripts/prepare-agent-kits.sh amd64` or substitute `arm64` to match
 the sandbox. Prepare the kit before composing it with the agent workload.
 
@@ -31,7 +31,7 @@ the sandbox. Prepare the kit before composing it with the agent workload.
 On Darwin or Linux, build a native host binary from the checkout.
 
 ```sh
-GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false go build -o /private/path/olympus ./cmd/olympus
+GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false go build -o /private/path/olympus ./cmd/olympus
 cp kits/slack-socket-mode/README.md /private/path/README.md
 (
   set -a

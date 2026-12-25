@@ -45,6 +45,7 @@ type Collection struct {
 	Root, Mapping, ProbeDir string
 	Period                  time.Duration
 	Run                     Command
+	ListBoxes               func(context.Context) ([]Box, error)
 	Probe                   Probe
 	Now                     func() time.Time
 	Sample                  func(context.Context, Agent, []Box) (string, ProbeResult, error)

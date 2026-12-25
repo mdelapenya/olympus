@@ -5,9 +5,25 @@ from the agent handle; runtime (`codex` or `claude`) is independent of the targe
 GitHub owner, repository, sandbox and bot names before enrolling. The values
 below are examples.
 
+## Docker Sandboxes requirements
+
+Olympus reads the local daemon through the [Docker sandbox Go SDK](https://github.com/docker/sandbox-sdk).
+The daemon must serve the local `/v0` API. Run `olympus doctor` to check access.
+On Docker Sandboxes v0.55.0, enable `platform.allowExperimentalFeatures` and
+`feature.public-api` with `sbx settings set <key> true`, then run
+`sbx daemon restart` when it is safe to interrupt sandbox work.
+
+Keep `sbx` on PATH for environment templates, network allow rules,
+command-backed GitHub credentials and sandbox-scoped Slack credential writes.
+The SDK also handles guest commands, scoped placeholder lookup and interactive
+kit launch when the backend supports them. Older local backends can require
+`sbx exec`, `sbx secret ls` or `sbx run` for these operations.
+Olympus checks the enrolled sandbox ID before using these compatibility paths.
+It does not retry a command after a guest exit or a lost connection.
+
 ## Guided enrollment from the CLI
 
-Start in the Olympus checkout with Git, Go 1.25.6 and a signed-in Docker
+Start in the Olympus checkout with Git, Go 1.27.5 and a signed-in Docker
 Sandboxes installation. Use a lowercase handle such as `builder` consistently
 for enrollment, the team profile and the private Observatory mapping.
 Replace `example-org/example-service` with a repository you can clone.
@@ -176,8 +192,8 @@ ID from the CLI or the pending file when available. If you confirm the app
 exists, save its `appId`, `workspace`, and `repository` as JSON in owner-only
 `NAME-apps/slack.json`, then remove the pending file. If you confirm no app
 was created, remove the pending file and rerun provisioning.
-An interrupted command may leave `NAME-apps/slack.lock`. Confirm that no Go
-or Node process is using this registration before removing a stale lock. Keep
+An interrupted command may leave `NAME-apps/slack.lock`. Confirm that no
+process is using this registration before removing a stale lock. Keep
 `slack.pending.json` in place while reconciling the registration.
 [Slack Manifest API](https://docs.slack.dev/reference/methods/apps.manifest.create/)
 and [Socket Mode setup](https://docs.slack.dev/apis/events-api/using-socket-mode/).
@@ -326,7 +342,7 @@ On a clean host with Go installed, prime the cache from the module root
 while your configured Go module proxy is reachable.
 
 ```sh
-GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
+GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false GOPROXY=https://proxy.golang.org go mod download
 ```
 
 Substitute your Go module proxy URL if you use a mirror. This downloads
@@ -406,12 +422,50 @@ olympus init ../example-team --github-org example-org \
 olympus agent discover --team ../example-team
 ```
 
-### Sandbox
+### Sandbox prerequisites
 
-Choose a running sandbox with the team identity probe, GitHub App access
-and scoped Slack bindings already in place. Discovery and preview do not
-create a sandbox or install credentials. Preview may query the installed
-identities. Stop after the preview for a read-only check.
+Discovery identifies candidate targets. A running sandbox can appear in
+discovery even if it cannot pass enrollment. Check these requirements before
+adopting it.
+
+- **Host and runtime.** Sign in to Docker Sandboxes. Use `sbx ls --json` to
+  confirm the exact name, ID and running state. Select the sandbox's runtime
+  with `--runtime codex` or `--runtime claude`.
+- **Guest tools.** Prepare the [Olympus team kit](kits/team-context/README.md#prepare-the-kit)
+  for the guest architecture and include it when creating the sandbox.
+  The workload needs Git, `sh`, `curl` and `jq`. The kit supplies `gh` and
+  the required `whoami.sh` probe at the path shown below.
+- **GitHub.** The sandbox's effective GitHub App must have access to the
+  intended repository in the configured organization. Olympus can infer the
+  repository only when the installation grants exactly one. For multiple
+  grants, explicitly record the chosen `owner/repo` in the agent's
+  `repository` field in `team/agents.json` before previewing.
+- **Slack.** Bind one sandbox-scoped placeholder each for `SLACK_BOT_TOKEN`
+  and `SLACK_APP_TOKEN`. The bot must belong to the configured workspace
+  and be able to read the selected channel's history. The app token must
+  support Socket Mode. See [Slack setup](#2-register-a-slack-app) and
+  [credential binding](#3-create-and-bind-a-docker-sandbox).
+
+Run these checks from the host. Substitute the sandbox name, expected App
+slug (without `[bot]`) and repository. The helper checks the installation
+and bot identity. The last command checks access to the specific repository.
+
+```sh
+sbx exec worker-c -- sh -ec '
+  for tool in git gh curl jq; do command -v "$tool" || exit 1; done
+  sh /usr/share/sandbox/kit/team-context/scripts/whoami.sh example-org-builder
+'
+sbx exec worker-c -- gh api repos/example-org/example-service --silent
+```
+
+If a check fails, correct the missing tool, kit or binding separately.
+Adoption never installs helpers, provisions credentials or restarts a sandbox.
+
+### Preview and apply
+
+Preview may query installed identities. Stop after preview for a read-only
+check. Apply verifies the pinned target, GitHub access, Slack bot identity,
+channel access and Socket Mode before writing the enrollment.
 
 ```sh
 olympus agent enroll builder --team ../example-team --sandbox worker-c --runtime codex

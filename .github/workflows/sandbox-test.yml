@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.25.6'
+          go-version: '1.27.5'
       - name: Cache Go modules for the offline kit build
         run: go mod download
       - name: Install Docker Sandboxes
@@ -58,6 +58,12 @@ jobs:
             exit 1
           fi
           printf '%s' "$DOCKERHUB_TOKEN" | sbx login --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Enable the local SDK API on the disposable runner
+        # v0.55.0 reads the public API flag only at daemon startup.
+        run: |
+          sbx settings set platform.allowExperimentalFeatures true
+          sbx settings set feature.public-api true
+          sbx daemon restart
       - name: Initialize the Sandbox network policy
         run: sbx policy init deny-all
       - name: Exercise the Olympus CLI end to end with a disposable sandbox

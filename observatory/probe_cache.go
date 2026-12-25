@@ -31,6 +31,7 @@ type probeTarget struct {
 	name, socket string
 	mu           sync.Mutex
 	arch         string
+	sshUntil     time.Time
 }
 
 func newProbeCache() *probeCache {

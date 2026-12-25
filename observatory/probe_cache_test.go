@@ -38,11 +38,10 @@ func TestCachedProbeReuseAndReplacement(t *testing.T) {
 	a := Agent{Sandbox: "worker", SandboxID: "first"}
 	var sockets []string
 	var uploads, architectures int
-	c := Collection{cache: cache, ProbeDir: dir}
+	c := Collection{cache: cache, ProbeDir: dir, ListBoxes: func(context.Context) ([]Box, error) {
+		return []Box{{Name: a.Sandbox, ID: a.SandboxID, Status: "running"}}, nil
+	}}
 	c.Run = func(ctx context.Context, _, bin string, args []string, input io.Reader, limit int64) ([]byte, error) {
-		if bin == "sbx" {
-			return json.Marshal([]Box{{Name: a.Sandbox, ID: a.SandboxID, Status: "running"}})
-		}
 		i := slices.Index(args, "-S")
 		if bin != "ssh" || i < 0 || !slices.Contains(args, "-oControlMaster=auto") {
 			t.Fatalf("missing multiplexing: %v", args)

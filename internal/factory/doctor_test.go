@@ -50,6 +50,9 @@ func TestDoctorProbes(t *testing.T) {
 				return
 			}
 			want := commands[fail][0] + " " + commands[fail][1] + " failed. Check ENROLLMENT.md for recovery."
+			if fail == 2 {
+				want = "Sandbox inventory failed. Check the local daemon and its /v0 API in ENROLLMENT.md."
+			}
 			runCLI(t, deps, []string{"doctor"}, 1, out, "factory: "+want+"\n")
 			if calls != fail+1 {
 				t.Fatal(calls)

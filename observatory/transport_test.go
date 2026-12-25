@@ -44,11 +44,8 @@ fi
 	t.Setenv("OLYMPUS_TEST_PATH", marker)
 	hash := strings.Repeat("a", 64)
 	t.Setenv("OLYMPUS_TEST_RESPONSE", fmt.Sprintf(`{"trees":[{"id":"%s","head":"%s","fingerprint":"%s","files":0,"commit":false}],"total":1}`, hash, hash, hash))
-	c := Collection{ProbeDir: dir, Run: func(ctx context.Context, cwd, bin string, args []string, input io.Reader, limit int64) ([]byte, error) {
-		if bin == "sbx" {
-			return []byte(`[{"name":"test-box","id":"one","status":"running"}]`), nil
-		}
-		return RunCommand(ctx, cwd, bin, args, input, limit)
+	c := Collection{ProbeDir: dir, Run: RunCommand, ListBoxes: func(context.Context) ([]Box, error) {
+		return []Box{{Name: "test-box", ID: "one", Status: "running"}}, nil
 	}}
 	agent := Agent{Sandbox: "test-box", SandboxID: "one", Limit: 2}
 	if status, _, err := c.Inspect(context.Background(), agent, []Box{{Name: agent.Sandbox, ID: "two", Status: "running"}}); status != "Identity changed" || err != nil {
@@ -77,10 +74,9 @@ fi
 }
 
 func TestRemoteProbeCancellation(t *testing.T) {
-	c := Collection{ProbeDir: t.TempDir(), Run: func(ctx context.Context, _ string, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
-		if bin == "sbx" {
-			return []byte(`[{"name":"box","id":"id","status":"running"}]`), nil
-		}
+	c := Collection{ProbeDir: t.TempDir(), ListBoxes: func(context.Context) ([]Box, error) {
+		return []Box{{Name: "box", ID: "id", Status: "running"}}, nil
+	}, Run: func(ctx context.Context, _ string, bin string, args []string, _ io.Reader, _ int64) ([]byte, error) {
 		if bin != "ssh" || args[len(args)-2] != "uname" {
 			t.Errorf("unexpected command %s %v", bin, args)
 		}
@@ -109,15 +105,15 @@ func TestPrivateDetailRechecksSandboxIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	inventories, probes := 0, 0
-	c := Collection{Mapping: mapping, ProbeDir: dir, Run: func(_ context.Context, _, bin string, args []string, input io.Reader, _ int64) ([]byte, error) {
+	c := Collection{Mapping: mapping, ProbeDir: dir, ListBoxes: func(context.Context) ([]Box, error) {
+		inventories++
+		id := "original"
+		if inventories > 5 {
+			id = "replacement"
+		}
+		return []Box{{Name: "box", ID: id, Status: "running"}}, nil
+	}, Run: func(_ context.Context, _, bin string, args []string, input io.Reader, _ int64) ([]byte, error) {
 		switch bin {
-		case "sbx":
-			inventories++
-			id := "original"
-			if inventories > 5 {
-				id = "replacement"
-			}
-			return []byte(fmt.Sprintf(`[{"name":"box","id":"%s","status":"running"}]`, id)), nil
 		case "ssh":
 			if args[len(args)-1] == "-sm" {
 				return []byte("Linux aarch64\n"), nil
@@ -180,15 +176,14 @@ func TestRemoteRechecksPinnedIdentityBeforeTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks, transfers := 0, 0
-	c := Collection{ProbeDir: dir, Run: func(_ context.Context, _, bin string, args []string, input io.Reader, _ int64) ([]byte, error) {
-		if bin == "sbx" {
-			checks++
-			id := "pinned"
-			if checks > 1 {
-				id = "replacement"
-			}
-			return []byte(fmt.Sprintf(`[{"name":"worker-c","id":"%s","status":"running"}]`, id)), nil
+	c := Collection{ProbeDir: dir, ListBoxes: func(context.Context) ([]Box, error) {
+		checks++
+		id := "pinned"
+		if checks > 1 {
+			id = "replacement"
 		}
+		return []Box{{Name: "worker-c", ID: id, Status: "running"}}, nil
+	}, Run: func(_ context.Context, _, bin string, args []string, input io.Reader, _ int64) ([]byte, error) {
 		if input != nil {
 			transfers++
 		}

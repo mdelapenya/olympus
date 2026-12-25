@@ -29,7 +29,7 @@ export PATH="$fixture/bin:$PATH" OLYMPUS_FACTORY_ROOT="$PWD"
 cat > "$fixture/team/factory.json" <<'JSON'
 {"version":1,"upstreamCommit":"0123456789012345678901234567890123456789","team":{"githubOrganization":"example-org","slackWorkspaceId":"TEXAMPLE","slackChannelId":"CEXAMPLE"}}
 JSON
-GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false go build -o "$fixture/olympus" ./cmd/olympus
+GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false go build -o "$fixture/olympus" ./scripts/testdata/adoption
 sh scripts/sandbox-adoption-fixture.sh "$fixture/olympus" "$fixture/team" fixture-builder fixture-worker fixture-id
 "$fixture/olympus" agent list --team "$fixture/team" --format tsv > "$fixture/canonical"
 "$fixture/olympus" factory roster "$fixture/team" > "$fixture/legacy"

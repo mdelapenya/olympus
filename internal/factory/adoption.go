@@ -84,11 +84,7 @@ func validSandboxName(name string) bool { return name != "default" && sandboxNam
 // sandboxInventory refuses duplicate identities, including duplicates unrelated
 // to the selected target. A name is never a substitute for its immutable ID.
 func (s Service) sandboxInventory(ctx context.Context, canonical bool) ([]Metadata, error) {
-	args := []string{"ls", "--format", "json"}
-	if canonical {
-		args = []string{"ls", "--json"}
-	}
-	out, err := s.runSandbox(ctx, "sbx ls failed. Install or repair sbx, then retry discovery.", args...)
+	out, err := s.listSandboxes(ctx, canonical)
 	if err != nil {
 		return nil, err
 	}

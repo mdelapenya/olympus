@@ -13,7 +13,7 @@ CLI. To install the lightweight `olympus-agent team context` on macOS or Linux,
 build from the module root with the destination directory already created:
 
 ```sh
-GOTOOLCHAIN=go1.25.6 GOFLAGS=-buildvcs=false CGO_ENABLED=0 \
+GOTOOLCHAIN=go1.27.5 GOFLAGS=-buildvcs=false CGO_ENABLED=0 \
   go build -o "$HOME/.local/bin/olympus-agent" ./cmd/olympus-agent
 ```
 
