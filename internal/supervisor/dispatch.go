@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,14 +23,14 @@ type Assignment struct {
 	Issue                                                               int
 	Requester                                                           string
 	RequesterID                                                         int64
-	Base, Head, Document, Digest                                        string
+	Base, Head, Purpose, Digest                                         string
 	Context                                                             []string
 	Reviewers                                                           map[string]Candidate
 }
 type Candidate struct{ Login, Bot string }
 type DispatchState struct {
 	ID, Phase, Head, Reviewer, Acceptance, Request, Digest string
-	PR                                                     int
+	Comment                                                string
 	Updated                                                time.Time
 }
 type dispatchCall struct {
@@ -45,17 +46,6 @@ func (a Assignment) policy() Policy {
 func (a Assignment) id() string {
 	return key(a.Workspace, a.Channel, a.Thread, a.Repo, a.Issue, a.Handle)
 }
-func safeDocPath(p string) bool {
-	if len(p) > 256 || !strings.HasSuffix(p, ".md") || !strings.HasPrefix(p, "docs/") {
-		return false
-	}
-	for _, part := range strings.Split(p, "/") {
-		if !name.MatchString(part) {
-			return false
-		}
-	}
-	return true
-}
 func (a Assignment) valid() bool {
 	owner, repo, _ := strings.Cut(a.Repo, "/")
 	for _, v := range []string{owner, repo, a.Team, a.Handle, a.Guest, a.SandboxID, a.Bot, a.Workspace, a.Channel, a.Sender, a.Base} {
@@ -63,7 +53,7 @@ func (a Assignment) valid() bool {
 			return false
 		}
 	}
-	if !filepath.IsAbs(a.TeamRoot) || !login.MatchString(a.Login) || !login.MatchString(a.Requester) || a.Bot == a.Sender || !stamp.MatchString(a.Thread) || a.Issue <= 0 || a.RequesterID <= 0 || !sha.MatchString(a.Head) || !safeDocPath(a.Document) || len(a.Reviewers) == 0 || len(a.Context) > 16 || (a.Runtime != "claude" && a.Runtime != "codex") {
+	if !filepath.IsAbs(a.TeamRoot) || !login.MatchString(a.Login) || !login.MatchString(a.Requester) || a.Bot == a.Sender || !stamp.MatchString(a.Thread) || a.Issue <= 0 || a.RequesterID <= 0 || !sha.MatchString(a.Head) || a.Purpose != "issue-plan" || len(a.Reviewers) == 0 || len(a.Context) > 16 || (a.Runtime != "claude" && a.Runtime != "codex") {
 		return false
 	}
 	for _, p := range a.Context {
@@ -96,6 +86,43 @@ func (a Assignment) ready(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func nextPhase(phase string) string {
+	switch phase {
+	case "claimed":
+		return "checked"
+	case "checked":
+		return "published"
+	case "published":
+		return "requested"
+	}
+	return ""
+}
+func (a Assignment) commentPrefix() string {
+	return fmt.Sprintf("https://github.com/%s/issues/%d#issuecomment-", a.Repo, a.Issue)
+}
+func (a Assignment) validComment(url string) bool {
+	n, err := strconv.ParseInt(strings.TrimPrefix(url, a.commentPrefix()), 10, 64)
+	return err == nil && n > 0 && url == a.commentPrefix()+strconv.FormatInt(n, 10)
+}
+
+func (a Assignment) validStep(prev, state DispatchState) bool {
+	if state.Phase != nextPhase(prev.Phase) || state.Head != a.Head || state.Digest == "" || !stamp.MatchString(state.Acceptance) || a.Reviewers[state.Reviewer].Login == "" {
+		return false
+	}
+	if prev.Phase != "claimed" && (prev.Digest != state.Digest || prev.Reviewer != state.Reviewer || prev.Acceptance != state.Acceptance) {
+		return false
+	}
+	switch state.Phase {
+	case "checked":
+		return state.Comment == "" && state.Request == ""
+	case "published":
+		return a.validComment(state.Comment) && state.Request == ""
+	case "requested":
+		return a.validComment(state.Comment) && prev.Comment == state.Comment && stamp.MatchString(state.Request)
+	}
+	return false
 }
 
 func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) error {
@@ -198,7 +225,7 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 				return err
 			}
 		}
-		next := map[string]string{"claimed": "checked", "checked": "pushed", "pushed": "opened", "opened": "requested"}[state.Phase]
+		next := nextPhase(state.Phase)
 		if next == "" {
 			return invalid
 		}
@@ -217,7 +244,7 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 		if err != nil {
 			return err
 		}
-		if updated.Phase != next || !sha.MatchString(updated.Head) || !stamp.MatchString(updated.Acceptance) || a.Reviewers[updated.Reviewer].Login == "" || state.Reviewer != "" && (state.Reviewer != updated.Reviewer || state.Head != updated.Head) || (next == "opened" || next == "requested") && updated.PR <= 0 || next == "requested" && !stamp.MatchString(updated.Request) {
+		if !a.validStep(state, updated) {
 			return errors.New("invalid author evidence")
 		}
 		state = updated
@@ -231,7 +258,7 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 			return err
 		}
 	}
-	if err := graph.close(ctx, job, a.policy().url(state.PR)+" "+state.Head+" review requested"); err != nil {
+	if err := graph.close(ctx, job, state.Comment+" plan feedback requested"); err != nil {
 		return err
 	}
 	return json.NewEncoder(out).Encode(state)

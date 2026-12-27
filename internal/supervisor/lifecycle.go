@@ -352,7 +352,7 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 		if p.State != "open" || p.Merged {
 			return c.transition(d, "cancelled")
 		}
-		body := fmt.Sprintf("to: %s <@%s> %s %s operator checks passed; verify required GitHub checks", c.Policy.Handle, c.Policy.Bot, c.Policy.url(d.PR), d.Head)
+		body := fmt.Sprintf("<@%s> %s %s operator checks passed; verify required GitHub checks", c.Policy.Bot, c.Policy.url(d.PR), d.Head)
 		if err = c.notice(ctx, d, "request", body); err != nil {
 			return err
 		}

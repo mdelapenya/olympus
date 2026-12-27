@@ -306,7 +306,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 		notice := "Accepted, watching " + cfg.url(p.Number) + " " + p.Head
 		if j.Inherited {
-			notice = "to: " + cfg.Handle + " kind: status expects: none " + cfg.url(p.Number) + " " + p.Head
+			notice = "kind: status expects: none " + cfg.url(p.Number) + " " + p.Head
 		}
 		if !j.Inherited || !snap.Announcements[key(j.Thread, cfg.url(p.Number), p.Head)] {
 			if err = e.notify(work, snap, j, "accept", notice); err != nil {

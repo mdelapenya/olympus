@@ -21,14 +21,15 @@ grants no authority to run a model or publish.
 | --- | --- | --- |
 | Delivery only, the default | Enrolled team, one receiver per Slack identity and channel, GitHub discovery | Durable mention references and the latest successful discovery snapshot. No worker starts. |
 | Supervised review | Live assigned PR and an exact addressed request in the configured workspace | Review URL, authenticated reviewer, verdict, exact SHA and thread receipt. |
-| Directed author pilot | Private operator grant, pinned issue and Slack assignment, enrolled author, approved reviewer roster and checker | Author acknowledgment, checked document commit, verified draft PR, author-selected reviewer and Slack request timestamp. |
+| Directed author pilot | Private operator grant, pinned issue and Slack assignment, enrolled author, approved reviewer roster and checker | Author acknowledgment, checked plan, verified GitHub issue comment, author-selected reviewer and Slack request timestamp. |
 | Issue lifecycle | Explicit opt-in policy, human issue and label event, enrolled pair, checks, separate publication identities | Verified correction and re-review where needed, exact merge evidence and safe cleanup, or a recorded decision. |
 | Observatory | Optional sanitized report from an operator-controlled path | Read-only status without credentials, private prompts or write access. |
 
-The directed pilot covers one new Markdown design proposal. Its stopping
-point is the review handoff. The separate lifecycle mode currently binds
-the pair in policy. A handoff does not establish that the reviewer accepted,
-approved or merged the change.
+Directed planning ends when the author posts a request to the selected peer for
+feedback on the issue comment. Plans and discussion stay on the issue.
+A planning assignment grants no authority to change repository files or
+open a PR. Implementation requires a separate assignment. The lifecycle
+mode binds the pair in policy. A handoff does not establish peer acceptance.
 
 ## Acceptance requirements
 

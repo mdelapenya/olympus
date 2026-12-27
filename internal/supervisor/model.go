@@ -132,7 +132,7 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 			r.PR = n
 		}
 	}
-	return r, to == 1 && mention == 1 && r.PR > 0 && r.Head != ""
+	return r, to <= 1 && mention == 1 && strings.Count(text, "<@") == 1 && r.PR > 0 && r.Head != ""
 }
 
 // Business hours are 09:00 to 17:00 Monday through Friday in the team's zone.

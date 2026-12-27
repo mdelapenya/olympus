@@ -71,11 +71,12 @@ the authoritative link, exact revision, current state, and remaining work.
 The team chooses its coordination channel, roster and escalation owner.
 When someone needs to act, address them there with the action, deadline
 and evidence link. Use `expects: reply` for action and `expects: ack` for
-receipt. Keep feature updates in the feature channel.
+receipt. Address a person with one Slack mention. Omit the redundant handle
+prefix. Keep feature updates in the feature channel.
 
 - The PR header assigns the reviewer. On the first nonempty head, including
   a draft, the author sends one request per reviewer in the team channel.
-  Include `to: <handle>`, the literal `<@BOT_USER_ID>`, canonical PR URL,
+  Include the literal `<@BOT_USER_ID>`, canonical PR URL,
   full SHA and pending checks. Keep the original thread for every round.
 - Only the designated reviewer session accepts. First verify the sender,
   assignment, live head and both delivery routes. Reply in the thread with
@@ -235,8 +236,9 @@ was removed and why anything was kept. Use L16 to catch deferred cleanup.
 
 ## 23. Peer plan review
 
-Share plans and open design questions with assigned peers in the work thread
-and tracking issue. Record the outcome and update the plan when decisions
+Post plans and open design questions on the GitHub tracking issue. Discuss
+them there and share the comment link in Slack. Planning alone needs no
+repository file or PR. Record the outcome and update the plan when decisions
 change. Use L7 for disagreements within the team's authority. If a peer is
 unavailable and the team permits independent progress, document the
 assumptions for the next reviewer. Refer new spend, access, or deployment

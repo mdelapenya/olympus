@@ -40,7 +40,7 @@ GitHub discovery looks for a `Reviewers: @reader` line in the open PR body
 and checks its author. The configured author must also post a message like
 
 ```text
-to: reader <@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration
+<@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration
 ```
 
 Use one PR, SHA and destination per message. Either service can deliver first.
@@ -314,16 +314,22 @@ expanding beyond a disposable repository.
 
 ## Dispatch an addressed author request without a listener
 
-Use this opt-in path for one new Markdown file under an existing `docs/`
-directory. The host can run it while the interactive session is closed.
-It does not poll for new assignments or start a Slack receiver. It ends
-after requesting review of a draft. Keep automatic merge disabled.
+Use this opt-in path to publish a plan on an existing GitHub issue. The
+author chooses a peer and links the verified comment in Slack. Keep the
+discussion and decisions on the issue. This path never commits a file,
+pushes a branch or opens a PR. It works with the interactive session closed
+and does not poll for new assignments or start another Slack receiver.
+
+Use a fresh grant with `Purpose` set to `issue-plan`. Old document grants
+cannot authorize issue writes. Preserve their journals and reconcile any
+existing external effects before issuing another assignment. Older Slack
+messages with a matching handle prefix are still accepted.
 
 1. Prepare a dedicated private directory and server-mode `tasks` store as
    above. Copy [the sample grant](federation/example/assignment.json.example)
    to `assignment.json`. Replace all sample values. Pin the Slack sender,
    author mention, workspace, channel and top-level timestamp. The message
-   must contain `to: builder <@U222> https://github.com/sample/service/issues/42`
+   must contain `<@U222> https://github.com/sample/service/issues/42`
    with the real values. Pin the open issue creator by login and numeric ID,
    the current base SHA and the source paths approved for model context.
    Review the candidate roster. The author chooses one of those engineers.
@@ -332,12 +338,13 @@ after requesting review of a draft. Keep automatic merge disabled.
    running state again in the bridge. Use a pinned, noninteractive transport
    without a TTY to run `olympus-agent assignment-worker`. Forward stdin
    and stdout unchanged. Keep stderr private. Never boot a stopped guest.
-3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, Git
-   authentication and the correct local commit identity. Require read access
-   to the issue and Slack thread, branch and draft PR creation, and posting
-   in the specified channel. Set `OLYMPUS_CHECK` to an absolute, trusted
-   executable outside the repository. It must validate a clean export
-   without Git metadata. Protect the model account from unrelated secrets,
+3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, read
+   access to the base and issue, permission to write issue comments and
+   access to read and post in the specified Slack channel. The broker only
+   needs read access to Git contents. Set `OLYMPUS_CHECK` to an absolute,
+   trusted executable outside the repository. It receives the proposed
+   Markdown on stdin in an empty directory and must exit zero to accept it.
+   Protect the model account from unrelated secrets,
    network access and publication credentials, including files in its home.
    Verify the CLI login before dispatch. Olympus limits generation to 240
    seconds and does not set a per-call spending cap. Provider quotas and
@@ -357,10 +364,11 @@ jq .State "$private/dispatch.json"
 Dispatch validates the digest again, claims the bead and checks the guest
 login. Acceptance means the broker started a worker. It does not prove a
 model reply. The broker reads back that receipt before releasing model
-input. Only the approved document may change. After checking the tree,
-the broker creates a new branch, verifies the draft and sends a single
-addressed request with the commit SHA. Confirm the returned `Acceptance`,
-`PR`, `Reviewer` and `Request` against the providers.
+input. After the checker passes, the broker posts one marked comment on
+the issue. It verifies the author, exact text, issue URL and comment ID
+before sending the chosen peer a single Slack mention with the link.
+Confirm the returned `Acceptance`, `Comment`, `Reviewer` and `Request` against
+the providers. A feedback request does not prove that the peer responded.
 
 Use `pause-author` or `drain` to stop new phases. Resume with
 `resume-author` or `resume` and repeat dispatch with the unchanged grant.

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 )
 
 func assignmentFixture() Assignment {
-	return Assignment{Team: "sample", TeamRoot: "/team", Repo: "sample/service", Handle: "builder", Guest: "builder-box", SandboxID: "pinned", Runtime: "claude", Login: "builder[bot]", Bot: "U2", Sender: "U1", Workspace: "T1", Channel: "C1", Thread: "100.1", Issue: 42, Requester: "operator", RequesterID: 123, Base: "main", Head: head, Document: "docs/proposal.md", Reviewers: map[string]Candidate{"peer": {"reader[bot]", "U3"}, "other": {"other[bot]", "U4"}}}
+	return Assignment{Team: "sample", TeamRoot: "/team", Repo: "sample/service", Handle: "builder", Guest: "builder-box", SandboxID: "pinned", Runtime: "claude", Login: "builder[bot]", Bot: "U2", Sender: "U1", Workspace: "T1", Channel: "C1", Thread: "100.1", Issue: 42, Requester: "operator", RequesterID: 123, Base: "main", Head: head, Purpose: "issue-plan", Reviewers: map[string]Candidate{"peer": {"reader[bot]", "U3"}, "other": {"other[bot]", "U4"}}}
 }
 func TestAssignmentAuthority(t *testing.T) {
 	a := assignmentFixture()
@@ -26,10 +27,14 @@ func TestAssignmentAuthority(t *testing.T) {
 			t.Fatal("bad request accepted", bad)
 		}
 	}
-	for _, path := range []string{"../docs/unsafe.md", "docs/../../.github/x.md", "docs/.git/config.md", "docs/file.sh", "/docs/absolute.md"} {
-		if safeDocPath(path) {
-			t.Fatal(path)
-		}
+	m.Text = strings.TrimPrefix(m.Text, "to: builder ")
+	if !a.matchesRequest(m) {
+		t.Fatal("mention alone must route")
+	}
+	legacy := a
+	legacy.Purpose = ""
+	if legacy.valid() {
+		t.Fatal("unapproved grant conversion")
 	}
 	for _, candidate := range []Candidate{{"builder", "U3"}, {"other", a.Bot}} {
 		a.Reviewers["peer"] = candidate
@@ -103,44 +108,6 @@ func TestDispatchRecoveryBudget(t *testing.T) {
 	}
 }
 
-func TestDispatchSavedProposal(t *testing.T) {
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := assignmentFixture()
-	w := assignedWorker{dir: dir}
-	ctx := t.Context()
-	work := filepath.Join(dir, "checkout")
-	if err = os.MkdirAll(filepath.Join(work, "docs"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", dir)
-	t.Setenv("OLYMPUS_CHECK", "/usr/bin/true")
-	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "Test"}, {"config", "user.email", "test@example.invalid"}, {"commit", "--allow-empty", "-qm", "base"}} {
-		if _, err = w.git(ctx, args...); err != nil {
-			t.Fatal(args, err)
-		}
-	}
-	a.Head, err = w.git(ctx, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Grant = a
-	answer := "Reviewer: other\n# Proposal"
-	if err = w.stage(ctx, answer); err != nil {
-		t.Fatal(err)
-	}
-	commit := w.State.Head
-	w.State = DispatchState{}
-	if err = w.stage(ctx, answer); err != nil || w.State.Head != commit || w.State.Reviewer != "other" {
-		t.Fatal(w.State, err)
-	}
-	if err = w.stage(ctx, answer+" changed"); !errors.Is(err, changed) {
-		t.Fatal(err)
-	}
-}
-
 func TestDirectedRequestReadsOnlyPostedThread(t *testing.T) {
 	a := assignmentFixture()
 	w := assignedWorker{dispatchCall: dispatchCall{Grant: a, State: DispatchState{ID: a.id()}}, dir: t.TempDir()}
@@ -176,5 +143,107 @@ func TestDispatchUnauthenticatedRuntimeCannotAccept(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
 			t.Fatal(marker, err)
 		}
+	}
+}
+
+func TestPlanHandoff(t *testing.T) {
+	a := assignmentFixture()
+	dir := t.TempDir()
+	ctx := t.Context()
+	w := assignedWorker{dir: dir, dispatchCall: dispatchCall{Grant: a, State: DispatchState{ID: a.id()}}}
+	checker := filepath.Join(dir, "check")
+	if err := os.WriteFile(checker, []byte("#!/bin/sh\ngrep -qx '# Proposal'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OLYMPUS_CHECK", checker)
+	answer := "Reviewer: other\n# Proposal"
+	raw, _ := json.Marshal(answer)
+	if err := os.WriteFile(filepath.Join(dir, "answer.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.stage(ctx, answer); err != nil {
+		t.Fatal(err)
+	}
+	if w.State.Head != a.Head || w.State.Reviewer != "other" {
+		t.Fatal(w.State)
+	}
+	link := a.commentPrefix() + "51"
+	var comments = []feedback{}
+	var posts, requests int
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/repos/sample/service/issues/42/comments":
+			if req.Method == "POST" {
+				posts++
+				var item feedback
+				if err := json.NewDecoder(req.Body).Decode(&item); err != nil || !strings.HasPrefix(item.Body, "# Proposal\n") {
+					t.Fatal(err, item)
+				}
+				item.User.Login = a.Login
+				item.ID = 51
+				item.URL = link
+				comments = append(comments, item)
+				return nil, errors.New("response lost")
+			}
+			data, _ := json.Marshal(comments)
+			return response(string(data)), nil
+		case "/api/chat.postMessage":
+			requests++
+			var payload map[string]string
+			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil || !strings.HasPrefix(payload["text"], "<@U4> ") || strings.Contains(payload["text"], "to:") || !strings.Contains(payload["text"], link) {
+				t.Fatal(err, payload)
+			}
+			return response(`{"ok":true,"channel":"C1","ts":"104.1"}`), nil
+		case "/api/conversations.replies":
+			return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"104.1","user":"U2","text":"Review [olympus:%s]"}]}`, key(a.id(), "request"))), nil
+		default:
+			t.Fatal(req.URL)
+			return nil, invalid
+		}
+	})}
+	w.api = service{a.policy(), "git", "bot", "history", client}
+	w.Action = "checked"
+	if err := w.advance(ctx); err == nil {
+		t.Fatal("lost response counted as success")
+	}
+	comments[0].User.Login = "other"
+	if err := w.advance(ctx); !errors.Is(err, uncertain) {
+		t.Fatal(err)
+	}
+	comments[0].User.Login = a.Login
+	if err := w.advance(ctx); err != nil || w.State.Comment != link || w.State.Phase != "published" {
+		t.Fatal(err, w.State)
+	}
+	w.Action = "published"
+	original := comments[0].Body
+	comments[0].Body += " edited"
+	if err := w.advance(ctx); !errors.Is(err, changed) {
+		t.Fatal(err)
+	}
+	comments[0].Body = original
+	if err := w.advance(ctx); err != nil || w.State.Phase != "requested" || requests != 1 || posts != 1 {
+		t.Fatal(err, w.State, requests, posts)
+	}
+}
+
+func TestPlanEvidence(t *testing.T) {
+	a := assignmentFixture()
+	prev := DispatchState{Phase: "checked", Head: a.Head, Reviewer: "peer", Acceptance: "101.1", Digest: "checked-plan"}
+	next := prev
+	next.Phase = "published"
+	next.Comment = a.commentPrefix() + "51"
+	if !a.validStep(prev, next) {
+		t.Fatal(next)
+	}
+	for _, url := range []string{"", "https://github.com/sample/service/issues/43#issuecomment-51", a.commentPrefix() + "0", a.commentPrefix() + "51/extra"} {
+		bad := next
+		bad.Comment = url
+		if a.validStep(prev, bad) {
+			t.Fatal(url)
+		}
+	}
+	next.Digest = "other"
+	if a.validStep(prev, next) {
+		t.Fatal("changed plan accepted")
 	}
 }

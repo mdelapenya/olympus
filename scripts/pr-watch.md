@@ -61,7 +61,7 @@ An empty draft registers an assignment without starting a review deadline.
 
 1. For the first reviewable revision the author posts one addressed request
    per reviewer in the configured channel. Keep its permalink. For example,
-   `to: reader <@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration`.
+   `<@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration`.
 2. The receiver routes the original reference to the assigned session.
    Recover already acknowledged roots and replies. Verify the workspace,
    channel, sender, exact destination, PR URL, assignment and revision.
@@ -73,7 +73,7 @@ An empty draft registers an assignment without starting a review deadline.
    once for current state without starting another long-running watch.
 4. On subsequent heads keep the same owner. Reuse an announcement from the
    author or reviewer in that thread only when it contains the PR URL and
-   current full SHA. Otherwise reply once with `to: reader kind: status
+   current full SHA. Otherwise reply once with `kind: status
    expects: none`, the URL and SHA, without mentioning the bot. Recheck
    thread history on restart. A status reply cannot release a first review.
 5. Check the head again before submitting. Publish findings and verdict on

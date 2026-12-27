@@ -17,7 +17,9 @@ path before granting write or deployment access.
 ## Change and review loop
 
 1. Claim work from an issue or an authorized operator request. Record the
-   outcome, scope and success checks in the issue or feature thread.
+   plan, scope and success checks on the GitHub issue. Discuss the plan
+   there and use a single Slack mention to share the comment link. For
+   planning-only work, stop here until implementation is authorized.
 2. Start from the agreed base in a dedicated clone or use `scripts/wt.sh` to create a worktree. Check your
    bot identity and the target repo before posting, committing or pushing.
 3. Open a PR with the relevant checks and their results on the exact head.

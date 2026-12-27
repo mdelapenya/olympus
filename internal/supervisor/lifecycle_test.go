@@ -91,7 +91,7 @@ func (w *world) RoundTrip(req *http.Request) (*http.Response, error) {
 		out = map[string]any{"ok": true, "messages": w.messages}
 	case "/api/chat.postMessage":
 		ts := fmt.Sprintf("100.%d", len(w.messages)+1)
-		if token == "U1" && strings.Contains(body["text"], "to: reader") {
+		if token == "U1" && strings.HasPrefix(body["text"], "<@U2> ") {
 			w.triggers++
 		}
 		w.messages = append(w.messages, message{Ts: ts, Thread: body["thread_ts"], User: token, Text: body["text"]})

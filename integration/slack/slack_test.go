@@ -127,7 +127,7 @@ func TestSlack(t *testing.T) {
 	require.NoError(t, err)
 	restart(next.Timestamp)
 	sha := strings.Repeat("a", 40)
-	request, err := c.PostMessage(ctx, mock.Message{Channel: channel, ThreadTS: parent, Text: "to: reader <@U0BOT00000> https://github.com/sample/service/pull/42 " + sha})
+	request, err := c.PostMessage(ctx, mock.Message{Channel: channel, ThreadTS: parent, Text: "<@U0BOT00000> https://github.com/sample/service/pull/42 " + sha})
 	require.NoError(t, err)
 	policy := supervisor.Policy{Channel: channel, Workspace: "T1", Repo: "sample/service", Bot: "U0BOT00000", Handle: "reader", Sender: request.User, Since: time.Unix(1, 0)}
 	for range 2 {

@@ -75,21 +75,22 @@ sequenceDiagram
   B->>S: Acknowledge and read back as the author
   B->>M: Release scoped context once
   M-->>B: Proposal and reviewer choice
-  B-->>H: Checked commit and reviewer
+  B-->>H: Checked plan digest and reviewer
   H->>D: Verify lease before each effect
-  H->>B: Publish branch and open draft
-  B->>G: Check remote head and PR marker
-  H->>B: Request independent review
-  B->>S: Post and verify exact-head request
+  H->>B: Publish plan on the issue
+  B->>G: Post and verify one marked issue comment
+  H->>B: Request feedback on GitHub
+  B->>S: Mention the peer once with the comment link
   B-->>H: Evidence references
   H->>D: Close author handoff task
 ```
 
 The selected reviewer must be in the operator-approved roster and distinct
-from the author. A review request is only a handoff. The next owner must
-still confirm coverage and review the exact head. The existing managed
-lifecycle uses an operator-selected pair and its own journal. It does not
-automatically take over a directed pilot PR or merge it.
+from the author. The broker reads back the comment and compares its author,
+URL, marker and full body to the checked plan before sending the link.
+A missing or altered comment stops the handoff. The peer discusses the
+plan on the GitHub issue. Implementation and PR review belong to the
+separate lifecycle workflow and require their own authorization.
 
 ## Failure model
 
