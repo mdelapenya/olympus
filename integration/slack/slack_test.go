@@ -17,6 +17,7 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/slacklisten"
 	"github.com/mdelapenya/olympus/internal/slackpost"
+	"github.com/mdelapenya/olympus/internal/supervisor"
 	mock "github.com/mdelapenya/testcontainers-go-slack"
 	"github.com/stretchr/testify/require"
 	tc "github.com/testcontainers/testcontainers-go"
@@ -125,4 +126,17 @@ func TestSlack(t *testing.T) {
 	next, err := c.PostMessage(ctx, mock.Message{Channel: channel, Text: "<@U0BOT00000> close the gates"})
 	require.NoError(t, err)
 	restart(next.Timestamp)
+	sha := strings.Repeat("a", 40)
+	request, err := c.PostMessage(ctx, mock.Message{Channel: channel, ThreadTS: parent, Text: "to: reader <@U0BOT00000> https://github.com/sample/service/pull/42 " + sha})
+	require.NoError(t, err)
+	policy := supervisor.Policy{Channel: channel, Workspace: "T1", Repo: "sample/service", Bot: "U0BOT00000", Handle: "reader", Sender: request.User, Since: time.Unix(1, 0)}
+	for range 2 {
+		receipts, err := supervisor.EmulatorRequests(ctx, policy, mock.BotToken, &http.Client{Transport: transport})
+		require.NoError(t, err)
+		require.Len(t, receipts, 1)
+		r := receipts["T1/"+channel+"/"+request.Timestamp]
+		require.Equal(t, parent, r.Thread)
+		require.Equal(t, sha, r.Head)
+		require.Equal(t, 42, r.PR)
+	}
 }

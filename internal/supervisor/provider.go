@@ -1,0 +1,290 @@
+package supervisor
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/slackwire"
+)
+
+type provider interface {
+	scan(context.Context, map[int]*Job) (Snapshot, error)
+	post(context.Context, string, string, string) error
+	publish(context.Context, Job, result) error
+}
+
+type service struct {
+	Policy
+	github, bot, reader string
+	client              *http.Client
+}
+
+var unavailable = errors.New("provider read or identity verification failed")
+
+func (s service) api(ctx context.Context, token, path string, in, out any) error {
+	method := "GET"
+	var body bytes.Buffer
+	if in != nil {
+		method = "POST"
+		if err := json.NewEncoder(&body).Encode(in); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, path, &body)
+	if err != nil || token == "" {
+		return unavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return unavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 429 {
+		return errors.New("provider rate limited")
+	}
+	if resp.StatusCode/100 != 2 {
+		return unavailable
+	}
+	data, err := slackwire.ReadResponse(resp.Body, 8<<20)
+	if err != nil || json.Unmarshal(data, out) != nil {
+		return unavailable
+	}
+	return nil
+}
+
+const slack = "https://slack.com/api/"
+const github = "https://api.github.com"
+
+func (s service) pulls() string { return github + "/repos/" + s.Repo + "/pulls" }
+func (s service) identity(ctx context.Context) error {
+	var viewer struct {
+		Data   struct{ Viewer struct{ Login string } }
+		Errors []json.RawMessage
+	}
+	if s.api(ctx, s.github, github+"/graphql", map[string]string{"query": "{viewer{login}}"}, &viewer) != nil || len(viewer.Errors) != 0 || viewer.Data.Viewer.Login != s.Reviewer {
+		return unavailable
+	}
+	for _, tok := range []string{s.bot, s.reader} {
+		var auth struct {
+			OK     bool
+			TeamID string `json:"team_id"`
+			UserID string `json:"user_id"`
+		}
+		if s.api(ctx, tok, slack+"auth.test", nil, &auth) != nil || !auth.OK || auth.TeamID != s.Workspace || tok == s.bot && auth.UserID != s.Bot {
+			return unavailable
+		}
+	}
+	return nil
+}
+
+type message struct {
+	User, Text, Ts, Subtype string
+	Thread                  string `json:"thread_ts"`
+	Replies                 int    `json:"reply_count"`
+}
+
+var marker = regexp.MustCompile(`\[olympus:([0-9a-f]{24})\]$`)
+
+func (s service) messages(ctx context.Context, snap Snapshot, thread string) error {
+	q := url.Values{"channel": {s.Channel}, "limit": {"100"}}
+	path := "conversations.history"
+	q.Set("oldest", strconv.FormatInt(s.Since.Unix(), 10))
+	if thread != "" {
+		path = "conversations.replies"
+		q.Set("ts", thread)
+	}
+	for page := 0; page < 100; page++ {
+		var data struct {
+			OK       bool
+			Messages []message
+			More     bool `json:"has_more"`
+			Meta     struct {
+				Cursor string `json:"next_cursor"`
+			} `json:"response_metadata"`
+		}
+		if err := s.api(ctx, s.reader, slack+path+"?"+q.Encode(), nil, &data); err != nil {
+			return err
+		}
+		if !data.OK || data.Messages == nil {
+			return unavailable
+		}
+		for _, m := range data.Messages {
+			if !stamp.MatchString(m.Ts) {
+				return unavailable
+			}
+			if thread == "" && m.Replies > 0 {
+				if err := s.messages(ctx, snap, m.Ts); err != nil {
+					return err
+				}
+			}
+			root := m.Thread
+			if root == "" {
+				root = m.Ts
+			}
+			if thread != "" && root != thread {
+				return unavailable
+			}
+			if match := marker.FindStringSubmatch(m.Text); m.User == s.Bot && match != nil {
+				snap.Posts[match[1]] = true
+			}
+			seconds, _ := strconv.ParseInt(strings.Split(m.Ts, ".")[0], 10, 64)
+			if seconds < s.Since.Unix() || m.Subtype != "" && m.Subtype != "bot_message" {
+				continue
+			}
+			if r, ok := s.request(m.User, m.Ts, root, m.Text, time.Now()); ok {
+				snap.Requests[r.ID] = r
+			}
+		}
+		if data.Meta.Cursor == "" {
+			if data.More {
+				return unavailable
+			}
+			return nil
+		}
+		q.Set("cursor", data.Meta.Cursor)
+	}
+	return unavailable
+}
+
+type remotePR struct {
+	Number      int
+	Body, State string
+	User        struct{ Login string }
+	Head, Base  struct{ SHA string }
+}
+
+func (s service) convert(pr remotePR) (Pull, error) {
+	if pr.Number <= 0 || !sha.MatchString(pr.Head.SHA) || !sha.MatchString(pr.Base.SHA) || pr.User.Login == "" || pr.State != "open" && pr.State != "closed" {
+		return Pull{}, unavailable
+	}
+	p := Pull{Number: pr.Number, Head: pr.Head.SHA, Base: pr.Base.SHA, Author: pr.User.Login, Open: pr.State == "open"}
+	for _, line := range strings.Split(pr.Body, "\n") {
+		if v, ok := strings.CutPrefix(line, "Reviewers:"); ok {
+			for _, who := range strings.Split(v, ",") {
+				if strings.TrimSpace(who) == "@"+s.Reviewer {
+					p.Assigned = true
+				}
+			}
+			break
+		}
+	}
+	return p, nil
+}
+func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
+	for page := 1; page <= 100; page++ {
+		var rows []struct {
+			Body, State string
+			User        struct{ Login string }
+			Commit      string `json:"commit_id"`
+			Link        string `json:"html_url"`
+		}
+		if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d/reviews?per_page=100&page=%d", s.pulls(), p.Number, page), nil, &rows); err != nil {
+			return err
+		}
+		if rows == nil {
+			return unavailable
+		}
+		for _, row := range rows {
+			match := marker.FindStringSubmatch(row.Body)
+			if row.User.Login == s.Reviewer && match != nil && sha.MatchString(row.Commit) && strings.HasPrefix(row.Link, s.url(p.Number)+"#pullrequestreview-") && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
+				snap.Reviews[match[1]] = Review{row.Commit, row.State, row.Link}
+			}
+		}
+		if len(rows) < 100 {
+			return nil
+		}
+	}
+	return unavailable
+}
+func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) {
+	snap := Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}}
+	if err := s.identity(ctx); err != nil {
+		return snap, err
+	}
+	if err := s.messages(ctx, snap, ""); err != nil {
+		return snap, err
+	}
+	for page := 1; ; page++ {
+		var prs []remotePR
+		if page > 100 {
+			return snap, unavailable
+		}
+		if err := s.api(ctx, s.github, fmt.Sprintf("%s?per_page=100&page=%d", s.pulls(), page), nil, &prs); err != nil {
+			return snap, err
+		}
+		if prs == nil {
+			return snap, unavailable
+		}
+		for _, pr := range prs {
+			p, err := s.convert(pr)
+			if err != nil {
+				return snap, err
+			}
+			if p.Author == s.Author && p.Assigned {
+				snap.Pulls[p.Number] = p
+			}
+		}
+		if len(prs) < 100 {
+			break
+		}
+	}
+	for n, j := range jobs {
+		if j.Phase == "retired" {
+			continue
+		}
+		var pr remotePR
+		if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr); err != nil {
+			return snap, err
+		}
+		p, err := s.convert(pr)
+		if err != nil || p.Number != n {
+			return snap, unavailable
+		}
+		snap.Pulls[n] = p
+		if j.Phase == "publishing" {
+			if err = s.reviews(ctx, p, snap); err != nil {
+				return snap, err
+			}
+		}
+	}
+	return snap, nil
+}
+func (s service) post(ctx context.Context, id, thread, text string) error {
+	in := map[string]string{"channel": s.Channel, "text": text + " [olympus:" + id + "]"}
+	if thread != "" {
+		in["thread_ts"] = thread
+	}
+	var resp struct {
+		OK          bool
+		Channel, Ts string
+	}
+	if err := s.api(ctx, s.bot, slack+"chat.postMessage", in, &resp); err != nil {
+		return err
+	}
+	if !resp.OK || resp.Channel != s.Channel || !stamp.MatchString(resp.Ts) {
+		return unavailable
+	}
+	return nil
+}
+func (s service) publish(ctx context.Context, j Job, r result) error {
+	in := map[string]string{"commit_id": j.Head, "event": r.Verdict, "body": r.Body + "\n\n" + j.Head + " [olympus:" + j.Execution + "]"}
+	var resp struct{ ID int64 }
+	if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d/reviews", s.pulls(), j.Number), in, &resp); err != nil {
+		return err
+	}
+	if resp.ID <= 0 {
+		return unavailable
+	}
+	return nil
+}

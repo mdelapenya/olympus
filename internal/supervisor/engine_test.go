@@ -1,0 +1,335 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+	"golang.org/x/sys/unix"
+)
+
+var head = strings.Repeat("a", 40)
+var base = strings.Repeat("b", 40)
+
+func policy() Policy {
+	return Policy{Team: "example", Repo: "sample/service", Workspace: "T1", Channel: "C1", Author: "writer", Sender: "U1", Reviewer: "reader", Handle: "reader", Bot: "U2", Chief: "U3", Runtime: "codex", Guest: "test", SandboxID: "fixture", TeamRoot: "/example", TimeoutSeconds: 30, MaxRuns: 4, ReminderHours: 2, EscalationHours: 24, Zone: "UTC", Since: time.Unix(1, 0).UTC()}
+}
+
+type fixture struct {
+	Snapshot
+	now     time.Time
+	disk    []byte
+	events  []string
+	failure string
+	paused  bool
+}
+
+func (f *fixture) scan(context.Context, map[int]*Job) (Snapshot, error) {
+	if f.failure == "scan" {
+		return Snapshot{}, unavailable
+	}
+	return f.Snapshot, nil
+}
+func (f *fixture) post(_ context.Context, id, thread, text string) error {
+	if f.Posts[id] {
+		panic("duplicate post")
+	}
+	f.Posts[id] = true
+	f.events = append(f.events, "post:"+thread)
+	if f.failure == "post" {
+		return uncertain
+	}
+	return nil
+}
+func (f *fixture) publish(_ context.Context, j Job, r result) error {
+	if _, ok := f.Reviews[j.Execution]; ok {
+		panic("duplicate review")
+	}
+	f.events = append(f.events, r.Verdict)
+	f.Reviews[j.Execution] = Review{j.Head, r.Verdict, "https://github.com/sample/service/pull/1#pullrequestreview-1"}
+	if f.failure == "publish" {
+		return uncertain
+	}
+	return nil
+}
+func (f *fixture) claim(_ context.Context, j Job) error {
+	if !strings.Contains(string(f.disk), j.Request) {
+		panic("claim before receipt")
+	}
+	if f.failure == "claim" {
+		return ownership
+	}
+	f.events = append(f.events, "claim")
+	return nil
+}
+func (f *fixture) verify(context.Context, Job) error {
+	if f.failure == "owner" {
+		return ownership
+	}
+	return nil
+}
+func (f *fixture) close(context.Context, Job, string) error {
+	f.events = append(f.events, "close")
+	return nil
+}
+func (f *fixture) run(_ context.Context, _ Policy, j Job, accept func() error) (result, error) {
+	f.events = append(f.events, "start")
+	if err := accept(); err != nil {
+		return result{}, err
+	}
+	if f.failure == "worker" {
+		return result{}, interrupted
+	}
+	if f.failure == "move" {
+		p := f.Pulls[1]
+		p.Head = strings.Repeat("c", 40)
+		f.Pulls[1] = p
+	}
+	if j.Generation == 1 {
+		return result{"REQUEST_CHANGES", "Fix test"}, nil
+	}
+	return result{"APPROVE", "Verified"}, nil
+}
+func (f *fixture) restart() *engine {
+	state := Journal{Policy: policy(), Version: 1, Receipts: map[string]Receipt{}, Jobs: map[int]*Job{}, Writes: map[string]string{}}
+	if len(f.disk) > 0 {
+		if err := json.Unmarshal(f.disk, &state); err != nil {
+			panic(err)
+		}
+	}
+	return &engine{func(context.Context) error { return nil }, &state, f, f, f, func() error { data, err := json.Marshal(state); f.disk = data; return err }, func() time.Time { return f.now }, func() bool { return f.paused }}
+}
+func setup() *fixture {
+	p := policy()
+	f := &fixture{now: time.Date(2026, 1, 9, 16, 30, 0, 0, time.UTC), Snapshot: Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}}}
+	f.Pulls[1] = Pull{1, head, base, p.Author, true, true}
+	r, ok := p.request("U1", "10.1", "9.1", "to: reader <@U2> <"+p.url(1)+"> "+head, f.now)
+	if !ok {
+		panic("fixture")
+	}
+	f.Requests[r.ID] = r
+	return f
+}
+func (f *fixture) tick(t *testing.T) *engine {
+	t.Helper()
+	e := f.restart()
+	if err := e.cycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestOrdersReplayAndCorrection(t *testing.T) {
+	for _, order := range []string{"slack", "github", "both"} {
+		t.Run(order, func(t *testing.T) {
+			f := setup()
+			pulls, requests := f.Pulls, f.Requests
+			if order == "slack" {
+				f.Pulls = nil
+			}
+			if order == "github" {
+				f.Requests = nil
+			}
+			if order != "both" {
+				f.tick(t)
+				if len(f.events) > 0 {
+					t.Fatal(f.events)
+				}
+			}
+			f.Pulls, f.Requests = pulls, requests
+			f.tick(t)
+			f.tick(t)
+			f.tick(t)
+			p := pulls[1]
+			p.Head = strings.Repeat("c", 40)
+			pulls[1] = p
+			f.Requests = nil
+			f.tick(t)
+			f.tick(t)
+			f.tick(t)
+			if got := strings.Join(f.events, ","); got != "claim,start,post:9.1,REQUEST_CHANGES,close,post:9.1,claim,start,post:9.1,APPROVE,close,post:9.1" {
+				t.Fatal(got)
+			}
+			p.Open = false
+			pulls[1] = p
+			f.tick(t)
+			f.tick(t)
+			if len(f.events) != 13 {
+				t.Fatal(f.events)
+			}
+		})
+	}
+}
+func TestRouting(t *testing.T) {
+	p := policy()
+	good := "to: reader <@U2> " + p.url(1) + " " + head
+	for _, bad := range []string{"reader <@U2>", "to: reader", good + " <@U3>", good + " " + head, strings.Replace(good, "reader", "reader2", 1), strings.Replace(good, "U2", "U22", 1), strings.Replace(good, "sample", "other", 1), good[:len(good)-1]} {
+		if _, ok := p.request("U1", "1.1", "1.1", bad, time.Now()); ok {
+			t.Fatal(bad)
+		}
+	}
+	if _, ok := p.request("U3", "1.1", "1.1", good, time.Now()); ok {
+		t.Fatal("sender")
+	}
+	for _, what := range []string{"author", "assignment", "closed", "paused", "head"} {
+		f := setup()
+		pr := f.Pulls[1]
+		switch what {
+		case "author":
+			pr.Author = "other"
+		case "assignment":
+			pr.Assigned = false
+		case "closed":
+			pr.Open = false
+		case "paused":
+			f.paused = true
+		case "head":
+			pr.Head = base
+		}
+		f.Pulls[1] = pr
+		f.tick(t)
+		if len(f.events) > 0 {
+			t.Fatal(what)
+		}
+	}
+}
+func TestBusinessClock(t *testing.T) {
+	f := setup()
+	f.Requests = nil
+	j := f.tick(t).Jobs[1]
+	if j.Deadline.Format(time.RFC3339) != "2026-01-12T10:30:00Z" {
+		t.Fatal(j.Deadline)
+	}
+	f.now = j.Escalate
+	f.tick(t)
+	f.tick(t)
+	if len(f.events) != 1 {
+		t.Fatal(f.events)
+	}
+	f = setup()
+	f.Requests = nil
+	f.now = f.now.Add(-24 * time.Hour)
+	j = f.tick(t).Jobs[1]
+	f.now = j.Deadline
+	f.tick(t)
+	f.tick(t)
+	if len(f.events) != 1 {
+		t.Fatal(f.events)
+	}
+}
+func TestCrashAndFence(t *testing.T) {
+	for _, fail := range []string{"scan", "claim", "owner", "move", "worker", "post", "publish"} {
+		t.Run(fail, func(t *testing.T) {
+			f := setup()
+			f.failure = fail
+			if f.restart().cycle(t.Context()) == nil {
+				t.Fatal("expected interruption")
+			}
+			f.failure = ""
+			switch fail {
+			case "move":
+				f.tick(t)
+				j := f.tick(t).Jobs[1]
+				if j.Head == head || len(f.Reviews) != 1 || j.Verdict != "APPROVE" {
+					t.Fatal(f.events)
+				}
+			case "publish", "scan", "claim", "post", "owner":
+				f.tick(t)
+				f.tick(t)
+				if len(f.Reviews) != 1 || len(f.Posts) != 2 {
+					t.Fatal(f.events)
+				}
+			default:
+				if !errors.Is(f.restart().cycle(t.Context()), interrupted) || len(f.Reviews) != 0 {
+					t.Fatal(f.events)
+				}
+			}
+		})
+	}
+}
+func TestControl(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	if err := privatejson.Write(filepath.Join(dir, "policy.json"), policy(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX) != nil {
+		t.Fatal("lock")
+	}
+	if command(t.Context(), "start", dir, io.Discard) == nil {
+		t.Fatal("competing publisher")
+	}
+	for _, op := range []string{"pause", "status", "drain", "resume"} {
+		if err := command(t.Context(), op, dir, io.Discard); err != nil {
+			t.Fatal(op, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "journal.json")); !os.IsNotExist(err) {
+		t.Fatal("control started a scan")
+	}
+}
+func TestBeads(t *testing.T) {
+	dir := os.Getenv("OLYMPUS_TEST_BEADS")
+	if dir == "" {
+		t.Skip("requires disposable bd server")
+	}
+	b := beads{dir, "reader"}
+	j := Job{Pull: Pull{Head: head}, Bead: "review-" + key(time.Now().UnixNano()), Execution: "test"}
+	if err := b.claim(t.Context(), j); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.claim(t.Context(), j); err != nil {
+		t.Fatal(err)
+	}
+	if (beads{dir, "other"}).claim(t.Context(), j) == nil {
+		t.Fatal("competing claim")
+	}
+	if err := b.close(t.Context(), j, "evidence"); err != nil {
+		t.Fatal(err)
+	}
+	if b.verify(t.Context(), j) == nil {
+		t.Fatal("closed lease")
+	}
+	fmt.Println("verified", j.Bead)
+}
+
+func TestStoppedGuest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	p := policy()
+	p.TeamRoot = dir
+	if err := privatejson.Write(filepath.Join(dir, "team", "agents.json"), map[string]any{"reader": map[string]string{
+		"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2",
+	}}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"stopped", "running"} {
+		script := fmt.Sprintf("#!/bin/sh\ntest \"$*\" = 'ls --json' || exit 1\necho '[{\"name\":\"test\",\"id\":\"fixture\",\"status\":\"%s\"}]'\n", status)
+		if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		f := setup()
+		e := f.restart()
+		e.ready = p.ready
+		err := e.cycle(t.Context())
+		if status == "stopped" && (err != offline || len(f.events) != 0 || e.Runs != 0) {
+			t.Fatal(err, f.events)
+		}
+		if status == "running" && (err != nil || len(f.Reviews) != 1) {
+			t.Fatal(err, f.events)
+		}
+	}
+}

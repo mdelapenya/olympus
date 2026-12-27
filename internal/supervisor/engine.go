@@ -1,0 +1,272 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+)
+
+type engine struct {
+	ready func(context.Context) error
+	*Journal
+	source provider
+	store  tasks
+	worker runner
+	save   func() error
+	now    func() time.Time
+	paused func() bool
+}
+
+var uncertain = errors.New("inspect external write intent and remote evidence before retry")
+var interrupted = errors.New("inspect interrupted guest and claim before replacement")
+var changed = errors.New("source changed or execution paused; reconcile before continuing")
+
+func (e *engine) notify(ctx context.Context, s Snapshot, j *Job, kind, body string) error {
+	id := key(j.Execution, kind)
+	if e.Writes[id] == "sent" {
+		return nil
+	}
+	if !s.Posts[id] {
+		if e.Writes[id] != "" {
+			return uncertain
+		}
+		e.Writes[id] = "posting"
+		if err := e.save(); err != nil {
+			return err
+		}
+		if err := e.source.post(ctx, id, j.Thread, body); err != nil {
+			return err
+		}
+	}
+	e.Writes[id] = "sent"
+	return e.save()
+}
+
+func (e *engine) cycle(ctx context.Context) error {
+	if e.paused() {
+		return nil
+	}
+	s, err := e.source.scan(ctx, e.Jobs)
+	if err != nil {
+		return err
+	}
+	now := e.now().UTC()
+	for id, r := range s.Requests {
+		if old, ok := e.Receipts[id]; !ok || old.Head != r.Head || old.PR != r.PR {
+			e.Receipts[id] = r
+		}
+	}
+	e.LastScan = now
+	if err = e.save(); err != nil {
+		return err
+	}
+	ids := make([]int, 0, len(s.Pulls))
+	for n := range s.Pulls {
+		ids = append(ids, n)
+	}
+	sort.Ints(ids)
+	var first error
+	for _, n := range ids {
+		if e.paused() || ctx.Err() != nil {
+			break
+		}
+		runs := e.Runs
+		if err := e.step(ctx, s, s.Pulls[n], now); err != nil {
+			if errors.Is(err, invalid) || errors.Is(err, interrupted) || errors.Is(err, uncertain) {
+				return err
+			}
+			if first == nil {
+				first = err
+			}
+		}
+		if runs != e.Runs {
+			break
+		}
+	}
+	return first
+}
+
+func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) error {
+	cfg := e.Policy
+	j := e.Jobs[p.Number]
+	if j != nil && j.Phase == "retired" {
+		return nil
+	}
+	active := p.Open && p.Assigned && p.Author == cfg.Author
+	if j != nil && j.Phase == "publishing" {
+		r, ok := s.Reviews[j.Execution]
+		if !ok || r.Head != j.Head || r.Link == "" {
+			return uncertain
+		}
+		j.Link, j.Verdict, j.Phase, j.Ended = r.Link, r.Verdict, "verified", now
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	if j != nil && j.Phase == "verified" {
+		if err := e.store.close(ctx, *j, j.Link); err != nil {
+			return err
+		}
+		if err := e.notify(ctx, s, j, "verdict", j.Link+" "+j.Head+" "+j.Verdict); err != nil {
+			return err
+		}
+		j.Phase = "complete"
+		return e.save()
+	}
+	if j != nil && j.Phase == "superseded" {
+		if err := e.store.close(ctx, *j, "head changed after worker exit"); err != nil {
+			return err
+		}
+		j.Phase = "covered"
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	if j != nil && j.Phase == "running" {
+		return interrupted
+	}
+	// Before release the guest can only wait for a matching execution ID.
+	// A broken control pipe or timeout leaves no permission to infer or publish.
+	if j != nil && j.Phase == "starting" {
+		id := key(j.Execution, "accept")
+		if e.Writes[id] == "posting" && !s.Posts[id] {
+			return uncertain
+		}
+		if !active || p.Head != j.Head || p.Base != j.Base {
+			if err := e.store.close(ctx, *j, "superseded before release"); err != nil {
+				return err
+			}
+			j.Phase = "waiting"
+			j.Thread = ""
+			j.Request = ""
+		} else if !j.Inherited && s.Requests[j.Request].Head != p.Head {
+			return changed
+		}
+	}
+	if !active {
+		if j == nil {
+			return nil
+		}
+		if err := e.notify(ctx, s, j, "retired", "Coverage ended "+cfg.url(p.Number)+" "+p.Head); err != nil {
+			return err
+		}
+		j.Phase = "retired"
+		return e.save()
+	}
+	if j == nil || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
+		next := &Job{Pull: p, Generation: 1, Phase: "waiting", Deadline: business(now, cfg.ReminderHours, cfg.Zone), Escalate: now.Add(time.Duration(cfg.EscalationHours) * time.Hour)}
+		if j != nil {
+			next.Generation = j.Generation + 1
+			if j.Phase == "complete" || j.Phase == "covered" {
+				next.Thread, next.Request = j.Thread, j.Request
+				next.Inherited = true
+			}
+		}
+		next.Execution = key(cfg.Team, cfg.Repo, p.Number, cfg.Reviewer, p.Head, p.Base, next.Generation)
+		next.Bead = "review-" + next.Execution
+		j = next
+		e.Jobs[p.Number] = j
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	if j.Phase == "complete" {
+		return nil
+	}
+	if j.Phase == "waiting" && !j.Inherited {
+		j.Thread, j.Request = "", ""
+	}
+	if j.Thread == "" {
+		for id, r := range s.Requests {
+			if r.PR == p.Number && r.Head == p.Head && (j.Request == "" || id < j.Request) {
+				j.Request, j.Thread = id, r.Thread
+			}
+		}
+		if j.Thread == "" {
+			if !now.Before(j.Escalate) {
+				return e.notify(ctx, s, j, "escalate", fmt.Sprintf("<@%s> Resolve missing review request %s %s", cfg.Chief, cfg.url(p.Number), p.Head))
+			}
+			if !now.Before(j.Deadline) {
+				return e.notify(ctx, s, j, "reminder", fmt.Sprintf("<@%s> Send review request %s %s", cfg.Sender, cfg.url(p.Number), p.Head))
+			}
+			return nil
+		}
+	}
+	if e.Runs >= cfg.MaxRuns || j.Attempts >= 3 {
+		return errors.New("run limit reached; operator decision required")
+	}
+	if err := e.save(); err != nil {
+		return err
+	}
+	if err := e.ready(ctx); err != nil {
+		return err
+	}
+	if err := e.store.claim(ctx, *j); err != nil {
+		return err
+	}
+	j.Phase = "starting"
+	j.Started = now
+	j.Attempts++
+	e.Runs++
+	if err := e.save(); err != nil {
+		return err
+	}
+	work, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
+	defer cancel()
+	check := func() (Snapshot, error) {
+		snap, err := e.source.scan(work, e.Jobs)
+		if err != nil {
+			return snap, err
+		}
+		if snap.Pulls[p.Number] != p || e.paused() {
+			return snap, changed
+		}
+		if !j.Inherited {
+			if r := snap.Requests[j.Request]; r.Head != p.Head || r.PR != p.Number || r.Thread != j.Thread {
+				return snap, changed
+			}
+		}
+		if err := e.ready(work); err != nil {
+			return snap, err
+		}
+		return snap, e.store.verify(work, *j)
+	}
+	r, err := e.worker.run(work, cfg, *j, func() error {
+		snap, err := check()
+		if err != nil {
+			return err
+		}
+		if err = e.notify(work, snap, j, "accept", "Accepted, watching "+cfg.url(p.Number)+" "+p.Head); err != nil {
+			return err
+		}
+		if e.paused() {
+			return changed
+		}
+		j.Phase = "running"
+		return e.save()
+	})
+	if err != nil {
+		return err
+	}
+	if j.Phase != "running" || !r.valid() {
+		return interrupted
+	}
+	latest, err := check()
+	if err != nil {
+		if errors.Is(err, changed) && latest.Pulls[p.Number] != p {
+			j.Phase = "superseded"
+			j.Ended = e.now().UTC()
+			if saveErr := e.save(); saveErr != nil {
+				return saveErr
+			}
+		}
+		return err
+	}
+	j.Phase = "publishing"
+	if err = e.save(); err != nil {
+		return err
+	}
+	return e.source.publish(work, *j, r)
+}

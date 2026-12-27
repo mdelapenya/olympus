@@ -10,6 +10,7 @@ import (
 	"github.com/mdelapenya/olympus/internal/automation"
 	"github.com/mdelapenya/olympus/internal/slacklisten"
 	"github.com/mdelapenya/olympus/internal/slackpost"
+	"github.com/mdelapenya/olympus/internal/supervisor"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
 	"github.com/mdelapenya/olympus/internal/teamwatch"
 )
@@ -23,6 +24,11 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "review-worker":
+			if len(args) != 1 || supervisor.Guest(ctx, os.Stdin, os.Stdout) != nil {
+				return 1
+			}
+			return 0
 		case "automation":
 			return automation.Run(ctx, args[1:])
 		case "slack-post":

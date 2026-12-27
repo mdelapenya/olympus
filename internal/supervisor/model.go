@@ -1,0 +1,149 @@
+// Package supervisor coordinates opt-in, Slack-first reviews on a single host.
+package supervisor
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Policy struct {
+	Team, Repo, Workspace, Channel                          string
+	Author, Sender, Reviewer, Handle, Bot, Chief            string
+	Runtime, Guest, TeamRoot, SandboxID                     string
+	TimeoutSeconds, MaxRuns, ReminderHours, EscalationHours int
+	Zone                                                    string
+	Since                                                   time.Time
+}
+
+var (
+	name  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	login = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]*(\[bot\])?$`)
+	sha   = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	stamp = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+)
+
+func (p Policy) valid() bool {
+	owner, repo, _ := strings.Cut(p.Repo, "/")
+	_, err := time.LoadLocation(p.Zone)
+	for _, s := range []string{p.Team, owner, repo, p.Handle, p.Guest, p.Bot, p.Sender, p.Workspace, p.Channel, p.Chief} {
+		if !name.MatchString(s) {
+			return false
+		}
+	}
+	return filepath.IsAbs(p.TeamRoot) && name.MatchString(p.SandboxID) && err == nil && p.Zone != "" && login.MatchString(p.Author) && login.MatchString(p.Reviewer) &&
+		!strings.EqualFold(p.Author, p.Reviewer) && p.Sender != p.Bot && (p.Runtime == "claude" || p.Runtime == "codex") &&
+		p.TimeoutSeconds > 0 && p.TimeoutSeconds <= 240 && p.MaxRuns > 0 && p.ReminderHours > 0 && p.ReminderHours <= 40 && p.EscalationHours > 0 && p.EscalationHours <= 168 && !p.Since.IsZero()
+}
+
+type Receipt struct {
+	ID, Thread, Actor, Head string
+	PR                      int
+	Seen                    time.Time
+}
+
+type Pull struct {
+	Number             int
+	Head, Base, Author string
+	Open, Assigned     bool
+}
+
+type Review struct{ Head, Verdict, Link string }
+type Snapshot struct {
+	Requests map[string]Receipt
+	Pulls    map[int]Pull
+	Reviews  map[string]Review
+	Posts    map[string]bool
+}
+
+type Job struct {
+	Pull
+	Thread, Request, Bead, Execution, Phase, Link, Verdict string
+	Started, Deadline, Escalate, Ended                     time.Time
+	Generation, Attempts                                   int
+	Inherited                                              bool
+}
+
+type Journal struct {
+	Version            int
+	Policy             Policy
+	Receipts           map[string]Receipt
+	Jobs               map[int]*Job
+	Writes             map[string]string
+	Runs               int
+	LastScan, NextScan time.Time
+	Problem            string
+}
+
+func key(parts ...any) string {
+	data, _ := json.Marshal(parts)
+	return fmt.Sprintf("%x", sha256.Sum256(data))[:24]
+}
+func (p Policy) url(n int) string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, n) }
+
+// Require exactly one destination and one unambiguous work reference.
+func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt, bool) {
+	if actor != p.Sender || !stamp.MatchString(ts) || !stamp.MatchString(thread) {
+		return Receipt{}, false
+	}
+	fields := strings.Fields(text)
+	r := Receipt{ID: p.Workspace + "/" + p.Channel + "/" + ts, Actor: actor, Thread: thread, Seen: now.UTC()}
+	var to, mention int
+	for i, f := range fields {
+		switch {
+		case f == "to:":
+			if i+1 >= len(fields) || fields[i+1] != p.Handle {
+				return Receipt{}, false
+			}
+			to++
+		case strings.HasPrefix(f, "<@"):
+			if f != "<@"+p.Bot+">" {
+				return Receipt{}, false
+			}
+			mention++
+		case sha.MatchString(f):
+			if r.Head != "" {
+				return Receipt{}, false
+			}
+			r.Head = f
+		case strings.HasPrefix(strings.Trim(f, "<>"), "https://github.com/"):
+			if r.PR != 0 {
+				return Receipt{}, false
+			}
+			s := strings.Trim(f, "<>")
+			n, err := strconv.Atoi(s[strings.LastIndex(s, "/")+1:])
+			if err != nil || n <= 0 || s != p.url(n) {
+				return Receipt{}, false
+			}
+			r.PR = n
+		}
+	}
+	return r, to == 1 && mention == 1 && r.PR > 0 && r.Head != ""
+}
+
+// Business hours are 09:00 to 17:00 Monday through Friday in the team's zone.
+func business(t time.Time, h int, zone string) time.Time {
+	loc, _ := time.LoadLocation(zone)
+	t = t.In(loc)
+	left := time.Duration(h) * time.Hour
+	for left > 0 {
+		start := time.Date(t.Year(), t.Month(), t.Day(), 9, 0, 0, 0, loc)
+		end := start.Add(8 * time.Hour)
+		if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday || !t.Before(end) {
+			t = start.AddDate(0, 0, 1)
+			continue
+		}
+		if t.Before(start) {
+			t = start
+		}
+		d := min(end.Sub(t), left)
+		t = t.Add(d)
+		left -= d
+	}
+	return t.UTC()
+}
