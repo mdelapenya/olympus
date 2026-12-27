@@ -13,6 +13,7 @@ type SlackBacklog struct {
 }
 
 type messageScan struct {
+	oldest          string
 	observe         func(message)
 	backlog         *SlackBacklog
 	recent          bool

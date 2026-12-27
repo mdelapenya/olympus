@@ -20,6 +20,7 @@ grants no authority to run a model or publish.
 | Mode | Required inputs | Completion evidence |
 | --- | --- | --- |
 | Delivery only, the default | Enrolled team, one receiver per Slack identity and channel, GitHub discovery | Durable mention references and the latest successful discovery snapshot. No worker starts. |
+| Direct Slack mention | Private opt-in, allowed sender, one recipient and a verified message in the team channel | A threaded answer, an owned handoff or a receipt for the review verifier. No PR is needed to wake a worker. |
 | Supervised review | Live assigned PR and an exact addressed request in the configured workspace | Review URL, authenticated reviewer, verdict, exact SHA and thread receipt. |
 | Directed author pilot | Private operator grant, pinned issue and Slack assignment, enrolled author, approved reviewer roster and checker | Author acknowledgment, checked plan, verified GitHub issue comment, author-selected reviewer and Slack request timestamp. |
 | Persistent plan review | Operator-approved handoff directory, matching reviewer policy and guest | One accepted worker, verified feedback comment and Slack receipt, recoverable after a restart. |

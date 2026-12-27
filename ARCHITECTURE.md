@@ -7,12 +7,15 @@ roster and policy outside the factory repository.
 
 ## Components and trust boundaries
 
+With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It re-reads only selected threads. A review request with the exact reference goes to the assignment verifier. A question or handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Only the separate review or author workflow can publish to GitHub.
+
 ```mermaid
 flowchart LR
   S[Slack] -->|Socket Mode| R[Single guest receiver]
   R --> I[Private inbox and cursor]
   G[GitHub] -->|PR discovery| W[Team watcher]
   W --> I
+  I -->|Addressed Slack references| H
   S -->|History or exact thread| H[Host supervisor]
   G -->|Issue, PR and evidence| H
   T[Reviewed roster and operator grant] --> H

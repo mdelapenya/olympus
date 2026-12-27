@@ -83,7 +83,14 @@ func (s service) identity(ctx context.Context) error {
 	if s.api(ctx, s.github, github+"/graphql", map[string]string{"query": "{viewer{login}}"}, &viewer) != nil || len(viewer.Errors) != 0 || viewer.Data.Viewer.Login != s.Reviewer {
 		return unavailable
 	}
-	for _, tok := range []string{s.bot, s.reader} {
+	return s.slackIdentity(ctx)
+}
+func (s service) slackIdentity(ctx context.Context) error {
+	for i, tok := range []string{s.bot, s.reader} {
+		if i == 1 && tok == s.bot {
+			break
+		}
+
 		var auth struct {
 			OK     bool
 			TeamID string `json:"team_id"`
@@ -119,6 +126,9 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 	}
 	path := "conversations.history"
 	q.Set("oldest", strconv.FormatInt(max(int64(0), s.Since.Unix()), 10))
+	if scan != nil && scan.oldest != "" {
+		q.Set("oldest", scan.oldest)
+	}
 	if thread != "" {
 		path = "conversations.replies"
 		q.Set("ts", thread)

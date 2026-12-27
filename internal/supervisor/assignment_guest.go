@@ -248,6 +248,9 @@ func (w *assignedWorker) produce(ctx context.Context) error {
 		cmd.ExtraFiles = []*os.File{w.lock}
 	}
 	cmd.Env = runtimeEnvironment(a.Runtime)
+	if a.Runtime == "codex" {
+		sandboxCodex(cmd)
+	}
 	var result capped
 	cmd.Stdout = &result
 	var diagnostic capped

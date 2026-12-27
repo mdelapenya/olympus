@@ -66,6 +66,42 @@ matching marker, login, commit and verdict back from GitHub. Slack gets the
 link, revision and verdict. GitHub and Slack each have independent write
 intents. No provider supports a transaction spanning both services.
 
+## Direct mentions and handoffs
+
+Use the [engineer examples](roles/engineer.md) for a team channel. Enable
+this path only for a guest-backed supervisor that owns the Slack identity.
+Create a private mentions.json beside policy.json with mode 0600, for example
+
+    {"Since":"1790000000.000000","Senders":["U333"]}
+
+Since is an exclusive Slack timestamp at or after the policy start. Choose
+it deliberately to avoid reopening old work. The chief and mapped authors
+are already allowed. Senders adds trusted Slack IDs for conversation only.
+These extra IDs cannot authorize a formal review.
+
+Install an executable connect-inbox beside connect-provider. Use the same
+running-guest ID check and pinned SSH transport. It takes the guest name
+and runs the following inside that guest with its scoped Slack environment
+
+    olympus-agent automation inbox MEMBER CHANNEL
+
+The helper reuses the automation socket or restores one Slack-only receiver
+when stopped. It returns connection health and at most 500 recent references.
+Never run a competing interactive listener. The host checks once per minute
+after each cycle, also scanning top-level history from a saved watermark.
+Thread replies require a delivered reference. A disconnected reply in an
+old thread can be missed. Send new requests as channel roots.
+
+Each pass can release one new chat worker. This is separate from the PR
+run allowance. Only a verified single mention is eligible. The host claims a
+task before releasing the model and checks the message again before replying.
+The worker sees the root and up to eleven messages ending at the request.
+A question closes on reply. Handoffs and requests missing review evidence
+leave an owned Beads task for follow-up. The chat turn grants no code changes,
+merge, or deployment. Use status to inspect Listener, Mentions and Attempts.
+For rollback drain the host service, remove mentions.json and resume the
+service. Keep the delivery receiver and private journal intact.
+
 ## Busy Slack channels
 
 The durable sandbox receiver saves all eligible mention references in one
@@ -73,7 +109,7 @@ paginated recovery pass. A failed page or inbox write leaves its cursor
 unchanged. Live packets are still persisted before ACK. Interactive listening
 keeps its one-mention behavior. No message text enters the durable inbox.
 
-The host first identifies open, assigned PRs. With no actionable assignment
+In review-only mode without direct mentions the host first identifies open, assigned PRs. With no actionable assignment
 it reads no Slack history or replies. When the host sent the request, it
 already knows the thread timestamp from Slack. Worker release and publication
 recheck that thread and PR directly. Later heads and explicit discussion

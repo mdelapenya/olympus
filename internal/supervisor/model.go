@@ -102,6 +102,7 @@ type Snapshot struct {
 type Job struct {
 	discussion      string
 	plan            bool
+	mention         string
 	Parent, Depends string
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
@@ -111,18 +112,22 @@ type Job struct {
 }
 
 type Journal struct {
-	Plans              map[string]*PlanReview
-	Backlog            SlackBacklog
-	Issues             map[int]*Delivery
-	History            []RunRecord
-	Version            int
-	Policy             Policy
-	Receipts           map[string]Receipt
-	Jobs               map[int]*Job
-	Writes             map[string]string
-	Runs               int
-	LastScan, NextScan time.Time
-	Problem            string
+	Mentions                    map[string]*Mention
+	MentionBacklog              SlackBacklog
+	MentionThrough, MentionHigh string
+	Listener                    bool
+	Plans                       map[string]*PlanReview
+	Backlog                     SlackBacklog
+	Issues                      map[int]*Delivery
+	History                     []RunRecord
+	Version                     int
+	Policy                      Policy
+	Receipts                    map[string]Receipt
+	Jobs                        map[int]*Job
+	Writes                      map[string]string
+	Runs                        int
+	LastScan, NextScan          time.Time
+	Problem                     string
 }
 
 func key(parts ...any) string {

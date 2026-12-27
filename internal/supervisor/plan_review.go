@@ -280,7 +280,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 
 // Keep the reviewer singleton for the service lifetime, but share the
 // publication lock with a foreground author between scans.
-func (e *engine) lockedReviewCycle(ctx context.Context, s service) error {
+func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) error {
 	if e.paused() {
 		return nil
 	}
@@ -296,5 +296,9 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service) error {
 		}
 		defer lock.Close()
 	}
-	return e.reviewCycle(ctx, s)
+	err := e.mentions(ctx, s, dir)
+	if errors.Is(err, invalid) {
+		return err
+	}
+	return errors.Join(err, e.reviewCycle(ctx, s))
 }

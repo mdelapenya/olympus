@@ -50,7 +50,11 @@ func (b beads) claim(ctx context.Context, j Job) error {
 		return ownership
 	}
 	if len(rows) == 0 {
-		args := []string{"create", "--id", j.Bead, "Work " + j.Head, "--description", j.Execution}
+		title := "Work " + j.Head
+		if j.Head == "" && stamp.MatchString(j.Request) {
+			title = "Slack mention " + j.Request + " in thread " + j.Thread
+		}
+		args := []string{"create", "--id", j.Bead, title, "--description", j.Execution}
 		if j.Parent != "" {
 			args = append(args, "--deps", "parent-child:"+j.Parent)
 		}
