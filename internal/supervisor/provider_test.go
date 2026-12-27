@@ -64,7 +64,7 @@ func TestReconcilePages(t *testing.T) {
 				}
 			})}
 			svc := service{p, "github", "bot", "history", client}
-			snap, err := svc.scan(context.Background(), nil)
+			snap, err := svc.scan(context.Background(), &Journal{})
 			if fail != "" {
 				if err == nil {
 					t.Fatal(fail)
@@ -121,5 +121,135 @@ func TestReviewerHeader(t *testing.T) {
 		if got, err := svc.convert(pr); err != nil || got.Assigned != want {
 			t.Fatal(body, got, err)
 		}
+	}
+}
+
+func TestFocusUnderSlackBacklog(t *testing.T) {
+	p := policy()
+	current := Pull{Number: 1, Author: p.Author, Head: head, Base: base, Open: true, Assigned: true}
+	state := &Journal{Jobs: map[int]*Job{}}
+	history, replies := 0, 0
+	active := false
+	request := message{User: p.Sender, Ts: "584.1", Text: "to: reader <@U2> " + p.url(1) + " " + head}
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		var data any
+		switch req.URL.Path {
+		case "/graphql":
+			return response(`{"data":{"viewer":{"login":"reader"}}}`), nil
+		case "/api/auth.test":
+			return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
+		case "/repos/sample/service/pulls":
+			if !active {
+				return response("[]"), nil
+			}
+			return response(fmt.Sprintf(`[{"number":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}]`, head, base)), nil
+		case "/repos/sample/service/pulls/1":
+			return response(fmt.Sprintf(`{"number":1,"changed_files":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}`, head, base)), nil
+		case "/repos/sample/service/issues/1/comments":
+			return response("[]"), nil
+		case "/api/conversations.history":
+			history++
+			var messages []message
+			start := 1000 - (history-1)*100
+			for n := start; n > max(583, start-100); n-- {
+				m := message{Ts: fmt.Sprintf("%d.1", n), User: "U9", Text: "to: reader <@U2> " + p.url(1) + " " + head, Replies: 1}
+				if n == 584 {
+					m = request
+				}
+				messages = append(messages, m)
+			}
+			cursor := ""
+			if history < 5 {
+				cursor = fmt.Sprint(history)
+			}
+			data = map[string]any{"ok": true, "messages": messages, "response_metadata": map[string]string{"next_cursor": cursor}}
+		case "/api/conversations.replies":
+			if req.URL.Query().Get("ts") != request.Ts {
+				t.Fatal("unrelated thread fetched")
+			}
+			replies++
+			data = map[string]any{"ok": true, "messages": []message{request}}
+		default:
+			t.Fatal(req.URL.Path)
+		}
+		raw, _ := json.Marshal(data)
+		return response(string(raw)), nil
+	})}
+	svc := service{p, "github", "bot", "history", client}
+	if _, err := svc.scan(t.Context(), state); err != nil || history != 0 {
+		t.Fatal(err, history)
+	}
+	active = true
+	snap, err := svc.scan(t.Context(), state)
+	if err != nil || history != 5 || replies != 0 || len(snap.Requests) != 1 {
+		t.Fatal(err, history, replies, len(snap.Requests))
+	}
+	j := &Job{Pull: current, Thread: request.Ts, Phase: "running"}
+	for range 2 {
+		if verified, err := svc.confirm(t.Context(), j); err != nil || len(verified.Requests) != 1 {
+			t.Fatal(err)
+		}
+	}
+	j.Phase = "complete"
+	state.Jobs[1] = j
+	if _, err = svc.scan(t.Context(), state); err != nil || history != 5 || replies != 2 {
+		t.Fatal(err, history, replies)
+	}
+}
+
+func TestThreadRecoveryResumes(t *testing.T) {
+	p := policy()
+	history, replies := 0, 0
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "history") {
+			history++
+			var messages []message
+			for n := 10; n > 0; n-- {
+				messages = append(messages, message{Ts: fmt.Sprintf("%d.1", n), Replies: 1})
+			}
+			raw, _ := json.Marshal(map[string]any{"ok": true, "messages": messages})
+			return response(string(raw)), nil
+		}
+		replies++
+		if req.URL.Query().Get("ts") != fmt.Sprintf("%d.1", 11-replies) {
+			t.Fatal("replayed unrelated thread")
+		}
+		if replies == 6 {
+			return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"11.2","thread_ts":"5.1","user":"U1","text":"to: reader <@U2> <%s> %s"}]}`, p.url(1), head)), nil
+		}
+		return response(`{"ok":true,"messages":[]}`), nil
+	})}
+	svc := service{p, "github", "bot", "history", client}
+	snap := newSnapshot()
+	snap.Pulls[1] = setup().Pulls[1]
+	state := Journal{}
+	if err := svc.routeSlack(t.Context(), &state, snap); err != nil || replies != 4 || len(state.Backlog.Threads) != 6 {
+		t.Fatal(err, replies, state.Backlog)
+	}
+	raw, _ := json.Marshal(state)
+	var restored Journal
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.routeSlack(t.Context(), &restored, snap); err != nil || history != 2 || replies != 6 || len(snap.Requests) != 1 || restored.Backlog.pending() {
+		t.Fatal(err, history, replies, restored.Backlog)
+	}
+}
+
+func TestRecoverRequestThreadFromMarker(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	d := &Delivery{ID: "task", PR: 1, Head: head}
+	id := key(d.ID, "request")
+	e.Writes[id] = "posting"
+	client := &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/api/conversations.history" {
+			t.Fatal(req.URL.Path)
+		}
+		return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"10.1","user":"U9","text":"[olympus:%s]"},{"ts":"9.1","reply_count":417,"user":"U1","text":"to: reader <@U2> %s %s [olympus:%s]"}]}`, id, e.Policy.url(1), head, id)), nil
+	})}
+	c := coordinator{engine: e, api: service{e.Policy, "writer", "U1", "history", client}}
+	if err := c.notice(t.Context(), d, "request", ""); err != nil || d.Thread != "9.1" || e.Writes[id] != "sent" {
+		t.Fatal(err, d)
 	}
 }

@@ -105,20 +105,26 @@ func (c *coordinator) notice(ctx context.Context, d *Delivery, kind, body string
 	}
 	if c.Writes[id] != "" {
 		snap := Snapshot{Requests: map[string]Receipt{}, Posts: map[string]bool{}}
-		s := c.api
-		s.Bot = c.Policy.Sender
-		if err := s.messages(ctx, snap, ""); err != nil {
+		scan := messageScan{authorMarker: id}
+		if err := c.api.readMessages(ctx, snap, d.Thread, &scan); err != nil {
 			return err
 		}
-		if !snap.Posts[id] {
+		if scan.root == "" {
 			return uncertain
+		}
+		if kind == "request" {
+			d.Thread = scan.root
 		}
 	} else {
 		c.Writes[id] = "posting"
 		if err := c.save(); err != nil {
 			return err
 		}
-		if err := c.api.post(ctx, id, d.Thread, body); err != nil {
+		var root *string
+		if kind == "request" {
+			root = &d.Thread
+		}
+		if err := c.api.send(ctx, id, d.Thread, body, root); err != nil {
 			return err
 		}
 	}

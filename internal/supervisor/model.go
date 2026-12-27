@@ -76,6 +76,7 @@ type Job struct {
 }
 
 type Journal struct {
+	Backlog            SlackBacklog
 	Issues             map[int]*Delivery
 	History            []RunRecord
 	Version            int

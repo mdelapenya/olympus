@@ -65,6 +65,30 @@ matching marker, login, commit and verdict back from GitHub. Slack gets the
 link, revision and verdict. GitHub and Slack each have independent write
 intents. No provider supports a transaction spanning both services.
 
+## Busy Slack channels
+
+The durable sandbox receiver saves all eligible mention references in one
+paginated recovery pass. A failed page or inbox write leaves its cursor
+unchanged. Live packets are still persisted before ACK. Interactive listening
+keeps its one-mention behavior. No message text enters the durable inbox.
+
+The host first identifies open, assigned PRs. With no actionable assignment
+it reads no Slack history or replies. When the host sent the request, it
+already knows the thread timestamp from Slack. Worker release and publication
+recheck that thread and PR directly. Later heads and explicit discussion
+commands come from GitHub. Multiple matching requests coalesce into one
+review per generation.
+
+For external requests, the supervisor searches up to five history pages
+per pass, stops when all waiting heads match and checks up to four previously
+unknown threads per pass. It saves remaining thread timestamps and the
+history boundary in the journal. During catch-up it also checks the newest
+page for fresh top-level requests. Status reports PendingThreads and
+MoreHistory. A partial search cannot trigger a missing-request reminder.
+A match in an older thread may require multiple passes. Each selected
+thread can itself contain multiple pages. Rate limits and network failures
+still delay progress. The configured Since must cover the original root.
+
 ## Issue lifecycle
 
 Use the [synthetic policy](federation/example/supervision.json.example) in a

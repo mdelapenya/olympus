@@ -32,7 +32,8 @@ type fixture struct {
 	paused  bool
 }
 
-func (f *fixture) scan(context.Context, map[int]*Job) (Snapshot, error) {
+func (f *fixture) confirm(ctx context.Context, _ *Job) (Snapshot, error) { return f.scan(ctx, nil) }
+func (f *fixture) scan(context.Context, *Journal) (Snapshot, error) {
 	if f.failure == "scan" {
 		return Snapshot{}, unavailable
 	}

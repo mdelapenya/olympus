@@ -78,7 +78,16 @@ func (w *world) RoundTrip(req *http.Request) (*http.Response, error) {
 		out = map[string]any{"data": map[string]any{"viewer": map[string]string{"login": token}}}
 	case "/api/auth.test":
 		out = map[string]any{"ok": true, "team_id": "T1", "user_id": token}
+	case "/api/conversations.replies":
+		var messages []message
+		for _, m := range w.messages {
+			if m.Thread == req.URL.Query().Get("ts") || m.Ts == req.URL.Query().Get("ts") {
+				messages = append(messages, m)
+			}
+		}
+		out = map[string]any{"ok": true, "messages": messages}
 	case "/api/conversations.history":
+		w.t.Fatal("managed request should use its original thread")
 		out = map[string]any{"ok": true, "messages": w.messages}
 	case "/api/chat.postMessage":
 		ts := fmt.Sprintf("100.%d", len(w.messages)+1)

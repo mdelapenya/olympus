@@ -630,7 +630,53 @@ func TestReceiverRecoveryHealth(t *testing.T) {
 		return nil
 	}
 	code, _, diag := invoke(t, d, "5", "C1")
-	if code != 0 || strings.Join(calls, " ") != "true C1 904.1 904.1 U3 false" {
+	if code != 0 || strings.Join(calls, " ") != "C1 904.1 904.1 U3 true false" {
 		t.Fatalf("code=%d calls=%v diag=%s", code, calls, diag)
+	}
+}
+
+func TestDurableRecoveryDrainsPages(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		pages := 0
+		d := fixture(t, func(method string, r *http.Request) (*http.Response, error) {
+			if method != "conversations.history" {
+				return nil, nil
+			}
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+			}
+			pages++
+			if r.Form.Get("cursor") != []string{"", "second", "third"}[pages-1] {
+				t.Error("wrong cursor")
+			}
+			start := 417 - (pages-1)*200
+			messages := []map[string]string{}
+			for n := start; n > max(0, start-200); n-- {
+				messages = append(messages, map[string]string{"ts": fmt.Sprintf("%d.001", 500+n), "user": "U3", "text": "<@U1> pending"})
+			}
+			cursor := []string{"second", "third", ""}[pages-1]
+			data, _ := json.Marshal(map[string]any{"ok": true, "messages": messages, "response_metadata": map[string]string{"next_cursor": cursor}})
+			return jsonReply(200, string(data)), nil
+		})
+		seen := map[string]bool{}
+		d.Deliver = func(_, ts, _, _ string) error {
+			if fail && ts == "515.001" {
+				return errors.New("disk full")
+			}
+			seen[ts] = true
+			return nil
+		}
+		code, _, diag := invoke(t, d, "5", "C1")
+		saved, err := fileState(d.getenv("XDG_STATE_HOME")).Read("U1")
+		if err != nil || pages != 3 {
+			t.Fatal(err, pages, diag)
+		}
+		if fail {
+			if code != 1 || number(saved["C1"]) >= 501 {
+				t.Fatal(code, saved)
+			}
+		} else if code != 0 || len(seen) != 417 || saved["C1"] != "917.001" {
+			t.Fatal(code, len(seen), saved, diag)
+		}
 	}
 }

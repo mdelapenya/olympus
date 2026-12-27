@@ -109,7 +109,9 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			Issues                       map[int]*Delivery
 			Author                       string
 			AuthorPaused, ReviewerPaused bool
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused()})
+			PendingThreads               int
+			MoreHistory                  bool
+		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if err := cfg.ready(ctx); err != nil {

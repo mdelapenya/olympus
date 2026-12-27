@@ -19,7 +19,8 @@ import (
 )
 
 type provider interface {
-	scan(context.Context, map[int]*Job) (Snapshot, error)
+	scan(context.Context, *Journal) (Snapshot, error)
+	confirm(context.Context, *Job) (Snapshot, error)
 	post(context.Context, string, string, string) error
 	publish(context.Context, Job, result) error
 }
@@ -104,7 +105,18 @@ type message struct {
 var marker = regexp.MustCompile(`\[olympus:([0-9a-f]{24})\]$`)
 
 func (s service) messages(ctx context.Context, snap Snapshot, thread string) error {
+	return s.readMessages(ctx, snap, thread, nil)
+}
+
+func (s service) readMessages(ctx context.Context, snap Snapshot, thread string, scan *messageScan) error {
+	var backlog *SlackBacklog
+	if scan != nil {
+		backlog = scan.backlog
+	}
 	q := url.Values{"channel": {s.Channel}, "limit": {"100"}}
+	if backlog != nil && backlog.Latest != "" {
+		q.Set("latest", backlog.Latest)
+	}
 	path := "conversations.history"
 	q.Set("oldest", strconv.FormatInt(s.Since.Unix(), 10))
 	if thread != "" {
@@ -131,8 +143,12 @@ func (s service) messages(ctx context.Context, snap Snapshot, thread string) err
 				return unavailable
 			}
 			if thread == "" && m.Replies > 0 {
-				if err := s.messages(ctx, snap, m.Ts); err != nil {
-					return err
+				if backlog != nil {
+					backlog.Threads = append(backlog.Threads, m.Ts)
+				} else if scan == nil {
+					if err := s.messages(ctx, snap, m.Ts); err != nil {
+						return err
+					}
 				}
 			}
 			root := m.Thread
@@ -147,7 +163,12 @@ func (s service) messages(ctx context.Context, snap Snapshot, thread string) err
 					snap.Announcements[id] = true
 				}
 			}
-			if match := marker.FindStringSubmatch(m.Text); m.User == s.Bot && match != nil {
+			match := marker.FindStringSubmatch(m.Text)
+			if scan != nil && match != nil && scan.authorMarker == match[1] && m.User == s.Sender {
+				scan.root = root
+				return nil
+			}
+			if m.User == s.Bot && match != nil {
 				snap.Posts[match[1]] = true
 			}
 			seconds, _ := strconv.ParseInt(strings.Split(m.Ts, ".")[0], 10, 64)
@@ -158,10 +179,23 @@ func (s service) messages(ctx context.Context, snap Snapshot, thread string) err
 				snap.Requests[r.ID] = r
 			}
 		}
+		if scan != nil && (scan.recent || scan.satisfied != nil && scan.satisfied()) {
+			return nil
+		}
 		if data.Meta.Cursor == "" {
+			if backlog != nil {
+				backlog.Latest = ""
+			}
 			if data.More {
 				return unavailable
 			}
+			return nil
+		}
+		if backlog != nil && page == 4 {
+			if len(data.Messages) == 0 {
+				return unavailable
+			}
+			backlog.Latest = data.Messages[len(data.Messages)-1].Ts
 			return nil
 		}
 		q.Set("cursor", data.Meta.Cursor)
@@ -237,14 +271,16 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	}
 	return unavailable
 }
-func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) {
-	snap := Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}
+func newSnapshot() Snapshot {
+	return Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}
+}
+func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
+	jobs := state.Jobs
+	snap := newSnapshot()
 	if err := s.identity(ctx); err != nil {
 		return snap, err
 	}
-	if err := s.messages(ctx, snap, ""); err != nil {
-		return snap, err
-	}
+
 	for page := 1; ; page++ {
 		var prs []remotePR
 		if page > 100 {
@@ -262,6 +298,9 @@ func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) 
 				return snap, err
 			}
 			if p.Author == s.Author && p.Assigned {
+				if s.Lifecycle.Enabled && state.delivery(p.Number) == nil {
+					continue
+				}
 				if jobs[p.Number] == nil {
 					var details remotePR
 					if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(p.Number), nil, &details); err != nil {
@@ -284,34 +323,56 @@ func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) 
 		if j.Phase == "retired" {
 			continue
 		}
-		var pr remotePR
-		if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr); err != nil {
+		if err := s.detail(ctx, n, snap); err != nil {
 			return snap, err
 		}
-		p, err := s.convert(pr)
-		if err != nil || p.Number != n || pr.ChangedFiles == nil {
-			return snap, unavailable
-		}
-		if p.Open && p.Assigned && p.Author == s.Author {
-			reply, err := s.discussion(ctx, n, p.Head)
-			if err != nil {
-				return snap, err
-			}
-			if reply.ID > 0 {
-				p.ReplyID = reply.ID
-				p.ReplyKey = key(reply.Body)
-			}
-		}
-		snap.Pulls[n] = p
+		p := snap.Pulls[n]
 		if j.Phase == "publishing" {
-			if err = s.reviews(ctx, p, snap); err != nil {
+			if err := s.reviews(ctx, p, snap); err != nil {
 				return snap, err
 			}
 		}
 	}
+	if err := s.routeSlack(ctx, state, snap); err != nil {
+		return snap, err
+	}
+	for id, r := range snap.Requests {
+		p := snap.Pulls[r.PR]
+		if !p.Open || !p.Assigned || p.Author != s.Author || p.Head != r.Head {
+			delete(snap.Requests, id)
+		}
+	}
 	return snap, nil
 }
+
+func (s service) detail(ctx context.Context, n int, snap Snapshot) error {
+	var pr remotePR
+	if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr); err != nil {
+		return err
+	}
+	p, err := s.convert(pr)
+	if err != nil || p.Number != n || pr.ChangedFiles == nil {
+		return unavailable
+	}
+	if p.Open && p.Assigned && p.Author == s.Author {
+		reply, err := s.discussion(ctx, n, p.Head)
+		if err != nil {
+			return err
+		}
+		if reply.ID > 0 {
+			p.ReplyID = reply.ID
+			p.ReplyKey = key(reply.Body)
+		}
+	}
+	snap.Pulls[n] = p
+
+	return nil
+}
+
 func (s service) post(ctx context.Context, id, thread, text string) error {
+	return s.send(ctx, id, thread, text, nil)
+}
+func (s service) send(ctx context.Context, id, thread, text string, root *string) error {
 	in := map[string]string{"channel": s.Channel, "text": text + " [olympus:" + id + "]"}
 	if thread != "" {
 		in["thread_ts"] = thread
@@ -325,6 +386,9 @@ func (s service) post(ctx context.Context, id, thread, text string) error {
 	}
 	if !resp.OK || resp.Channel != s.Channel || !stamp.MatchString(resp.Ts) {
 		return unavailable
+	}
+	if root != nil {
+		*root = resp.Ts
 	}
 	return nil
 }

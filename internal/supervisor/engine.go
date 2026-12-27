@@ -48,7 +48,7 @@ func (e *engine) cycle(ctx context.Context) error {
 	if e.paused() {
 		return nil
 	}
-	s, err := e.source.scan(ctx, e.Jobs)
+	s, err := e.source.scan(ctx, e.Journal)
 	if err != nil {
 		return err
 	}
@@ -202,6 +202,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			}
 		}
 		if j.Thread == "" {
+			if e.Backlog.pending() {
+				return nil
+			}
 			if !now.Before(j.Escalate) {
 				return e.notify(ctx, s, j, "escalate", fmt.Sprintf("<@%s> Resolve missing review request %s %s", cfg.Chief, cfg.url(p.Number), p.Head))
 			}
@@ -250,7 +253,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	work, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
 	check := func() (Snapshot, error) {
-		snap, err := e.source.scan(work, e.Jobs)
+		snap, err := e.source.confirm(work, j)
 		if err != nil {
 			return snap, err
 		}
