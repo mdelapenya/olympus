@@ -14,7 +14,8 @@ private atomically replaced JSON, separate from the Beads graph. Write the
 receipt before creating a deterministic bead. A retry can recover a bead created
 before a crash by ID. An ambiguous outbound request requires positive read-back
 before progress. Never replay a possibly successful write just because a read
-came back empty. Only the host publishes. Workers receive no publication token.
+came back empty. In review and lifecycle mode the host publishes. In directed mode the
+trusted guest broker publishes. Keep publication credentials out of model input.
 An interrupted worker cannot be replaced on heartbeat expiry alone.
 
 ## Store decision
@@ -310,3 +311,74 @@ and local Git. A live, budgeted trial with real providers and each runtime
 in both roles remains outstanding. Record the trigger, claim, execution,
 thread, requested change, corrected SHA, approval, merge and cleanup before
 expanding beyond a disposable repository.
+
+## Dispatch an addressed author request without a listener
+
+Use this opt-in path for one new Markdown file under an existing `docs/`
+directory. The host can run it while the interactive session is closed.
+It does not poll for new assignments or start a Slack receiver. It ends
+after requesting review of a draft. Keep automatic merge disabled.
+
+1. Prepare a dedicated private directory and server-mode `tasks` store as
+   above. Copy [the sample grant](federation/example/assignment.json.example)
+   to `assignment.json`. Replace all sample values. Pin the Slack sender,
+   author mention, workspace, channel and top-level timestamp. The message
+   must contain `to: builder <@U222> https://github.com/sample/service/issues/42`
+   with the real values. Pin the open issue creator by login and numeric ID,
+   the current base SHA and the source paths approved for model context.
+   Review the candidate roster. The author chooses one of those engineers.
+2. Install a private executable `connect-author` in that directory. It takes
+   the guest name as its only argument. Check the immutable sandbox ID and
+   running state again in the bridge. Use a pinned, noninteractive transport
+   without a TTY to run `olympus-agent assignment-worker`. Forward stdin
+   and stdout unchanged. Keep stderr private. Never boot a stopped guest.
+3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, Git
+   authentication and the correct local commit identity. Require read access
+   to the issue and Slack thread, branch and draft PR creation, and posting
+   in the specified channel. Set `OLYMPUS_CHECK` to an absolute, trusted
+   executable outside the repository. It must validate a clean export
+   without Git metadata. Protect the model account from unrelated secrets,
+   network access and publication credentials, including files in its home.
+   Verify the CLI login and enforce an operator budget before dispatch.
+   The worker limits generation to 240 seconds. Claude also has a USD 1
+   per-attempt limit. Codex requires an external spending limit.
+4. Run the following with an absolute directory path. Inspect reads live
+   sources without claiming or calling a model. Independently compare the
+   original message, issue, revision and grant before copying the returned
+   `Digest` into the grant. Never automatically approve an inspection.
+
+```sh
+olympus team supervise inspect "$private"
+# After operator approval and pinning the digest
+olympus team supervise dispatch "$private"
+jq .State "$private/dispatch.json"
+```
+
+Dispatch validates the digest again, claims the bead and checks the guest
+login. Acceptance means the broker started a worker. It does not prove a
+model reply. The broker reads back that receipt before releasing model
+input. Only the approved document may change. After checking the tree,
+the broker creates a new branch, verifies the draft and sends a single
+addressed request with the commit SHA. Confirm the returned `Acceptance`,
+`PR`, `Reviewer` and `Request` against the providers.
+
+Use `pause-author` or `drain` to stop new phases. Resume with
+`resume-author` or `resume` and repeat dispatch with the unchanged grant.
+Keep the guest directory `~/.local/state/olympus/assignments/<ID>` intact.
+A saved answer can be checked again without inference. Ambiguous writes
+require positive read-back. Never delete intent files to force a retry.
+
+After an interrupted release, first verify the old process has exited,
+there is no result, the same operator still owns the claim, and the budget
+covers another attempt. Only then create a private `retry.json` containing
+
+```json
+{"Execution":"<ID>","RetryAfter":"released","PreviousProcessExited":true,"NoResult":true,"BudgetApproved":true}
+```
+
+Use the exact previous release filename from the guest. The initial intent
+is `released`. A new intent is derived from the prior one and execution ID.
+Reusing the same decision cannot trigger another inference. Remove the
+decision after use. Every further attempt requires fresh verification and
+budget approval. A changed issue, base, grant or ownership requires operator
+reconciliation.

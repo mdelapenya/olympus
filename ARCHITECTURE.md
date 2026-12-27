@@ -1,0 +1,109 @@
+# Olympus architecture
+
+[Requirements](REQUIREMENTS.md) defines what counts as completion.
+[Enrollment](ENROLLMENT.md) covers provisioning and [Supervision](SUPERVISION.md)
+covers the operator commands. The core is Go. Each team supplies its own
+roster and policy outside the factory repository.
+
+## Components and trust boundaries
+
+```mermaid
+flowchart LR
+  S[Slack] -->|Socket Mode| R[Single guest receiver]
+  R --> I[Private inbox and cursor]
+  G[GitHub] -->|PR discovery| W[Team watcher]
+  W --> I
+  S -->|History or exact thread| H[Host supervisor]
+  G -->|Issue, PR and evidence| H
+  T[Reviewed roster and operator grant] --> H
+  H <--> J[Private journal]
+  H <--> D[Beads and Dolt server]
+  H -->|Pinned bridge| B[Guest broker]
+  B -->|Bounded input| M[Headless model]
+  M -->|Proposed result| B
+  B --> C[Isolated checker]
+  H -->|Sanitized report| O[Observatory]
+  H -->|Verified effects| G
+  H -->|Status| S
+  B -->|Directed author mode only| G
+  B -->|Directed author mode only| S
+```
+
+The graph shows logical data flow. In directed mode the guest broker makes
+the authenticated provider calls on behalf of the host. A managed SSH
+connection can use the existing sandbox bindings without exporting a token.
+The host owns the grant, lease and transition decisions. The broker owns
+only the explicitly requested execution and its authorized effects. The
+model has no GitHub or Slack publishing tools. An operator must isolate the
+runtime home, tools, network and credentials from untrusted content.
+
+| Boundary | Code | Durable state |
+| --- | --- | --- |
+| Enrollment and CLI | `cmd/olympus`, `cmd/olympus-agent`, `internal/factory` | Team registry and pinned sandbox identity |
+| Delivery | `internal/automation`, `internal/slacklisten`, `internal/teamwatch` | Message references, cursors and replaceable GitHub snapshot |
+| Reconciliation | `internal/supervisor/engine.go`, `routing.go`, `provider.go` | Receipts, thread references, jobs, deadlines and write intents |
+| Issue processing | `lifecycle.go`, `forge.go`, `change.go`, `worker.go` | Issue and round IDs, checked trees, review and merge evidence |
+| Directed author | `dispatch.go`, `assignment_guest.go` | One approved assignment, host progress and guest checkpoints |
+| Ownership | `store.go`, `internal/privatejson` | Beads graph, lease, revision and atomic JSON checkpoints |
+| Monitoring | `report.go`, `observatory` | Allowlisted summary only, never raw model output |
+
+## When a listener is absent
+
+A delivery cursor cannot wake a model. A host operator or service manager
+can dispatch a specific pending author request by its channel and timestamp.
+The broker reads the original Slack thread directly and verifies the actor,
+destination and issue URL. It reads the live GitHub issue, requester,
+base revision and viewer. The operator pins the content digest after
+inspection. No channel scan, active chat, extra socket or second cursor is
+needed. The command does not continuously discover new grants.
+
+```mermaid
+sequenceDiagram
+  participant H as Host
+  participant D as Beads
+  participant B as Enrolled broker
+  participant S as Slack
+  participant M as Model
+  participant G as GitHub
+  H->>B: Inspect the approved reference
+  B->>S: Read the original request
+  B->>G: Check viewer, issue and base
+  B-->>H: Bound digest
+  H->>D: Claim the execution
+  H->>B: Start on verified base
+  B->>M: Start with stdin held
+  B->>S: Acknowledge and read back as the author
+  B->>M: Release scoped context once
+  M-->>B: Proposal and reviewer choice
+  B-->>H: Checked commit and reviewer
+  H->>D: Verify lease before each effect
+  H->>B: Publish branch and open draft
+  B->>G: Check remote head and PR marker
+  H->>B: Request independent review
+  B->>S: Post and verify exact-head request
+  B-->>H: Evidence references
+  H->>D: Close author handoff task
+```
+
+The selected reviewer must be in the operator-approved roster and distinct
+from the author. A review request is only a handoff. The next owner must
+still confirm coverage and review the exact head. The existing managed
+lifecycle uses an operator-selected pair and its own journal. It does not
+automatically take over a directed pilot PR or merge it.
+
+## Failure model
+
+The host journal and Beads serve different purposes. A receipt says what
+arrived. A claim says who owns the task. An acceptance says which process
+started. A verified remote marker says which effect took place. There is
+no distributed transaction across them. Kernel locks exclude local writers,
+and the bridge must independently verify its destination. A stopped guest
+or incorrect identity blocks dispatch. Pausing gates new transitions.
+An in-flight external effect can finish and must be reconciled.
+
+A lost reply after a completed phase can be recovered from the guest
+checkpoint. Compare the execution, grant and prior phase before accepting
+it. Ambiguous writes require provider read-back. A process that may still
+be running cannot be replaced from its heartbeat alone. Preserve the
+private guest checkout and any result until the operator verifies recovery.
+Never publish raw diagnostic logs or grant files in a public issue.

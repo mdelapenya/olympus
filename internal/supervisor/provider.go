@@ -118,7 +118,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 		q.Set("latest", backlog.Latest)
 	}
 	path := "conversations.history"
-	q.Set("oldest", strconv.FormatInt(s.Since.Unix(), 10))
+	q.Set("oldest", strconv.FormatInt(max(int64(0), s.Since.Unix()), 10))
 	if thread != "" {
 		path = "conversations.replies"
 		q.Set("ts", thread)
@@ -166,6 +166,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			match := marker.FindStringSubmatch(m.Text)
 			if scan != nil && match != nil && scan.authorMarker == match[1] && m.User == s.Sender {
 				scan.root = root
+				scan.timestamp = m.Ts
 				return nil
 			}
 			if m.User == s.Bot && match != nil {

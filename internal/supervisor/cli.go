@@ -18,7 +18,7 @@ import (
 
 func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 	if len(args) != 2 || !filepath.IsAbs(args[1]) {
-		fmt.Fprintln(diag, "usage: olympus team supervise start|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain /absolute/private/directory")
+		fmt.Fprintln(diag, "usage: olympus team supervise start|inspect|dispatch|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain /absolute/private/directory")
 		return 2
 	}
 	if err := command(ctx, args[0], args[1], out); err != nil {
@@ -59,6 +59,8 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			return invalid
 		}
 		return nil
+	case "inspect", "dispatch":
+		return dispatch(ctx, dir, out, op == "inspect")
 	case "verify", "status", "tasks", "logs", "start":
 	default:
 		return invalid

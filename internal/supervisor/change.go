@@ -25,6 +25,10 @@ func authorReady() error {
 }
 
 func checkedChange(ctx context.Context, dir, head string) (result, error) {
+	return checkedTree(ctx, dir, head, head)
+}
+
+func checkedTree(ctx context.Context, dir, head, expected string) (result, error) {
 	git := func(args ...string) (string, error) {
 		cmd := process(ctx, "git", args...)
 		cmd.Dir = dir
@@ -35,7 +39,7 @@ func checkedChange(ctx context.Context, dir, head string) (result, error) {
 		}
 		return string(data.Bytes()), nil
 	}
-	if current, err := git("rev-parse", "HEAD"); err != nil || strings.TrimSpace(current) != head {
+	if current, err := git("rev-parse", "HEAD"); err != nil || strings.TrimSpace(current) != expected {
 		return result{}, failed
 	}
 	if _, err := git("add", "-A", "--", "."); err != nil {

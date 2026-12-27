@@ -26,6 +26,7 @@ gets a floating island in your own Observatory.
 
 | Path | Purpose |
 | --- | --- |
+| [REQUIREMENTS.md](REQUIREMENTS.md) and [ARCHITECTURE.md](ARCHITECTURE.md) | Operating modes, acceptance criteria, components and trust boundaries |
 | [github/](github/) | Host-only GitHub App token provider and sandbox identity probe |
 | [slack/](slack/) | Post explicit status or handoff messages as a Slack bot |
 | [kits/](kits/) | Docker Sandboxes mixins for team instructions and Slack Socket Mode |

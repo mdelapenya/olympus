@@ -13,11 +13,11 @@ type SlackBacklog struct {
 }
 
 type messageScan struct {
-	backlog      *SlackBacklog
-	recent       bool
-	satisfied    func() bool
-	authorMarker string
-	root         string
+	backlog         *SlackBacklog
+	recent          bool
+	satisfied       func() bool
+	authorMarker    string
+	root, timestamp string
 }
 
 func (b SlackBacklog) pending() bool { return b.Latest != "" || len(b.Threads) > 0 }
