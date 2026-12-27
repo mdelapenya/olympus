@@ -48,3 +48,12 @@ The listener tracks deliveries in
 
 With `SLACK_LISTENER_WAKE_ONLY=1`, the listener reports `wake` for one live
 mention and skips history and cursor state.
+
+## Review delivery
+
+For Slack-first teams, route the original mention reference to the assigned
+reviewer session. Only that session can accept after checking its GitHub watch.
+A dispatcher receiving the envelope cannot accept on its behalf. On restart
+recover the original thread, including acknowledged replies. Follow the
+[handoff contract](../../scripts/pr-watch.md#slack-first-handoffs) and
+escalate a broken route. Idle timeouts rearm without invoking a model.

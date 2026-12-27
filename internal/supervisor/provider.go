@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mdelapenya/olympus/internal/slackwire"
+	"github.com/mdelapenya/olympus/internal/teamwatch"
 )
 
 type provider interface {
@@ -135,6 +137,11 @@ func (s service) messages(ctx context.Context, snap Snapshot, thread string) err
 			if thread != "" && root != thread {
 				return unavailable
 			}
+			if snap.Announcements != nil && (m.User == s.Bot || m.User == s.Sender) {
+				if id := s.announcement(root, m.Text); id != "" {
+					snap.Announcements[id] = true
+				}
+			}
 			if match := marker.FindStringSubmatch(m.Text); m.User == s.Bot && match != nil {
 				snap.Posts[match[1]] = true
 			}
@@ -157,11 +164,37 @@ func (s service) messages(ctx context.Context, snap Snapshot, thread string) err
 	return unavailable
 }
 
+// An announcement supplies evidence only inside the covered thread. It
+// never authorizes the first review or transfers ownership.
+func (s service) announcement(thread, text string) string {
+	var ref, revision string
+	for _, field := range strings.Fields(text) {
+		field = strings.Trim(field, "<>")
+		if strings.HasPrefix(field, "https://github.com/") {
+			if ref != "" {
+				return ""
+			}
+			ref = field
+		}
+		if sha.MatchString(field) {
+			if revision != "" {
+				return ""
+			}
+			revision = field
+		}
+	}
+	if revision == "" || ref == "" {
+		return ""
+	}
+	return key(thread, ref, revision)
+}
+
 type remotePR struct {
-	Number      int
-	Body, State string
-	User        struct{ Login string }
-	Head, Base  struct{ SHA string }
+	Number       int
+	Body, State  string
+	User         struct{ Login string }
+	Head, Base   struct{ SHA string }
+	ChangedFiles *int `json:"changed_files"`
 }
 
 func (s service) convert(pr remotePR) (Pull, error) {
@@ -169,16 +202,8 @@ func (s service) convert(pr remotePR) (Pull, error) {
 		return Pull{}, unavailable
 	}
 	p := Pull{Number: pr.Number, Head: pr.Head.SHA, Base: pr.Base.SHA, Author: pr.User.Login, Open: pr.State == "open"}
-	for _, line := range strings.Split(pr.Body, "\n") {
-		if v, ok := strings.CutPrefix(line, "Reviewers:"); ok {
-			for _, who := range strings.Split(v, ",") {
-				if strings.TrimSpace(who) == "@"+s.Reviewer {
-					p.Assigned = true
-				}
-			}
-			break
-		}
-	}
+	p.Empty = pr.ChangedFiles != nil && *pr.ChangedFiles == 0
+	p.Assigned = slices.Contains(teamwatch.Reviewers(pr.Body), strings.TrimSuffix(strings.ToLower(s.Reviewer), "[bot]"))
 	return p, nil
 }
 func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
@@ -208,7 +233,7 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	return unavailable
 }
 func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) {
-	snap := Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}}
+	snap := Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}
 	if err := s.identity(ctx); err != nil {
 		return snap, err
 	}
@@ -232,6 +257,17 @@ func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) 
 				return snap, err
 			}
 			if p.Author == s.Author && p.Assigned {
+				if jobs[p.Number] == nil {
+					var details remotePR
+					if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(p.Number), nil, &details); err != nil {
+						return snap, err
+					}
+					current, err := s.convert(details)
+					if err != nil || current.Number != p.Number || details.ChangedFiles == nil {
+						return snap, unavailable
+					}
+					p = current
+				}
 				snap.Pulls[p.Number] = p
 			}
 		}
@@ -248,7 +284,7 @@ func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) 
 			return snap, err
 		}
 		p, err := s.convert(pr)
-		if err != nil || p.Number != n {
+		if err != nil || p.Number != n || pr.ChangedFiles == nil {
 			return snap, unavailable
 		}
 		snap.Pulls[n] = p

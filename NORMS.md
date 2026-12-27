@@ -66,6 +66,33 @@ act. Keep one receiving session per identity and scope. Acknowledge actual
 handling after confirming effects. When handing off, give the next owner
 the authoritative link, exact revision, current state, and remaining work.
 
+### Slack-first teams
+
+The team chooses its coordination channel, roster and escalation owner.
+When someone needs to act, address them there with the action, deadline
+and evidence link. Use `expects: reply` for action and `expects: ack` for
+receipt. Keep feature updates in the feature channel.
+
+- The PR header assigns the reviewer. On the first nonempty head, including
+  a draft, the author sends one request per reviewer in the team channel.
+  Include `to: <handle>`, the literal `<@BOT_USER_ID>`, canonical PR URL,
+  full SHA and pending checks. Keep the original thread for every round.
+- Only the designated reviewer session accepts. First verify the sender,
+  assignment, live head and both delivery routes. Reply in the thread with
+  the observed SHA and active watch. A socket ACK, dispatcher receipt or
+  another session using the same bot leaves acceptance outstanding.
+- Once coverage is confirmed, send fixes and new heads through GitHub.
+  Keep questions, findings, challenges, votes, fixes, evidence and verdicts
+  on the PR. Slack carries the review link, SHA, status and next action.
+  The reviewer owns the notice until the author acknowledges it.
+- Reconcile both services after interruption. Recover an existing request
+  even if acknowledged. If coverage fails, contact the owner and coordinator
+  immediately and restore the route before starting a replacement. A failed
+  read leaves the outcome unknown. Report a GitHub outage in the channel
+  and finish the review on GitHub when access returns.
+
+See [review routing](scripts/pr-watch.md#slack-first-handoffs) for recovery.
+
 ## 8. Git and delivery
 
 - Use one dedicated worktree per branch or review. Verify the remote and

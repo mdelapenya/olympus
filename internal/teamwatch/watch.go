@@ -234,6 +234,22 @@ func (w *watcher) discover(ctx context.Context) discovery {
 	return d
 }
 
+// Reviewers returns normalized App slugs from the first reviewer header.
+// Keep discovery and supervised routing on the same three-line contract.
+func Reviewers(body string) []string {
+	lines := strings.SplitN(body, "\n", 4)
+	for _, line := range lines[:min(3, len(lines))] {
+		if reviewerHeader.MatchString(line) {
+			var names []string
+			for _, mention := range mentionPattern.FindAllString(line, -1) {
+				names = append(names, strings.ToLower(mention[1:]))
+			}
+			return names
+		}
+	}
+	return nil
+}
+
 func (w *watcher) parsePulls(pulls map[string]map[string]bool, repo, output string) bool {
 	found := make(map[string]map[string]bool)
 	for _, line := range strings.Split(output, "\n") {
@@ -254,14 +270,8 @@ func (w *watcher) parsePulls(pulls map[string]map[string]bool, repo, output stri
 		}
 		owners := make(map[string]bool)
 		owners[w.byLogin[strings.TrimSuffix(strings.ToLower(*login), "[bot]")]] = true
-		lines := strings.SplitN(body, "\n", 4)
-		for _, line := range lines[:min(3, len(lines))] {
-			if reviewerHeader.MatchString(line) {
-				for _, mention := range mentionPattern.FindAllString(line, -1) {
-					owners[w.byLogin[strings.ToLower(mention[1:])]] = true
-				}
-				break
-			}
+		for _, reviewer := range Reviewers(body) {
+			owners[w.byLogin[reviewer]] = true
 		}
 		found[repo+"#"+strconv.FormatInt(int64(number), 10)] = owners
 	}

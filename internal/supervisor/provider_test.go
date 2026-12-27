@@ -54,6 +54,8 @@ func TestReconcilePages(t *testing.T) {
 						return response(`{"ok":true,"messages":[],"response_metadata":{"next_cursor":"later"}}`), nil
 					}
 					return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"11.2","thread_ts":"10.1","user":"U1","text":"to: reader <@U2> <%s> %s"}]}`, p.url(1), head)), nil
+				case "/repos/sample/service/pulls/1":
+					return response(fmt.Sprintf(`{"number":1,"changed_files":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}`, head, base)), nil
 				case "/repos/sample/service/pulls":
 					return response(fmt.Sprintf(`[{"number":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}]`, head, base)), nil
 				default:
@@ -96,5 +98,28 @@ func TestReviewEvidence(t *testing.T) {
 	snap := Snapshot{Reviews: map[string]Review{}}
 	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[id].Head != head {
 		t.Fatal(err, snap)
+	}
+}
+
+func TestReviewerHeader(t *testing.T) {
+	svc := service{Policy: policy()}
+	svc.Reviewer = "reader[bot]"
+	var pr remotePR
+	pr.Number = 1
+	pr.State = "open"
+	pr.User.Login = "writer"
+	pr.Head.SHA = head
+	pr.Base.SHA = base
+	for body, want := range map[string]bool{
+		"Channel: team\r\nIssue: #1\r\nReviewers: @other, @Reader": true,
+		"Revisoras: @reader":                                    true,
+		"Reviewers: @reader-other":                              false,
+		"Reviewers: @other\nReviewers: @reader":                 false,
+		"Channel: team\nIssue: #1\nSummary\nReviewers: @reader": false,
+	} {
+		pr.Body = body
+		if got, err := svc.convert(pr); err != nil || got.Assigned != want {
+			t.Fatal(body, got, err)
+		}
 	}
 }

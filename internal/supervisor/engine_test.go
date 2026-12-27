@@ -109,8 +109,8 @@ func (f *fixture) restart() *engine {
 }
 func setup() *fixture {
 	p := policy()
-	f := &fixture{now: time.Date(2026, 1, 9, 16, 30, 0, 0, time.UTC), Snapshot: Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}}}
-	f.Pulls[1] = Pull{1, head, base, p.Author, true, true}
+	f := &fixture{now: time.Date(2026, 1, 9, 16, 30, 0, 0, time.UTC), Snapshot: Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}}
+	f.Pulls[1] = Pull{Number: 1, Head: head, Base: base, Author: p.Author, Open: true, Assigned: true}
 	r, ok := p.request("U1", "10.1", "9.1", "to: reader <@U2> <"+p.url(1)+"> "+head, f.now)
 	if !ok {
 		panic("fixture")
@@ -330,6 +330,41 @@ func TestStoppedGuest(t *testing.T) {
 		}
 		if status == "running" && (err != nil || len(f.Reviews) != 1) {
 			t.Fatal(err, f.events)
+		}
+	}
+}
+
+func TestReviewableDraftAndThreadEvidence(t *testing.T) {
+	for _, match := range []bool{false, true} {
+		f := setup()
+		p := f.Pulls[1]
+		p.Empty = true
+		f.Pulls[1] = p
+		if len(f.tick(t).Jobs) != 0 || len(f.events) != 0 {
+			t.Fatal("empty draft started review clock")
+		}
+		p.Empty = false
+		f.Pulls[1] = p
+		f.tick(t)
+		first := f.tick(t).Jobs[1]
+		f.now = f.now.Add(time.Hour)
+		p.Head = strings.Repeat("c", 40)
+		f.Pulls[1] = p
+		f.Requests = nil
+		revision := first.Head
+		if match {
+			revision = p.Head
+		}
+		svc := service{Policy: policy()}
+		f.Announcements[svc.announcement(first.Thread, "<"+svc.url(1)+"> "+revision)] = true
+		f.Announcements[svc.announcement("other", svc.url(1)+" "+p.Head)] = true
+		j := f.tick(t).Jobs[1]
+		want := 3
+		if match {
+			want = 2
+		}
+		if j.Thread != first.Thread || !j.Deadline.After(first.Deadline) || len(f.Posts) != want {
+			t.Fatal(j, f.events)
 		}
 	}
 }

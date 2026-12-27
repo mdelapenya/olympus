@@ -39,7 +39,7 @@ GitHub discovery looks for a `Reviewers: @reader` line in the open PR body
 and checks its author. The configured author must also post a message like
 
 ```text
-to: reader <@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+to: reader <@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration
 ```
 
 Use one PR, SHA and destination per message. Either service can deliver first.
@@ -48,10 +48,11 @@ thread root of interest. Both roots and replies are paginated and re-read,
 so the sandbox's existing receiver remains the only Socket Mode client.
 Use a dedicated low-volume channel. A partial read, expired token, rate limit
 or malformed response cannot authorize work. The initial deadline starts at
-first observation. Business hours run Monday through Friday from 09:00 to
+first observation of a nonempty head. A changed head restarts the clock. Business hours run Monday through Friday from 09:00 to
 17:00 in the configured time zone. Missing requests produce a reminder to
 the sender and an escalation to the chief. A new reviewable head after
-acceptance reuses the thread. Closure or removal retires the assignment.
+acceptance reuses the thread. When the current SHA and PR link are missing,
+the reviewer posts an unmentioned status reply. Closure or removal retires the assignment.
 
 The host journals the request, claims its bead and starts the guest process.
 The guest fetches the exact objects and checks out the head in a temporary

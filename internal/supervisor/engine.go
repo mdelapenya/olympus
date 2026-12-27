@@ -109,7 +109,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		if err := e.store.close(ctx, *j, j.Link); err != nil {
 			return err
 		}
-		if err := e.notify(ctx, s, j, "verdict", j.Link+" "+j.Head+" "+j.Verdict); err != nil {
+		if err := e.notify(ctx, s, j, "verdict", "<@"+cfg.Sender+"> "+j.Link+" "+j.Head+" "+j.Verdict); err != nil {
 			return err
 		}
 		j.Phase = "complete"
@@ -155,6 +155,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		j.Phase = "retired"
 		return e.save()
 	}
+	if p.Empty {
+		return nil
+	}
 	if j == nil || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
 		next := &Job{Pull: p, Generation: 1, Phase: "waiting", Deadline: business(now, cfg.ReminderHours, cfg.Zone), Escalate: now.Add(time.Duration(cfg.EscalationHours) * time.Hour)}
 		if j != nil {
@@ -192,6 +195,15 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 				return e.notify(ctx, s, j, "reminder", fmt.Sprintf("<@%s> Send review request %s %s", cfg.Sender, cfg.url(p.Number), p.Head))
 			}
 			return nil
+		}
+	}
+	if !now.Before(j.Escalate) {
+		if err := e.notify(ctx, s, j, "escalate", fmt.Sprintf("<@%s> Resolve overdue review %s %s", cfg.Chief, cfg.url(p.Number), p.Head)); err != nil {
+			return err
+		}
+	} else if !now.Before(j.Deadline) {
+		if err := e.notify(ctx, s, j, "review-due", fmt.Sprintf("<@%s> Review overdue %s %s", cfg.Bot, cfg.url(p.Number), p.Head)); err != nil {
+			return err
 		}
 	}
 	if e.Runs >= cfg.MaxRuns || j.Attempts >= 3 {
@@ -238,8 +250,14 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		if err != nil {
 			return err
 		}
-		if err = e.notify(work, snap, j, "accept", "Accepted, watching "+cfg.url(p.Number)+" "+p.Head); err != nil {
-			return err
+		notice := "Accepted, watching " + cfg.url(p.Number) + " " + p.Head
+		if j.Inherited {
+			notice = "to: " + cfg.Handle + " kind: status expects: none " + cfg.url(p.Number) + " " + p.Head
+		}
+		if !j.Inherited || !snap.Announcements[key(j.Thread, cfg.url(p.Number), p.Head)] {
+			if err = e.notify(work, snap, j, "accept", notice); err != nil {
+				return err
+			}
 		}
 		if e.paused() {
 			return changed

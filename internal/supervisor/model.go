@@ -48,17 +48,18 @@ type Receipt struct {
 }
 
 type Pull struct {
-	Number             int
-	Head, Base, Author string
-	Open, Assigned     bool
+	Number                int
+	Head, Base, Author    string
+	Open, Assigned, Empty bool
 }
 
 type Review struct{ Head, Verdict, Link string }
 type Snapshot struct {
-	Requests map[string]Receipt
-	Pulls    map[int]Pull
-	Reviews  map[string]Review
-	Posts    map[string]bool
+	Requests      map[string]Receipt
+	Pulls         map[int]Pull
+	Reviews       map[string]Review
+	Posts         map[string]bool
+	Announcements map[string]bool
 }
 
 type Job struct {

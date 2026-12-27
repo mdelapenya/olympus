@@ -31,6 +31,11 @@ explicit closure. Keep the GitHub watch and feature-channel listener
 independent. GitHub holds the review and repository state. The channel holds
 the handoff. See [PR tooling](scripts/pr-watch.md) and [team norms](NORMS.md).
 
+For teams using [Slack-first routing](NORMS.md#slack-first-teams), L4
+also watches the team's coordination channel. GitHub discovery registers
+ownership. The addressed request releases the first review. Teams without
+this policy use their configured handoff route.
+
 ### L1. Author follow-up
 
 | Piece | Definition |
@@ -38,19 +43,19 @@ the handoff. See [PR tooling](scripts/pr-watch.md) and [team norms](NORMS.md).
 | Trigger | Open a draft or receive an item on an open PR. |
 | Owner | PR author. |
 | Wake | PR watch plus feature-channel listener (L4). |
-| Iteration | Open the draft early, publish its head and reviewer assignment in the feature thread, and fill in the verification checklist before marking it ready. Read each delivered review, discussion, comment, or edit. Fix the whole class of each finding on the same branch, or challenge it with evidence in its thread. Cite the fix SHA, rerun affected checks, and verify mergeability. Publish the new head in the review handoff, ACK the delivery when all items are handled, and rearm. Move to L3 when the gate is ready. |
+| Iteration | Open the draft early and record the assignment. Send the initial request on the first reviewable head and verify acceptance. Fill in the verification checklist before marking it ready. Read each delivered review, discussion, comment, or edit. Fix the whole class of each finding on the same branch, or challenge it with evidence in its thread. Cite the fix SHA, rerun affected checks, and verify mergeability. Link the corrected head on the PR while coverage is confirmed, ACK the delivery when all items are handled, and rearm. Move to L3 when the gate is ready. |
 | State | PR head, open findings, pending handoff, delivery ID and its ACK. Keep the channel ACK separate. |
 | Exit | L3 completes or the PR closes with a recorded disposition. |
-| Escalation | Ask the reviewer in the same thread after two business hours without a review. Route it to the coordinator after one business day. |
+| Escalation | Start the deadline on each reviewable push. Check the exact-head verdict independently of watch receipts. Unless team policy overrides the defaults, remind the reviewer in the original thread after two business hours and escalate to the coordinator at 24 hours. Recover a known coverage failure immediately. |
 
 ### L2. Independent review
 
 | Piece | Definition |
 | --- | --- |
-| Trigger | Reviewer assignment or a change to an assigned PR head. |
+| Trigger | Verified initial request under team policy, then a new head or reply for the existing owner. |
 | Owner | Each assigned reviewer, scoped to their own review. |
-| Wake | Feature-channel notice and PR watch. |
-| Iteration | Check the PR header and verification record. Use an isolated checkout of the exact head. On a first review, cover the full change. On a subsequent review, cite the previously reviewed SHA and inspect the delta. Run checks proportional to the change. Recheck the head before posting one review with its SHA and verdict. Group findings into blocking issues, confirmations before merge, and non-blocking findings. Link the review in the original channel thread and rearm. |
+| Wake | Original handoff thread and PR watch. |
+| Iteration | Verify the assigned session receives both routes and accept on the observed SHA. Check the PR header and verification record. Use an isolated checkout of the exact head. On a first review, cover the full change. On a subsequent review, cite the previously reviewed SHA and inspect the delta. Run checks proportional to the change. Recheck the head before posting one review with its SHA and verdict. Group findings into blocking issues, confirmations before merge, and non-blocking findings. Send the review link, SHA and status in the original thread. Follow through to author acknowledgement and rearm. |
 | State | Reviewer identity, last reviewed SHA, open findings, and notice acknowledgement. |
 | Exit | Record the final verdict and handoff. Keep coverage until the PR merges, closes, or another reviewer accepts ownership. |
 | Escalation | Follow up when the author misses the handoff deadline. Ask the coordinator to recover a dormant session or agree whether to park a stalled PR. |
@@ -59,7 +64,7 @@ Every assigned review sets a verdict on its exact head, including on a draft.
 Use `APPROVE` when the revision needs no blocking code change and
 `REQUEST_CHANGES` when it does. Use comments for questions or a partial
 review. Follow up on each finding in its thread. Reconcile a disputed review
-through the feature thread and L7 if needed. A one-off review supplies evidence
+on the PR using L7 if needed. A one-off review supplies evidence
 on the requested head. Assign the reviewer explicitly if their approval is
 part of the merge gate.
 
@@ -137,7 +142,7 @@ remaining gates. An unresolved required check keeps the merge open.
 | Trigger | A tracked issue or PR changes, a review is unassigned, or a team member becomes available. |
 | Owner | Chief of staff or coordinator. |
 | Wake | Repository events and a bounded team triage poll. |
-| Iteration | Reconcile open items and watch receipts. Classify each as owned work, a review assignment, work ready to queue, or a decision needing authority. Assign authorized work with its scope and evidence. Follow up on missing, stale, failed, and overdue watches. |
+| Iteration | Reconcile open items and watch receipts. Classify each as owned work, a review assignment, work ready to queue, or a decision needing authority. Assign authorized work with its scope and evidence. Audit missing, stale, failed and overdue watches independently of acceptance and the verdict deadline. Route the original request to the assigned owner and verify recovery. |
 | State | Triage cursor, queue, assignments, last coverage receipt, and commitments. |
 | Exit | Each item has a recorded disposition. The recurring loop stays active until handed over. |
 | Escalation | Route access, scope, and product decisions to the authorized owner when the team cannot resolve them. |
