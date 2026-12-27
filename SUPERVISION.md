@@ -228,8 +228,7 @@ The provider destinations are api.github.com and slack.com. Redirects are
 disabled. The host receives no Socket Mode token. The task budget counts
 guest starts across restarts, including failed starts. A maximum of three
 attempts per revision applies before release. The guest timeout is at most
-240 seconds. Claude has a one-dollar per-call cap. Enforce other monetary
-limits at the provider. Actual usage is unknown.
+240 seconds. Enforce monetary limits at the provider. Actual usage is unknown.
 
 ## Operation and rollback
 
@@ -390,3 +389,55 @@ Reusing the same decision cannot trigger another inference. Remove the
 decision after use. Every further attempt requires fresh verification and
 authorization. A changed issue, base, grant or ownership requires operator
 reconciliation.
+
+## Persistent reviewer service
+
+Run one host service for each enrolled reviewer. It works while the chat
+client is closed and does not compete with the team's Socket Mode receiver.
+The host polls at startup and one minute after each successful pass, backing
+off to fifteen minutes on errors. Slack scopes alone do not start a worker.
+
+1. Prepare a private directory and server-mode Beads store per reviewer.
+   Use [the reviewer example](federation/example/reviewer.json.example)
+   as `policy.json`. Check the role, immutable sandbox ID, GitHub viewer and
+   Slack workspace and bot. The role defaults to engineer. A writer must
+   be explicitly configured and match the roster. A reviewer cannot review
+   their own work. Bind each allowed GitHub author to one Slack bot using
+   `Author` and `Sender` and up to eight `AdditionalAuthors`. Use a separate
+   policy from automatic implementation and merge.
+2. Set `Since` to an explicit UTC cutoff. `NewPRsOnly` excludes older PRs
+   even if someone mentions them again. Leave it off to recover new requests
+   for existing PRs. The PR header assigns the reviewer. Only the matching
+   author's mention, canonical PR URL and full SHA release the review.
+   A stopped guest stays stopped. After authorized resume the next scan
+   recovers the missed request from Slack history.
+3. For plan reviews, set `PlanInbox` to an absolute, operator-owned 0700
+   directory outside all guest mounts. Run the author dispatch in one
+   private child directory per assignment, for example
+   `olympus team supervise dispatch /srv/private/handoffs/task-42`.
+   Keep the grant and journal there until review completes. All configured
+   candidates can watch the same directory. Only the selected one acts.
+   Set `PlansOnly` to disable PR discovery or omit `PlanInbox` for PRs alone.
+4. With `GuestAPI`, install a matching Linux `olympus-agent` as
+   `~/.local/state/olympus/reviewer/agent` in the running guest. Install
+   [the SSH bridge](federation/example/connect-reviewer.sh) as both
+   `connect` and `connect-provider` with mode 0700. Verify the SSH alias,
+   host key and scoped guest credentials independently. The provider
+   bridge sends method, URL and JSON body only. The guest supplies its
+   own credentials and restricts calls to the specified repository and
+   channel. Use the host credentials described above if GuestAPI is off.
+5. Verify the policy and start the foreground command under a service
+   manager. On macOS adapt [the LaunchAgent](federation/example/reviewer.plist.example)
+   and the launch instructions above. The launcher must put the pinned
+   `olympus`, `sbx`, `bd`, `dolt`, `jq` and SSH binaries on PATH.
+   Check `Running`, `LastScan`, `NextScan`, `Problem`, `Plans`, `Jobs` and
+   `Runs` in status. Verify that two healthy idle scans leave Runs unchanged.
+   MaxRuns is shared across plans and PRs and survives restarts.
+
+A plan review checks the original grant, open issue, pinned base, plan
+digest and exact addressed Slack root before release and again before
+publication. The reviewer writes feedback to the issue. The supervisor
+reads it back before closing the separate review task and posting a link.
+A missing worker checkpoint after release or an ambiguous write requires
+inspection. Do not delete the journal or replay the handoff. Drain and
+unload the service to roll back to delivery only.

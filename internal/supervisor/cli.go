@@ -90,6 +90,11 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			}
 		}
 	}
+	for id, plan := range state.Plans {
+		if plan == nil || plan.Execution != id || !name.MatchString(id) || plan.Issue <= 0 || cfg.PlanInbox == "" {
+			return invalid
+		}
+	}
 	for n, d := range state.Issues {
 		if d == nil || n <= 0 || d.Issue != n || d.Authorization <= 0 || d.ID != key(cfg.Team, cfg.Repo, n, d.Authorization) || d.Branch != "olympus/"+d.ID {
 			return invalid
@@ -111,9 +116,10 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			Issues                       map[int]*Delivery
 			Author                       string
 			AuthorPaused, ReviewerPaused bool
+			Plans                        map[string]*PlanReview
 			PendingThreads               int
 			MoreHistory                  bool
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if err := cfg.ready(ctx); err != nil {
@@ -127,6 +133,9 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 		return json.NewEncoder(out).Encode(map[string]bool{"inventory": true, "workerStarted": false})
 	}
 	ids := []string{cfg.Bot}
+	if cfg.PlanInbox != "" {
+		ids = []string{"reviewer/" + cfg.Bot}
+	}
 	if cfg.Lifecycle.Enabled {
 		ids = append(ids, cfg.Sender)
 	}
@@ -138,6 +147,10 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 		defer owner.Close()
 	}
 	svc := service{cfg, os.Getenv("OLYMPUS_REVIEW_TOKEN"), os.Getenv("OLYMPUS_BOT_TOKEN"), os.Getenv("OLYMPUS_HISTORY_TOKEN"), slackwire.Client(&http.Client{Timeout: 15 * time.Second})}
+	if cfg.GuestAPI {
+		svc.github, svc.bot, svc.reader = "guest", "guest", "guest"
+		svc.client = slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{filepath.Join(dir, "connect-provider"), cfg.Guest}})
+	}
 	e := engine{ready: cfg.ready, Journal: &state, source: svc, store: beads{filepath.Join(dir, "tasks"), cfg.Handle}, worker: bridge{filepath.Join(dir, "connect")}, now: time.Now, paused: reviewerPaused}
 	report := func() error {
 		return state.report(filepath.Join(dir, "report.json"), authorPaused() || reviewerPaused() || exists(drain))
@@ -156,7 +169,7 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 	delay := time.Minute
 	for ctx.Err() == nil && !exists(drain) {
 		if !paused() {
-			err := e.cycle(ctx)
+			err := e.lockedReviewCycle(ctx, svc)
 			if err == nil && cfg.Lifecycle.Enabled && !exists(drain) && !reviewerPaused() {
 				err = co.cycle(ctx)
 			}

@@ -34,6 +34,9 @@ func (j *Journal) report(path string, paused bool) error {
 	for _, d := range j.Issues {
 		r.Work = append(r.Work, Summary{j.Policy.Lifecycle.Writer, d.Phase, d.Head, d.Issue, d.PR, d.Attempts})
 	}
+	for _, plan := range j.Plans {
+		r.Work = append(r.Work, Summary{j.Policy.Handle, plan.Phase, plan.Head, plan.Issue, 0, plan.Attempts})
+	}
 	for _, job := range j.Jobs {
 		r.Work = append(r.Work, Summary{j.Policy.Handle, job.Phase, job.Head, 0, job.Number, job.Attempts})
 	}

@@ -22,7 +22,11 @@ func (p Policy) ready(ctx context.Context) error {
 		return offline
 	}
 	m := roster[p.Handle]
-	if m.Sandbox != p.Guest || m.SandboxID != p.SandboxID || m.Repository != p.Repo || m.Runtime != p.Runtime || m.Role != "engineer" || m.GitHubApp != strings.TrimSuffix(p.Reviewer, "[bot]") || m.SlackBotUser != p.Bot {
+	role := p.Role
+	if role == "" {
+		role = "engineer"
+	}
+	if m.Sandbox != p.Guest || m.SandboxID != p.SandboxID || m.Repository != p.Repo || m.Runtime != p.Runtime || m.Role != role || m.GitHubApp != strings.TrimSuffix(p.Reviewer, "[bot]") || m.SlackBotUser != p.Bot {
 		return offline
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

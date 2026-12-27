@@ -158,6 +158,9 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			if thread != "" && root != thread {
 				return unavailable
 			}
+			if scan != nil && scan.observe != nil {
+				scan.observe(m)
+			}
 			if snap.Announcements != nil && (m.User == s.Bot || m.User == s.Sender) {
 				if id := s.announcement(root, m.Text); id != "" {
 					snap.Announcements[id] = true
@@ -176,7 +179,14 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			if seconds < s.Since.Unix() || m.Subtype != "" && m.Subtype != "bot_message" {
 				continue
 			}
-			if r, ok := s.request(m.User, m.Ts, root, m.Text, time.Now()); ok {
+			policy := s.Policy
+			for _, peer := range s.AdditionalAuthors {
+				if peer.Bot != "" && peer.Bot == m.User {
+					policy.Sender = peer.Bot
+					break
+				}
+			}
+			if r, ok := policy.request(m.User, m.Ts, root, m.Text, time.Now()); ok && (snap.Pulls[r.PR].Author == "" || s.senderFor(snap.Pulls[r.PR].Author) == r.Actor) {
 				snap.Requests[r.ID] = r
 			}
 		}
@@ -230,6 +240,7 @@ func (s service) announcement(thread, text string) string {
 }
 
 type remotePR struct {
+	Created      time.Time `json:"created_at"`
 	Number       int
 	Body, State  string
 	User         struct{ Login string }
@@ -298,7 +309,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			if err != nil {
 				return snap, err
 			}
-			if p.Author == s.Author && p.Assigned {
+			if s.senderFor(p.Author) != "" && p.Assigned && (!s.NewPRsOnly || !pr.Created.Before(s.Since)) {
 				if s.Lifecycle.Enabled && state.delivery(p.Number) == nil {
 					continue
 				}
@@ -339,7 +350,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	}
 	for id, r := range snap.Requests {
 		p := snap.Pulls[r.PR]
-		if !p.Open || !p.Assigned || p.Author != s.Author || p.Head != r.Head {
+		if !p.Open || !p.Assigned || s.senderFor(p.Author) != r.Actor || p.Head != r.Head {
 			delete(snap.Requests, id)
 		}
 	}
@@ -355,7 +366,8 @@ func (s service) detail(ctx context.Context, n int, snap Snapshot) error {
 	if err != nil || p.Number != n || pr.ChangedFiles == nil {
 		return unavailable
 	}
-	if p.Open && p.Assigned && p.Author == s.Author {
+	if p.Open && p.Assigned && s.senderFor(p.Author) != "" {
+		s.Author = p.Author
 		reply, err := s.discussion(ctx, n, p.Head)
 		if err != nil {
 			return err

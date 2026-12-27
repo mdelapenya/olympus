@@ -92,6 +92,24 @@ A missing or altered comment stops the handoff. The peer discusses the
 plan on the GitHub issue. Implementation and PR review belong to the
 separate lifecycle workflow and require their own authorization.
 
+## Persistent reviewer
+
+The host service watches the private handoff directory independently of the
+author. The author's `requested` checkpoint is the reviewer's input. It
+binds the selected identity, plan permalink, digest and Slack timestamp.
+On each pass the reviewer reopens pending work from disk. It queries only
+the original assignment and request threads for a plan. The PR path uses
+GitHub assignments to narrow Slack history and resumes paginated discovery.
+No active chat session or second Socket Mode receiver is required.
+
+The service checks the pinned running sandbox, claims a separate task,
+and releases a headless worker after its acceptance is durable. A plan
+review receives the issue and proposed text. A PR review receives the
+exact diff. A lost worker reply can only recover a matching saved result.
+After a lost publication response the service verifies the remote marker
+and content before closing the review. The author and reviewer journals
+remain independent. See [service setup](SUPERVISION.md#persistent-reviewer-service).
+
 ## Failure model
 
 The host journal and Beads serve different purposes. A receipt says what

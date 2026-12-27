@@ -24,6 +24,11 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "review-api":
+			if len(args) != 3 || supervisor.ReviewAPI(ctx, args[1], args[2], os.Getenv("GH_TOKEN"), os.Getenv("SLACK_BOT_TOKEN"), os.Stdin, os.Stdout) != nil {
+				return 1
+			}
+			return 0
 		case "assignment-worker":
 			if len(args) != 1 {
 				return 2

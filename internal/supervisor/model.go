@@ -13,6 +13,12 @@ import (
 )
 
 type Policy struct {
+	AdditionalAuthors                                       [8]Candidate
+	NewPRsOnly                                              bool
+	GuestAPI                                                bool
+	Role                                                    string
+	PlanInbox                                               string
+	PlansOnly                                               bool
 	Lifecycle                                               Lifecycle
 	Team, Repo, Workspace, Channel                          string
 	Author, Sender, Reviewer, Handle, Bot, Chief            string
@@ -29,7 +35,35 @@ var (
 	stamp = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 )
 
+func (p Policy) senderFor(author string) string {
+	if author == p.Author {
+		return p.Sender
+	}
+	for _, peer := range p.AdditionalAuthors {
+		if peer.Login == author {
+			return peer.Bot
+		}
+	}
+	return ""
+}
+
 func (p Policy) valid() bool {
+	logins := map[string]bool{}
+	bots := map[string]bool{}
+	for _, peer := range append([]Candidate{{p.Author, p.Sender}, {p.Reviewer, p.Bot}}, p.AdditionalAuthors[:]...) {
+		if peer == (Candidate{}) {
+			continue
+		}
+		user := strings.ToLower(strings.TrimSuffix(peer.Login, "[bot]"))
+		if !login.MatchString(peer.Login) || !name.MatchString(peer.Bot) || logins[user] || bots[peer.Bot] {
+			return false
+		}
+		logins[user] = true
+		bots[peer.Bot] = true
+	}
+	if p.Lifecycle.Enabled && (len(logins) > 2 || p.NewPRsOnly) {
+		return false
+	}
 	owner, repo, _ := strings.Cut(p.Repo, "/")
 	_, err := time.LoadLocation(p.Zone)
 	for _, s := range []string{p.Team, owner, repo, p.Handle, p.Guest, p.Bot, p.Sender, p.Workspace, p.Channel, p.Chief} {
@@ -37,7 +71,7 @@ func (p Policy) valid() bool {
 			return false
 		}
 	}
-	return p.validLifecycle() && filepath.IsAbs(p.TeamRoot) && name.MatchString(p.SandboxID) && err == nil && p.Zone != "" && login.MatchString(p.Author) && login.MatchString(p.Reviewer) &&
+	return (p.Role == "" || p.Role == "engineer" || p.Role == "writer" && !p.Lifecycle.Enabled) && (!p.GuestAPI || !p.Lifecycle.Enabled) && (!p.PlansOnly || p.PlanInbox != "") && (p.PlanInbox == "" || (filepath.IsAbs(p.PlanInbox) && !p.Lifecycle.Enabled)) && p.validLifecycle() && filepath.IsAbs(p.TeamRoot) && name.MatchString(p.SandboxID) && err == nil && p.Zone != "" && login.MatchString(p.Author) && login.MatchString(p.Reviewer) &&
 		!strings.EqualFold(p.Author, p.Reviewer) && p.Sender != p.Bot && (p.Runtime == "claude" || p.Runtime == "codex") &&
 		p.TimeoutSeconds > 0 && p.TimeoutSeconds <= 240 && p.MaxRuns > 0 && p.ReminderHours > 0 && p.ReminderHours <= 40 && p.EscalationHours > 0 && p.EscalationHours <= 168 && !p.Since.IsZero()
 }
@@ -67,6 +101,7 @@ type Snapshot struct {
 
 type Job struct {
 	discussion      string
+	plan            bool
 	Parent, Depends string
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
@@ -76,6 +111,7 @@ type Job struct {
 }
 
 type Journal struct {
+	Plans              map[string]*PlanReview
 	Backlog            SlackBacklog
 	Issues             map[int]*Delivery
 	History            []RunRecord

@@ -13,6 +13,7 @@ type SlackBacklog struct {
 }
 
 type messageScan struct {
+	observe         func(message)
 	backlog         *SlackBacklog
 	recent          bool
 	satisfied       func() bool
@@ -52,7 +53,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 			}
 			continue
 		}
-		if !p.Open || !p.Assigned || p.Author != s.Author || p.Empty {
+		if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" || p.Empty {
 			continue
 		}
 		if s.Lifecycle.Enabled {

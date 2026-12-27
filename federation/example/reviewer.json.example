@@ -1,0 +1,14 @@
+{
+  "Team": "sample", "TeamRoot": "/srv/sample-team",
+  "Repo": "sample/service", "Workspace": "T111", "Channel": "C111",
+  "Handle": "reader", "Role": "engineer", "Reviewer": "reader[bot]",
+  "Bot": "U333", "Chief": "U555", "Guest": "reader-box",
+  "SandboxID": "reader-fixture-id", "Runtime": "codex",
+  "Author": "builder[bot]", "Sender": "U222",
+  "AdditionalAuthors": [{"Login": "tester[bot]", "Bot": "U444"}],
+  "PlanInbox": "/srv/private/handoffs", "PlansOnly": false,
+  "GuestAPI": true, "NewPRsOnly": true,
+  "TimeoutSeconds": 240, "MaxRuns": 4,
+  "ReminderHours": 2, "EscalationHours": 24, "Zone": "UTC",
+  "Since": "2026-12-01T00:00:00Z"
+}

@@ -100,7 +100,12 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return nil
 		}
 	}
-	active := p.Open && p.Assigned && p.Author == cfg.Author
+	sender := cfg.senderFor(p.Author)
+	active := p.Open && p.Assigned && sender != ""
+	if sender != "" {
+		cfg.Sender = sender
+		cfg.Author = p.Author
+	}
 	if j != nil && j.Phase == "publishing" {
 		r, ok := s.Reviews[j.Execution]
 		if !ok || r.Head != j.Head || r.Link == "" {
@@ -264,7 +269,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return snap, changed
 		}
 		if !j.Inherited {
-			if r := snap.Requests[j.Request]; r.Head != p.Head || r.PR != p.Number || r.Thread != j.Thread {
+			if r := snap.Requests[j.Request]; r.Head != p.Head || r.PR != p.Number || r.Thread != j.Thread || r.Actor != cfg.Sender {
 				return snap, changed
 			}
 		}
@@ -275,6 +280,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	input := *j
 	if svc, ok := e.source.(service); ok {
+		svc.Author = cfg.Author
 		if p.ReplyID > 0 {
 			reply, err := svc.discussion(work, p.Number, p.Head)
 			if err != nil {
