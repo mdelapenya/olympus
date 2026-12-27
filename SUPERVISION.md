@@ -339,9 +339,9 @@ after requesting review of a draft. Keep automatic merge disabled.
    executable outside the repository. It must validate a clean export
    without Git metadata. Protect the model account from unrelated secrets,
    network access and publication credentials, including files in its home.
-   Verify the CLI login and enforce an operator budget before dispatch.
-   The worker limits generation to 240 seconds. Claude also has a USD 1
-   per-attempt limit. Codex requires an external spending limit.
+   Verify the CLI login before dispatch. Olympus limits generation to 240
+   seconds and does not set a per-call spending cap. Provider quotas and
+   any external spending limits still apply.
 4. Run the following with an absolute directory path. Inspect reads live
    sources without claiming or calling a model. Independently compare the
    original message, issue, revision and grant before copying the returned
@@ -369,16 +369,16 @@ A saved answer can be checked again without inference. Ambiguous writes
 require positive read-back. Never delete intent files to force a retry.
 
 After an interrupted release, first verify the old process has exited,
-there is no result, the same operator still owns the claim, and the budget
-covers another attempt. Only then create a private `retry.json` containing
+there is no result, the same operator still owns the claim, and another
+attempt is authorized. Only then create a private `retry.json` containing
 
 ```json
-{"Execution":"<ID>","RetryAfter":"released","PreviousProcessExited":true,"NoResult":true,"BudgetApproved":true}
+{"Execution":"<ID>","RetryAfter":"released","PreviousProcessExited":true,"NoResult":true}
 ```
 
 Use the exact previous release filename from the guest. The initial intent
 is `released`. A new intent is derived from the prior one and execution ID.
 Reusing the same decision cannot trigger another inference. Remove the
 decision after use. Every further attempt requires fresh verification and
-budget approval. A changed issue, base, grant or ownership requires operator
+authorization. A changed issue, base, grant or ownership requires operator
 reconciliation.

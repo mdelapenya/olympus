@@ -135,10 +135,10 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 	retryAfter := ""
 	if raw, err := os.ReadFile(filepath.Join(dir, "retry.json")); err == nil {
 		var decision struct {
-			Execution, RetryAfter                           string
-			PreviousProcessExited, NoResult, BudgetApproved bool
+			Execution, RetryAfter           string
+			PreviousProcessExited, NoResult bool
 		}
-		if json.Unmarshal(raw, &decision) != nil || decision.Execution != state.ID || !decision.PreviousProcessExited || !decision.NoResult || !decision.BudgetApproved || !name.MatchString(decision.RetryAfter) {
+		if json.Unmarshal(raw, &decision) != nil || decision.Execution != state.ID || !decision.PreviousProcessExited || !decision.NoResult || !name.MatchString(decision.RetryAfter) {
 			return invalid
 		}
 		retryAfter = decision.RetryAfter

@@ -122,7 +122,7 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 	case "codex":
 		args = []string{"exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only", "--skip-git-repo-check", "-"}
 	case "claude":
-		args = []string{"-p", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--max-budget-usd", "1"}
+		args = []string{"-p", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""}
 	default:
 		return failed
 	}
@@ -196,7 +196,7 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 		if req.Runtime == "codex" {
 			args = []string{"exec", "--ephemeral", "--ignore-user-config", "--sandbox", "workspace-write", "-"}
 		} else {
-			args = []string{"-p", "--tools", "Read,Edit,Write,Glob,Grep", "--permission-mode", "acceptEdits", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--max-budget-usd", "1"}
+			args = []string{"-p", "--tools", "Read,Edit,Write,Glob,Grep", "--permission-mode", "acceptEdits", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", ""}
 		}
 	}
 	cmd := process(ctx, req.Runtime, args...)

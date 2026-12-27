@@ -241,7 +241,7 @@ func (w *assignedWorker) produce(ctx context.Context) error {
 	if len(prompt) > 120000 {
 		return invalid
 	}
-	args := []string{"-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence", "--max-budget-usd", "1"}
+	args := []string{"-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"}
 	if a.Runtime == "codex" {
 		args = []string{"exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only", "--skip-git-repo-check", "-"}
 	}
