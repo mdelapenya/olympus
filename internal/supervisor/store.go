@@ -50,13 +50,23 @@ func (b beads) claim(ctx context.Context, j Job) error {
 		return ownership
 	}
 	if len(rows) == 0 {
-		if b.run(ctx, nil, "create", "--id", j.Bead, "Review "+j.Head, "--description", j.Execution) != nil {
+		args := []string{"create", "--id", j.Bead, "Work " + j.Head, "--description", j.Execution}
+		if j.Parent != "" {
+			args = append(args, "--deps", "parent-child:"+j.Parent)
+		}
+		if j.Depends != "" {
+			args = append(args, "--deps", j.Depends)
+		}
+		if b.run(ctx, nil, args...) != nil {
 			return ownership
 		}
 	} else if len(rows) != 1 || rows[0].ID != j.Bead || rows[0].Status != "open" && rows[0].Status != "in_progress" {
 		return ownership
 	}
 	if b.run(ctx, nil, "update", j.Bead, "--claim") != nil {
+		return ownership
+	}
+	if b.run(ctx, nil, "heartbeat", j.Bead) != nil {
 		return ownership
 	}
 	return b.verify(ctx, j)

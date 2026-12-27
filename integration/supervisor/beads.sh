@@ -3,6 +3,7 @@
 set -eu
 umask 077
 cd "$(dirname "$0")/../.."
+scripts=$PWD/integration/supervisor
 root=$(mktemp -d)
 root=$(cd "$root" && pwd -P)
 go test -c -o "$root/suite" ./internal/supervisor
@@ -22,26 +23,7 @@ dolt config --global --add user.name Fixture
 dolt config --global --add user.email fixture@example.invalid
 bd metrics off
 bd init --server -p review --skip-hooks --skip-agents --non-interactive
-bd create --id review-parent planning --silent
-bd create --id review-child implementation --deps review-parent --silent
-bd ready --json | jq -e 'map(.id) == ["review-parent"]'
-bd close review-parent --reason planned
-bd ready --json | jq -e 'map(.id) == ["review-child"]'
-claim() {
-  if bd update review-child --claim --actor "$1" --json > "$root/$1.json" 2>&1; then
-    echo "$1" > "$root/$1.won"
-  fi
-}
-claim first & a=$!
-claim second & b=$!
-wait "$a"
-wait "$b"
-set -- "$root"/*.won
-test "$#" = 1
-winner=$(cat "$1")
-bd show review-child --json | jq -e --arg actor "$winner" '.[0].assignee == $actor'
-bd history review-child --json | jq -e 'length >= 2'
-OLYMPUS_TEST_BEADS="$PWD" "$root/suite" -test.run '^(TestBeads|TestLocalPilot)$' -test.v
+. "$scripts/claims.sh"
 bd dolt stop
 cp -R .beads "$root/snapshot"
 bd dolt start

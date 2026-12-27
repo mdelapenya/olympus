@@ -272,7 +272,7 @@ func TestControl(t *testing.T) {
 	if command(t.Context(), "start", dir, io.Discard) == nil {
 		t.Fatal("competing publisher")
 	}
-	for _, op := range []string{"pause", "status", "drain", "resume"} {
+	for _, op := range []string{"pause", "status", "drain", "resume", "pause-author", "pause-reviewer", "tasks", "logs", "resume-reviewer", "resume-author"} {
 		if err := command(t.Context(), op, dir, io.Discard); err != nil {
 			t.Fatal(op, err)
 		}
@@ -366,5 +366,79 @@ func TestReviewableDraftAndThreadEvidence(t *testing.T) {
 		if j.Thread != first.Thread || !j.Deadline.After(first.Deadline) || len(f.Posts) != want {
 			t.Fatal(j, f.events)
 		}
+	}
+}
+
+func TestPublisherExclusion(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	owner, err := publisherLock("team", "bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if other, err := publisherLock("team", "bot"); err == nil {
+		other.Close()
+		t.Fatal("duplicate publisher")
+	}
+}
+func TestSameHeadDiscussion(t *testing.T) {
+	f := setup()
+	f.tick(t)
+	f.tick(t)
+	f.Requests = nil
+	p := f.Pulls[1]
+	p.ReplyID = 123
+	p.ReplyKey = key("update")
+	f.Pulls[1] = p
+	f.tick(t)
+	f.tick(t)
+	e := f.tick(t)
+	if e.Runs != 2 || len(f.Reviews) != 2 || !e.Jobs[1].Inherited || e.Jobs[1].Thread != "9.1" {
+		t.Fatal(e.Jobs[1], f.events)
+	}
+}
+func TestMergeGateRejectsStaleEvidence(t *testing.T) {
+	s := service{Policy: policy()}
+	s.Lifecycle.AutoMerge = true
+	d := &Delivery{Head: head, Checked: head, Base: base}
+	yes := true
+	p := pullState{State: "open", Mergeable: &yes, Gate: "clean"}
+	p.Head.SHA, p.Base.SHA = head, base
+	check := func(want bool) {
+		t.Helper()
+		if ok, err := s.gate(t.Context(), d, p); err != nil || ok != want {
+			t.Fatal(ok, err)
+		}
+	}
+	check(true)
+	p.Head.SHA = base
+	check(false)
+	d.Head = base
+	check(false)
+	d.Head, p.Head.SHA = head, head
+	p.Base.SHA = head
+	check(false)
+	p.Base.SHA = base
+	p.Gate = "blocked"
+	check(false)
+}
+
+func TestRuntimeDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	for _, runtime := range []string{"claude", "codex"} {
+		if err := os.WriteFile(filepath.Join(dir, runtime), []byte(`#!/bin/sh
+echo sensitive
+case "$*" in "--version"|"login status"|"auth status") exit 0;; *) exit 1;; esac
+`), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		if err := RuntimeStatus(t.Context(), runtime, &out); err != nil || strings.Contains(out.String(), "sensitive") {
+			t.Fatal(err, out.String())
+		}
+	}
+	if (result{"APPROVE", "xoxb-fakefixture"}).valid() {
+		t.Fatal("credential in review")
 	}
 }

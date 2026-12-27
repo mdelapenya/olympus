@@ -82,5 +82,5 @@ An empty draft registers an assignment without starting a review deadline.
    satisfy the exact-head approval gate. If the route is broken, involve the
    coordinator before handing ownership to another session.
 
-The [opt-in supervisor](../SUPERVISION.md) implements the review pilot.
+The [opt-in supervisor](../SUPERVISION.md) implements this routing policy.
 Delivery-only installations retain their existing listener and ACK owner.

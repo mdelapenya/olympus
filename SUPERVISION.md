@@ -8,7 +8,7 @@ cursor. The GitHub scan replaces a snapshot. Neither proves acceptance.
 A host supervisor independently reconciles authoritative observations, including
 thread replies. It never uses the transport cursor as a task checkpoint.
 
-Use one private operator directory per team on one host. A kernel lock excludes
+Use one private operator directory per repository and agent pair on one host. A kernel lock excludes
 a competing publisher. Keep normalized receipts and external write intents in
 private atomically replaced JSON, separate from the Beads graph. Write the
 receipt before creating a deterministic bead. A retry can recover a bead created
@@ -26,7 +26,7 @@ was visible via bd show --json. A claim does not fence external writes or
 guarantee a worker has exited. The supervisor must check ownership again before
 publication and reconcile external effects independently.
 
-## Scope of the review pilot
+## Review-only mode
 
 This experimental path runs one reviewer for one configured repository and
 author. No enrollment invokes it. Each reviewer needs a separate private host
@@ -65,6 +65,62 @@ matching marker, login, commit and verdict back from GitHub. Slack gets the
 link, revision and verdict. GitHub and Slack each have independent write
 intents. No provider supports a transaction spanning both services.
 
+## Issue lifecycle
+
+Use the [synthetic policy](federation/example/supervision.json.example) in a
+**new** private directory for a disposable repository. Omit Lifecycle to
+supervise reviews alone. Keep automatic merge disabled until both runtime
+assignments have passed an authorized live pilot. Never select a deployment
+branch or a repository that deploys on merge. No enrollment installs a service.
+
+The host binds one writer and one independent reviewer to this repository.
+Both must be enrolled engineers with matching repository, runtime, Slack
+bot, GitHub identity, sandbox name and pinned ID. The operator sets capacity
+to one active issue per pair. Additional issues wait in number order. Use
+separate identities and directories for additional pairs. A local per-user
+lock excludes competing publishers for each workspace and bot. Other hosts
+and interactive sessions must not share publication credentials.
+
+1. The configured human creates an issue and applies the configured label
+   after Since. Both the login and numeric user ID must match on the issue
+   and latest label event. Removing the label cancels outstanding work.
+   Changes to the title or body require a human decision. Issue text cannot
+   choose a bridge, branch, checker, identity or budget.
+2. The supervisor journals the authorization and claims a parent bead.
+   The author works from the pinned base in a new guest checkout. The guest
+   runs a trusted checker on an export of the staged tree with a fresh HOME.
+   The host reconstructs the tree in a bare repository, checks the tree ID
+   and restricts changes to the single top-level directory Scope. It creates
+   a commit and pushes only its own olympus/ branch with an expected old SHA.
+3. The host opens one PR, reads back its marker and posts one addressed
+   review request. A requested change creates a dependent author round.
+   The next head receives fresh check evidence as a PR comment. The reviewer
+   follows the existing thread without another request. On the same head,
+   the reviewer can post `/olympus fix FULL_SHA` and the author can post
+   `/olympus review FULL_SHA` in the PR discussion. Put details on the next
+   line. Ordinary comments cannot release work.
+4. Automatic squash merge requires AutoMerge, current authorization,
+   an unchanged base, the exact checked head, the independently published
+   approval and a clean, mergeable PR. Configure branch protection without
+   bypass permissions. CheckName and CheckAppID optionally require one
+   additional successful check from a pinned app. The merge request includes
+   the expected SHA. Otherwise the operator gets a manual decision.
+5. The host verifies the closed PR and merge commit before deleting the
+   owned branch with a lease. An unexpected ref is preserved. The host
+   closes dependent merge, cleanup and parent beads, posts the result and
+   retires coverage. Failed or ambiguous work holds the slot for inspection.
+
+Install a second private bridge named `connect-author` with the same
+transport constraints as `connect`. Force `olympus-agent author-worker`
+and set OLYMPUS_CHECK in that guest to an absolute, operator-controlled
+executable outside the checkout. It runs with no arguments and must return
+zero for a passing tree. Isolate untrusted build code from credentials and
+external services. The reviewer needs no checker. Give the author host
+OLYMPUS_AUTHOR_TOKEN for repository contents, issues and PR writes plus
+check reads, and OLYMPUS_AUTHOR_BOT_TOKEN for its own Slack identity. Both
+GitHub identities must read issues, PRs and discussions. Rotate short-lived
+tokens in the private launcher and restart after draining.
+
 ## Isolated verification
 
 ```sh
@@ -72,12 +128,17 @@ go test -race -count=1 ./internal/supervisor
 sh integration/slack/test.sh
 # With bd 1.4.2, dolt 2.9.1, git and jq on PATH
 sh integration/supervisor/beads.sh
+# With Docker, bd 1.4.2, git and jq
+(cd integration/supervisor && go test -count=1 -timeout=8m -v .)
 ```
 
 The first suite starts real subprocesses with deterministic stand-ins for
 the two model CLIs. It uses local Git objects and simulated provider responses.
-A fixture author commits a change, corrects it, fast-forwards the approved
-head and removes its clean worktree. The Slack suite runs the pinned emulator
+The lifecycle suite exchanges author and reviewer roles, drops journal
+writes after worker completion, push and branch deletion, and verifies a
+single squash merge. The Testcontainers Go Dolt module runs a disposable
+pinned server with loopback-only ports. The same task and lifecycle tests
+also run against a locally managed server for stopped snapshot restore. The Slack suite runs the pinned emulator
 and checks delivery plus repeated discovery of an addressed thread reply.
 The Beads suite creates an isolated HOME, races claimants, checks dependency
 release and history, runs the process pilot and restores a stopped snapshot.
@@ -148,6 +209,13 @@ limits at the provider. Actual usage is unknown.
 ## Operation and rollback
 
 ```sh
+olympus team supervise verify "$private"
+olympus team supervise tasks "$private"
+olympus team supervise logs "$private"
+olympus team supervise pause-author "$private"
+olympus team supervise resume-author "$private"
+olympus team supervise pause-reviewer "$private"
+olympus team supervise resume-reviewer "$private"
 olympus team supervise status "$private"
 olympus team supervise start "$private"
 olympus team supervise pause "$private"
@@ -155,9 +223,18 @@ olympus team supervise resume "$private"
 olympus team supervise drain "$private"
 ```
 
+Verify checks policy, journal, enrollment and inventory without entering a
+guest. Inside an already running guest, use `olympus-agent worker-status codex`
+or `olympus-agent worker-status claude` for CLI and authentication diagnostics.
+Neither diagnostic performs inference. Check receiver health independently
+with `olympus-agent automation status`. Tasks and status read local state.
+Logs returns structured run history with unknown costs represented by null.
+Per-role pauses survive a global resume. A paused reviewer also prevents
+the author from advancing through the merge gate.
+
 Status reads the local journal only. It reports the owner, worker phase,
 generation, attempts, last and next scan, deadlines, evidence and problems.
-For read-only monitoring, export that JSON through the operator account.
+For [Observatory](observatory/README.md), export only report.json.
 Keep the private directory inaccessible to dashboards. Pause persists across
 restart and gates execution and publication. Drain lets the current cycle
 finish and exits. Resume clears both controls. Restart the service after a
@@ -186,9 +263,26 @@ Inspect pending write markers against the original thread and PR after a
 restore. Missing evidence is ambiguous. Preserve the journal and investigate
 before authorizing further work. Never reset a budget by deleting state.
 
-## Remaining validation
+## Recovery and rollout
 
-The live provider and paid runtime pilot is outstanding. The production path
-does not yet implement issue triage, author execution, same-head discussion
-routing, merge, cleanup or an Observatory UI. The local Git scenario exercises
-the handoff with those author and merge decisions supplied by the test.
+Worker results are private checkpoints under the guest account in
+`~/.local/state/olympus/executions`. Protect them like source code. A recovery
+attempt takes the guest lock and returns only a result matching the original
+request. Without that result, inspect the guest and preserved author checkout.
+Do not start a second worker or reassign a bead on timeout. Compare the
+execution ID, Beads assignee, lease and history with the journal and remote
+markers. Resume only after the previous process has exited. A missing store
+or changed assignee blocks progress. Never delete an intent to force a retry.
+
+To return to delivery-only operation, drain, uninstall the host launcher,
+and revoke its publication credentials. Retain the protected store, journal,
+guest checkpoints and object directory together. The original receiver keeps
+its cursor and socket throughout. To resume, restore the matching state,
+verify inventory, inspect any ambiguous writes, clear the drain and start
+one supervisor. Reconciliation reads GitHub and Slack history on startup.
+
+The isolated suites use synthetic actors, deterministic model commands
+and local Git. A live, budgeted trial with real providers and each runtime
+in both roles remains outstanding. Record the trigger, claim, execution,
+thread, requested change, corrected SHA, approval, merge and cleanup before
+expanding beyond a disposable repository.

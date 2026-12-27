@@ -13,6 +13,7 @@ import (
 )
 
 type Policy struct {
+	Lifecycle                                               Lifecycle
 	Team, Repo, Workspace, Channel                          string
 	Author, Sender, Reviewer, Handle, Bot, Chief            string
 	Runtime, Guest, TeamRoot, SandboxID                     string
@@ -36,7 +37,7 @@ func (p Policy) valid() bool {
 			return false
 		}
 	}
-	return filepath.IsAbs(p.TeamRoot) && name.MatchString(p.SandboxID) && err == nil && p.Zone != "" && login.MatchString(p.Author) && login.MatchString(p.Reviewer) &&
+	return p.validLifecycle() && filepath.IsAbs(p.TeamRoot) && name.MatchString(p.SandboxID) && err == nil && p.Zone != "" && login.MatchString(p.Author) && login.MatchString(p.Reviewer) &&
 		!strings.EqualFold(p.Author, p.Reviewer) && p.Sender != p.Bot && (p.Runtime == "claude" || p.Runtime == "codex") &&
 		p.TimeoutSeconds > 0 && p.TimeoutSeconds <= 240 && p.MaxRuns > 0 && p.ReminderHours > 0 && p.ReminderHours <= 40 && p.EscalationHours > 0 && p.EscalationHours <= 168 && !p.Since.IsZero()
 }
@@ -48,6 +49,8 @@ type Receipt struct {
 }
 
 type Pull struct {
+	ReplyID               int64
+	ReplyKey              string
 	Number                int
 	Head, Base, Author    string
 	Open, Assigned, Empty bool
@@ -63,6 +66,8 @@ type Snapshot struct {
 }
 
 type Job struct {
+	discussion      string
+	Parent, Depends string
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
 	Started, Deadline, Escalate, Ended                     time.Time
@@ -71,6 +76,8 @@ type Job struct {
 }
 
 type Journal struct {
+	Issues             map[int]*Delivery
+	History            []RunRecord
 	Version            int
 	Policy             Policy
 	Receipts           map[string]Receipt

@@ -582,3 +582,18 @@ li time {
   max-width: 100%;
   min-width: 0;
 }
+#supervision {
+  align-self: center;
+  background: #f1f8ff;
+  border-radius: 12px;
+  max-width: min(94vw, 46rem);
+  max-height: 15rem;
+  overflow: auto;
+  padding: 10px 16px;
+  margin: 8px 0;
+  line-height: 1.6;
+}
+#supervision summary {
+  cursor: pointer;
+  font-weight: 600;
+}

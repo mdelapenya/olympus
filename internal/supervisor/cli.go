@@ -18,7 +18,7 @@ import (
 
 func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 	if len(args) != 2 || !filepath.IsAbs(args[1]) {
-		fmt.Fprintln(diag, "usage: olympus team supervise start|status|pause|resume|drain /absolute/private/directory")
+		fmt.Fprintln(diag, "usage: olympus team supervise start|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain /absolute/private/directory")
 		return 2
 	}
 	if err := command(ctx, args[0], args[1], out); err != nil {
@@ -42,9 +42,9 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 	paused := func() bool { return exists(pause) }
 	switch op {
 	case "pause":
-		return privatejson.Write(pause, true, 0600)
+		return privatejson.WriteDurable(pause, true, 0600)
 	case "drain":
-		return privatejson.Write(drain, true, 0600)
+		return privatejson.WriteDurable(drain, true, 0600)
 	case "resume":
 		for _, path := range []string{drain, pause} {
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -52,7 +52,14 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			}
 		}
 		return nil
-	case "status", "start":
+	case "pause-author", "pause-reviewer":
+		return privatejson.WriteDurable(filepath.Join(dir, op), true, 0600)
+	case "resume-author", "resume-reviewer":
+		if err := os.Remove(filepath.Join(dir, "pause-"+op[7:])); err != nil && !os.IsNotExist(err) {
+			return invalid
+		}
+		return nil
+	case "verify", "status", "tasks", "logs", "start":
 	default:
 		return invalid
 	}
@@ -81,28 +88,79 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			}
 		}
 	}
-	if op == "status" {
+	for n, d := range state.Issues {
+		if d == nil || n <= 0 || d.Issue != n || d.Authorization <= 0 || d.ID != key(cfg.Team, cfg.Repo, n, d.Authorization) || d.Branch != "olympus/"+d.ID {
+			return invalid
+		}
+	}
+	authorPaused := func() bool { return paused() || exists(filepath.Join(dir, "pause-author")) }
+	reviewerPaused := func() bool { return paused() || exists(filepath.Join(dir, "pause-reviewer")) }
+	if op == "logs" {
+		return json.NewEncoder(out).Encode(state.History)
+	}
+	if op == "status" || op == "tasks" {
 		return json.NewEncoder(out).Encode(struct {
-			Running, Paused, Draining bool
-			LastScan, NextScan        time.Time
-			Owner                     string
-			Problem                   string
-			Runs                      int
-			Jobs                      map[int]*Job
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs})
+			Running, Paused, Draining    bool
+			LastScan, NextScan           time.Time
+			Owner                        string
+			Problem                      string
+			Runs                         int
+			Jobs                         map[int]*Job
+			Issues                       map[int]*Delivery
+			Author                       string
+			AuthorPaused, ReviewerPaused bool
+		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused()})
+	}
+	if op == "verify" {
+		if err := cfg.ready(ctx); err != nil {
+			return err
+		}
+		if cfg.Lifecycle.Enabled {
+			if err := cfg.writer().ready(ctx); err != nil {
+				return err
+			}
+		}
+		return json.NewEncoder(out).Encode(map[string]bool{"inventory": true, "workerStarted": false})
+	}
+	ids := []string{cfg.Bot}
+	if cfg.Lifecycle.Enabled {
+		ids = append(ids, cfg.Sender)
+	}
+	for _, id := range ids {
+		owner, err := publisherLock(cfg.Workspace, id)
+		if err != nil {
+			return err
+		}
+		defer owner.Close()
 	}
 	svc := service{cfg, os.Getenv("OLYMPUS_REVIEW_TOKEN"), os.Getenv("OLYMPUS_BOT_TOKEN"), os.Getenv("OLYMPUS_HISTORY_TOKEN"), slackwire.Client(&http.Client{Timeout: 15 * time.Second})}
-	e := engine{ready: cfg.ready, Journal: &state, source: svc, store: beads{filepath.Join(dir, "tasks"), cfg.Handle}, worker: bridge{filepath.Join(dir, "connect")}, now: time.Now, paused: paused}
+	e := engine{ready: cfg.ready, Journal: &state, source: svc, store: beads{filepath.Join(dir, "tasks"), cfg.Handle}, worker: bridge{filepath.Join(dir, "connect")}, now: time.Now, paused: reviewerPaused}
+	report := func() error {
+		return state.report(filepath.Join(dir, "report.json"), authorPaused() || reviewerPaused() || exists(drain))
+	}
 	e.save = func() error {
-		if privatejson.Write(path, state, 0600) != nil {
+		if privatejson.WriteDurable(path, state, 0600) != nil || report() != nil {
 			return invalid
 		}
 		return nil
 	}
+	authorAPI := svc
+	authorAPI.github = os.Getenv("OLYMPUS_AUTHOR_TOKEN")
+	authorAPI.bot = os.Getenv("OLYMPUS_AUTHOR_BOT_TOKEN")
+	co := coordinator{engine: &e, api: authorAPI, git: repository{filepath.Join(dir, "objects"), "https://github.com/" + cfg.Repo + ".git", authorAPI.github, cfg.Author}, author: bridge{filepath.Join(dir, "connect-author")}, graph: beads{filepath.Join(dir, "tasks"), cfg.Lifecycle.Writer}, available: cfg.writer().ready, stopped: authorPaused}
+	defer func() { _ = state.report(filepath.Join(dir, "report.json"), true) }()
 	delay := time.Minute
 	for ctx.Err() == nil && !exists(drain) {
 		if !paused() {
 			err := e.cycle(ctx)
+			if err == nil && cfg.Lifecycle.Enabled && !exists(drain) && !reviewerPaused() {
+				err = co.cycle(ctx)
+			}
+			if err != nil && cfg.Lifecycle.Enabled && !errors.Is(err, invalid) && !authorPaused() && !reviewerPaused() && !exists(drain) {
+				if noticeErr := co.alert(ctx, err); noticeErr != nil {
+					err = errors.Join(err, noticeErr)
+				}
+			}
 			if errors.Is(err, invalid) {
 				return invalid
 			}
@@ -118,6 +176,9 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 				return err
 			}
 		}
+		if report() != nil {
+			return invalid
+		}
 		until := time.Now().Add(delay)
 		for time.Now().Before(until) && !exists(drain) {
 			select {
@@ -128,4 +189,25 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// A second directory must not allow the same OS user to reuse a publisher.
+func publisherLock(workspace, bot string) (*os.File, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, invalid
+	}
+	dir := filepath.Join(home, ".local", "state", "olympus", "publishers")
+	if os.MkdirAll(dir, 0700) != nil {
+		return nil, invalid
+	}
+	f, err := os.OpenFile(filepath.Join(dir, key(workspace, bot)), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, invalid
+	}
+	if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		f.Close()
+		return nil, errors.New("publisher already in use or lock unavailable")
+	}
+	return f, nil
 }

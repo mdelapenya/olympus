@@ -34,7 +34,7 @@ gets a floating island in your own Observatory.
 | [NORMS.md](NORMS.md) and [LOOPS.md](LOOPS.md) | Reusable team rules and recurring work |
 | [FEDERATION.md](FEDERATION.md) | Extend the factory from a separate team repository |
 | [CHANNELS.md](CHANNELS.md) and [ACCOUNTS.md](ACCOUNTS.md) | Coordination and identity conventions |
-| [SUPERVISION.md](SUPERVISION.md) | Opt-in host review pilot, recovery and isolated tests |
+| [SUPERVISION.md](SUPERVISION.md) | Opt-in issue and review supervision, recovery and isolated tests |
 | [SECURITY.md](SECURITY.md) | Credential boundaries, review risks, and revocation |
 
 Sandbox enrollment commands require a host with Docker Sandboxes (`sbx`) and Git.

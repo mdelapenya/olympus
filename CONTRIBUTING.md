@@ -78,3 +78,8 @@ Use synthetic data in documentation and fixtures. Keep App IDs, workspace
 IDs, real repository names, credential files, and operator details in the
 operator's private configuration. Describe changes to credential scope or
 network access explicitly so a reviewer can check their effect.
+
+For supervisor changes run the [isolated suites](SUPERVISION.md#isolated-verification).
+The standalone Go module in `integration/supervisor` uses Testcontainers Go's
+Dolt module and the pinned Beads CLI. It needs Docker and no provider accounts.
+Run the managed-server script separately to exercise backup and restore.

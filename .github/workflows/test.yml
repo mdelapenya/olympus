@@ -50,3 +50,26 @@ jobs:
           go-version-file: integration/slack/go.mod
           cache-dependency-path: integration/slack/go.sum
       - run: sh integration/slack/test.sh
+
+  supervisor-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: integration/supervisor/go.mod
+          cache-dependency-path: integration/supervisor/go.sum
+      - name: Install verified Beads CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/steveyegge/beads/releases/download/v1.4.2/beads_1.4.2_linux_amd64.tar.gz -o beads.tar.gz
+          echo "14b7d8edd3c45a1799f45bdfdfcf1a57dd85a83ec05432d9bcc8f4eb434d676b  beads.tar.gz" | sha256sum -c -
+          mkdir beads-bin
+          tar -xzf beads.tar.gz -C beads-bin bd
+          echo "$RUNNER_TEMP/beads-bin" >> "$GITHUB_PATH"
+      - name: Exercise issue through cleanup with a disposable Dolt server
+        working-directory: integration/supervisor
+        run: go test -count=1 -timeout=8m -v .

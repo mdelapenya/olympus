@@ -34,9 +34,14 @@ var unavailable = errors.New("provider read or identity verification failed")
 
 func (s service) api(ctx context.Context, token, path string, in, out any) error {
 	method := "GET"
-	var body bytes.Buffer
 	if in != nil {
 		method = "POST"
+	}
+	return s.call(ctx, token, method, path, in, out)
+}
+func (s service) call(ctx context.Context, token, method, path string, in, out any) error {
+	var body bytes.Buffer
+	if in != nil {
 		if err := json.NewEncoder(&body).Encode(in); err != nil {
 			return err
 		}
@@ -286,6 +291,16 @@ func (s service) scan(ctx context.Context, jobs map[int]*Job) (Snapshot, error) 
 		p, err := s.convert(pr)
 		if err != nil || p.Number != n || pr.ChangedFiles == nil {
 			return snap, unavailable
+		}
+		if p.Open && p.Assigned && p.Author == s.Author {
+			reply, err := s.discussion(ctx, n, p.Head)
+			if err != nil {
+				return snap, err
+			}
+			if reply.ID > 0 {
+				p.ReplyID = reply.ID
+				p.ReplyKey = key(reply.Body)
+			}
 		}
 		snap.Pulls[n] = p
 		if j.Phase == "publishing" {

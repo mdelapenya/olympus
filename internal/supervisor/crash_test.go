@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,5 +84,44 @@ func TestAbruptExit(t *testing.T) {
 				t.Fatal(j, f.events)
 			}
 		})
+	}
+}
+
+// An interrupted model can leave edits behind. A later recovery attempt
+// must neither run the model again nor pretend an incomplete result exists.
+func TestWorkerKilledBeforeCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, contents string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("bridge", fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestWorkerProcess$ -- pilot-guest\n", bin))
+	write("git", `#!/bin/sh
+if test "$1" = diff; then echo patch; fi
+`)
+	write("codex", `#!/bin/sh
+echo released >> "$HOME/releases"
+kill -KILL "$PPID"
+`)
+	b := bridge{filepath.Join(dir, "bridge")}
+	j := Job{Pull: Pull{Head: head, Base: base}, Execution: "fixture"}
+	if _, err := b.run(t.Context(), policy(), j, func() error { return nil }); err == nil {
+		t.Fatal("killed guest returned a result")
+	}
+	j.Phase = "running"
+	if _, err := b.run(t.Context(), policy(), j, func() error { t.Fatal("released missing checkpoint"); return nil }); err == nil {
+		t.Fatal("unverified result")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "releases"))
+	if err != nil || string(raw) != "released\n" {
+		t.Fatal(err, string(raw))
 	}
 }

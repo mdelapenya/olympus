@@ -24,6 +24,16 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "worker-status":
+			if len(args) != 2 || supervisor.RuntimeStatus(ctx, args[1], os.Stdout) != nil {
+				return 1
+			}
+			return 0
+		case "author-worker":
+			if len(args) != 1 || supervisor.AuthorGuest(ctx, os.Stdin, os.Stdout) != nil {
+				return 1
+			}
+			return 0
 		case "review-worker":
 			if len(args) != 1 || supervisor.Guest(ctx, os.Stdin, os.Stdout) != nil {
 				return 1

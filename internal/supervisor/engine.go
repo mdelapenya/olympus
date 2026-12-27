@@ -94,6 +94,12 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if j != nil && j.Phase == "retired" {
 		return nil
 	}
+	if cfg.Lifecycle.Enabled && p.Open {
+		d := e.delivery(p.Number)
+		if d == nil || (d.Phase != "review" && d.Phase != "waiting-for-human") || p.Head != d.Head || p.Base != d.Base {
+			return nil
+		}
+	}
 	active := p.Open && p.Assigned && p.Author == cfg.Author
 	if j != nil && j.Phase == "publishing" {
 		r, ok := s.Reviews[j.Execution]
@@ -124,8 +130,11 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return err
 		}
 	}
-	if j != nil && j.Phase == "running" {
-		return interrupted
+	recovering := j != nil && j.Phase == "running"
+	if recovering {
+		if _, ok := e.worker.(bridge); !ok || j.Pull != p || !active {
+			return interrupted
+		}
 	}
 	// Before release the guest can only wait for a matching execution ID.
 	// A broken control pipe or timeout leaves no permission to infer or publish.
@@ -158,7 +167,8 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if p.Empty {
 		return nil
 	}
-	if j == nil || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
+	newReply := j != nil && j.Phase == "complete" && p.ReplyID != 0 && (p.ReplyID > j.ReplyID || p.ReplyID == j.ReplyID && p.ReplyKey != j.ReplyKey)
+	if j == nil || newReply || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
 		next := &Job{Pull: p, Generation: 1, Phase: "waiting", Deadline: business(now, cfg.ReminderHours, cfg.Zone), Escalate: now.Add(time.Duration(cfg.EscalationHours) * time.Hour)}
 		if j != nil {
 			next.Generation = j.Generation + 1
@@ -169,6 +179,10 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 		next.Execution = key(cfg.Team, cfg.Repo, p.Number, cfg.Reviewer, p.Head, p.Base, next.Generation)
 		next.Bead = "review-" + next.Execution
+		if d := e.delivery(p.Number); d != nil {
+			next.Parent = d.parent().Bead
+			next.Depends = d.Previous
+		}
 		j = next
 		e.Jobs[p.Number] = j
 		if err := e.save(); err != nil {
@@ -206,10 +220,16 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return err
 		}
 	}
-	if e.Runs >= cfg.MaxRuns || j.Attempts >= 3 {
+	if !recovering && (e.Runs >= cfg.MaxRuns || j.Attempts >= 3) {
 		return errors.New("run limit reached; operator decision required")
 	}
 	if err := e.save(); err != nil {
+		return err
+	}
+	if err := e.authorized(ctx, p.Number); err != nil {
+		if errors.Is(err, changed) {
+			return nil
+		}
 		return err
 	}
 	if err := e.ready(ctx); err != nil {
@@ -218,10 +238,12 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if err := e.store.claim(ctx, *j); err != nil {
 		return err
 	}
-	j.Phase = "starting"
-	j.Started = now
-	j.Attempts++
-	e.Runs++
+	if !recovering {
+		j.Phase = "starting"
+		j.Started = now
+		j.Attempts++
+		e.Runs++
+	}
 	if err := e.save(); err != nil {
 		return err
 	}
@@ -230,6 +252,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	check := func() (Snapshot, error) {
 		snap, err := e.source.scan(work, e.Jobs)
 		if err != nil {
+			return snap, err
+		}
+		if err := e.authorized(work, p.Number); err != nil {
 			return snap, err
 		}
 		if snap.Pulls[p.Number] != p || e.paused() {
@@ -245,7 +270,33 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 		return snap, e.store.verify(work, *j)
 	}
-	r, err := e.worker.run(work, cfg, *j, func() error {
+	input := *j
+	if svc, ok := e.source.(service); ok {
+		if p.ReplyID > 0 {
+			reply, err := svc.discussion(work, p.Number, p.Head)
+			if err != nil {
+				return err
+			}
+			if reply.ID != p.ReplyID || key(reply.Body) != p.ReplyKey {
+				return changed
+			}
+			input.discussion = reply.Body
+		}
+		if d := e.delivery(p.Number); d != nil {
+			issue, auth, err := svc.authorize(work, d.Issue)
+			if err != nil {
+				return err
+			}
+			if auth != d.Authorization {
+				return changed
+			}
+			input.discussion += "\n" + issue.Title + "\n" + issue.Body
+		}
+		if len(input.discussion) > 100000 {
+			return changed
+		}
+	}
+	r, err := e.worker.run(work, cfg, input, func() error {
 		snap, err := check()
 		if err != nil {
 			return err
@@ -268,6 +319,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if err != nil {
 		return err
 	}
+	e.record(*j, cfg.Handle, cfg.Runtime, "reviewed", e.now())
 	if j.Phase != "running" || !r.valid() {
 		return interrupted
 	}

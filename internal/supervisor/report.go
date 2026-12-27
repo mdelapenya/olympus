@@ -1,0 +1,77 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+)
+
+// Report is the only supervisor data exposed to Observatory. Never serialize
+// the private journal, provider payloads, worker output or transport paths.
+type Report struct {
+	At       time.Time `json:"at"`
+	LastScan time.Time `json:"lastScan"`
+	NextScan time.Time `json:"nextScan"`
+	Paused   bool      `json:"paused"`
+	Degraded bool      `json:"degraded"`
+	Work     []Summary `json:"work"`
+}
+type Summary struct {
+	Owner    string `json:"owner"`
+	Phase    string `json:"phase"`
+	Head     string `json:"head,omitempty"`
+	Issue    int    `json:"issue,omitempty"`
+	PR       int    `json:"pr,omitempty"`
+	Attempts int    `json:"attempts"`
+}
+
+func (j *Journal) report(path string, paused bool) error {
+	r := Report{At: time.Now().UTC(), LastScan: j.LastScan, NextScan: j.NextScan, Paused: paused, Degraded: j.Problem != ""}
+	for _, d := range j.Issues {
+		r.Work = append(r.Work, Summary{j.Policy.Lifecycle.Writer, d.Phase, d.Head, d.Issue, d.PR, d.Attempts})
+	}
+	for _, job := range j.Jobs {
+		r.Work = append(r.Work, Summary{j.Policy.Handle, job.Phase, job.Head, 0, job.Number, job.Attempts})
+	}
+	sort.Slice(r.Work, func(i, k int) bool {
+		a, b := r.Work[i], r.Work[k]
+		if a.Issue != b.Issue {
+			return a.Issue > b.Issue
+		}
+		return a.PR > b.PR
+	})
+	if len(r.Work) > 100 {
+		r.Work = r.Work[:100]
+	}
+	return privatejson.Write(path, r, 0600)
+}
+
+func ReadReport(path string) *Report {
+	if !filepath.IsAbs(path) {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 128<<10 {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	var r Report
+	if err != nil || json.Unmarshal(data, &r) != nil || r.At.IsZero() || len(r.Work) > 100 {
+		return nil
+	}
+	for _, item := range r.Work {
+		if !name.MatchString(item.Owner) || item.Head != "" && !sha.MatchString(item.Head) || item.Issue < 0 || item.PR < 0 {
+			return nil
+		}
+		switch item.Phase {
+		case "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "waiting-for-human", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
+		default:
+			return nil
+		}
+	}
+	return &r
+}
