@@ -105,6 +105,12 @@ const github = "https://api.github.com"
 
 func (s service) pulls() string { return github + "/repos/" + s.Repo + "/pulls" }
 func (s service) identity(ctx context.Context) error {
+	if err := s.githubIdentity(ctx); err != nil {
+		return err
+	}
+	return s.slackIdentity(ctx)
+}
+func (s service) githubIdentity(ctx context.Context) error {
 	var viewer struct {
 		Data   struct{ Viewer struct{ Login string } }
 		Errors []json.RawMessage
@@ -116,7 +122,7 @@ func (s service) identity(ctx context.Context) error {
 		return retries(ctx).fail("github", "identity-mismatch", "", true, "")
 	}
 	retries(ctx).verified("github")
-	return s.slackIdentity(ctx)
+	return nil
 }
 func (s service) slackIdentity(ctx context.Context) error {
 	return gatedSlack(ctx, s.verifySlackIdentity)

@@ -20,8 +20,9 @@ type Mention struct {
 }
 
 type mentionConfig struct {
-	Since   string
-	Senders []string
+	SourceBranch string
+	Since        string
+	Senders      []string
 }
 
 func (cfg mentionConfig) allowed(s Policy, user string) bool {
@@ -105,7 +106,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 	}
 	var err error
 	if e.feed != nil {
-		if cfg.Since != e.feed.config.Since || !slices.Equal(cfg.Senders, e.feed.config.Senders) {
+		if cfg.SourceBranch != e.feed.config.SourceBranch || cfg.Since != e.feed.config.Since || !slices.Equal(cfg.Senders, e.feed.config.Senders) {
 			return invalid
 		}
 		err = e.feed.deliver(queue)
@@ -145,7 +146,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		j := e.Mentions[ts]
 		j.Checked = e.now().UTC()
 		before := j.Attempts
-		problem := e.answer(ctx, s, j)
+		problem := e.answer(ctx, s, j, cfg.SourceBranch)
 		if errors.Is(problem, invalid) {
 			return problem
 		}
@@ -164,7 +165,7 @@ func addressed(m message, bot string) bool {
 	return (m.Subtype == "" || m.Subtype == "bot_message") && strings.Count(m.Text, "<@") == 1 && strings.Contains(m.Text, "<@"+bot+">") && !marker.MatchString(m.Text)
 }
 
-func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
+func (e *engine) answer(ctx context.Context, s service, j *Mention, branch string) error {
 	work, cancel := context.WithTimeout(ctx, time.Duration(s.TimeoutSeconds)*time.Second)
 	defer cancel()
 	snap := newSnapshot()
@@ -224,10 +225,23 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 	}
 	// Pin the normalized context for both the release and publication checks.
 	originalThread := slices.Clone(thread)
+	evidence, err := s.investigate(work, branch, input)
+	if err != nil {
+		return err
+	}
+	var source *investigation
+	if evidence.Head != "" {
+		source = &evidence
+	}
+	if j.Phase == "running" && j.Head != evidence.Head {
+		return changed
+	}
+	j.Head = evidence.Head
 	payload, _ := json.Marshal(struct {
 		Trigger, Recipient, Message string
 		Thread                      []message
-	}{j.Via, s.Bot, j.Request, originalThread})
+		Source                      *investigation `json:",omitempty"`
+	}{j.Via, s.Bot, j.Request, originalThread, source})
 	if len(payload) > 220000 {
 		return changed
 	}
@@ -258,6 +272,18 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 		}
 		if err := read(); err != nil {
 			return err
+		}
+		if source != nil {
+			current, err := s.investigate(work, branch, input)
+			if err != nil {
+				return err
+			}
+			if current != evidence {
+				return changed
+			}
+			if err = e.store.verify(work, j.Job); err != nil {
+				return err
+			}
 		}
 		if !slices.Equal(thread, originalThread) || input.Ts != j.Request || key(input.User, input.Text) != j.Digest || !addressed(input, s.Bot) || e.paused() {
 			return changed

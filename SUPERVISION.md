@@ -178,6 +178,29 @@ The worker sees the root and up to eleven messages ending at the request.
 A question closes on reply. Handoffs and requests missing review evidence
 leave an owned Beads task for follow-up. The chat turn grants no code changes,
 merge, or deployment. Use status to inspect Listener, Mentions and Attempts.
+### Read-only engineering investigations
+
+In an engineer's mentions.json, set `"SourceBranch":"main"` to opt in on
+a trusted team channel. Omit the field for conversation only. Restart the
+daemon after changing the file. The chief and mapped authors can ask the
+engineer to investigate, inspect or trace behavior, or send one canonical
+GitHub issue comment link in the enrolled repository. For example, mention
+the engineer and write “please read” followed by the comment link. Extra
+conversation senders cannot request source access. Formal reviews still
+use their own assignment checks.
+
+The broker verifies the GitHub identity, reads the issue and exact linked
+comment, and pins the configured branch. The guest fetches that commit
+and supplies a temporary tree of regular source files for read-only search.
+The tree excludes dotfiles, symlinks, submodules, binaries, files over
+512 KiB and recognized credentials. The file selection and credential
+filter are limited. Use a restricted runtime and a channel approved for the
+repository. An answer must cite a path and line in the snapshot. This
+checks the location, not the interpretation. The broker rechecks the thread,
+comment, branch and claim before release and reply. A concrete blocker can
+still require a human. No code change or GitHub publication is authorized.
+Existing completed or waiting handoffs are never replayed on upgrade.
+
 For rollback drain the host service, remove mentions.json and resume the
 service. Keep the delivery receiver and private journal intact.
 

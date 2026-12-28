@@ -365,7 +365,7 @@ func TestMentionRechecksSuppliedContext(t *testing.T) {
 			if err := e.save(); err != nil {
 				t.Fatal(err)
 			}
-			err := e.answer(t.Context(), svc, j)
+			err := e.answer(t.Context(), svc, j, "")
 			if !errors.Is(err, tc.want) || worker.calls != tc.calls || len(f.Posts) != tc.posts {
 				t.Fatalf("err=%v calls=%d posts=%d", err, worker.calls, len(f.Posts))
 			}
