@@ -67,8 +67,15 @@ func TestReconcilePages(t *testing.T) {
 				}
 			})}
 			svc := service{p, "github", "bot", "history", client}
-			snap, err := svc.scan(context.Background(), &Journal{})
-			if fail != "" {
+			state := &Journal{}
+			snap, err := svc.scan(context.Background(), state)
+			if fail != "" && fail != "identity" {
+				if err != nil || len(state.Backlog.Retry) != 1 || state.Backlog.Retry[0] != "10.1" || len(snap.Requests) != 0 {
+					t.Fatal(err, state.Backlog, snap.Requests)
+				}
+				return
+			}
+			if fail == "identity" {
 				if err == nil {
 					t.Fatal(fail)
 				}
@@ -430,5 +437,27 @@ func TestFirstDiscoveryIncludesExistingDiscussion(t *testing.T) {
 	}
 	if j := e.Jobs[1]; e.Runs != 1 || published != 1 || j == nil || j.ReplyID != 42 || j.ReplyKey != key(discussion) {
 		t.Fatal(e.Runs, published, j)
+	}
+}
+
+func TestBrokenBacklogParent(t *testing.T) {
+	f := setup()
+	s := f.Snapshot
+	s.Requests = map[string]Receipt{}
+	p := s.Pulls[1]
+	p.Number = 2
+	s.Pulls[2] = p
+	j := Journal{Backlog: SlackBacklog{Threads: []string{"11.1", "12.1"}}}
+	svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Query().Get("ts") {
+		case "":
+			return response(`{"ok":true,"messages":[]}`), nil
+		case "11.1":
+			return response(`{"ok":false}`), nil
+		}
+		return response(`{"ok":true,"messages":[{"ts":"12.1","user":"U1","text":"<@U2> Please review #2"}]}`), nil
+	})}}
+	if err := svc.routeSlack(t.Context(), &j, s); err != nil || len(j.Backlog.Retry) != 1 || len(s.Requests) != 1 {
+		t.Fatal(err, j.Backlog, s.Requests)
 	}
 }

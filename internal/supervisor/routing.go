@@ -11,6 +11,7 @@ import (
 type SlackBacklog struct {
 	Latest  string
 	Threads []string
+	Retry   []string `json:",omitempty"`
 }
 
 type messageScan struct {
@@ -131,10 +132,30 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 			return err
 		}
 	}
+	// Retry at most one failed parent per pass without pinning history pagination.
+	batch.Retry = slices.Clone(batch.Retry)
+	if len(batch.Retry) > 0 {
+		batch.Threads = append([]string{batch.Retry[0]}, batch.Threads...)
+		batch.Retry = batch.Retry[1:]
+	}
 	for count := 0; count < 4 && len(batch.Threads) > 0 && outstanding(); count++ {
-		if _, read := threads[batch.Threads[0]]; !read {
-			if err := s.messages(ctx, snap, batch.Threads[0]); err != nil {
-				return err
+		root := batch.Threads[0]
+		if _, read := threads[root]; !read {
+			part := newSnapshot()
+			part.Pulls = snap.Pulls
+			err := s.messages(ctx, part, root)
+			threads[root] = err
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if !slices.Contains(batch.Retry, root) {
+					batch.Retry = append(batch.Retry, root)
+				}
+			} else {
+				maps.Copy(snap.Requests, part.Requests)
+				maps.Copy(snap.Posts, part.Posts)
+				maps.Copy(snap.Announcements, part.Announcements)
 			}
 		}
 		batch.Threads = batch.Threads[1:]
