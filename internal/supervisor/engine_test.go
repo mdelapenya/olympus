@@ -509,7 +509,7 @@ func TestReviewRecoveryDoesNotStarveOtherPRs(t *testing.T) {
 	}
 }
 
-func TestAssignmentGitEnvironment(t *testing.T) {
+func TestGuestGitEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", dir)
@@ -526,13 +526,41 @@ func TestAssignmentGitEnvironment(t *testing.T) {
 [ -z "$GH_TOKEN$GITHUB_TOKEN$SLACK_APP_TOKEN$SLACK_BOT_TOKEN$ANTHROPIC_API_KEY$OPENAI_API_KEY$GIT_CONFIG_COUNT" ] || exit 1
 [ "$GIT_SSL_CAINFO:$HTTPS_PROXY:$GIT_TERMINAL_PROMPT" = "synthetic-ca:synthetic-proxy:0" ] || exit 1
 [ "$GIT_ASKPASS" = "$HOME/read-helper" ] || exit 1
-echo ok
+case "$1" in
+  -c) echo ok;;
+  rev-parse) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;;
+  write-tree) echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;;
+  diff) if [ "$2" != --exit-code ]; then echo patch; fi;;
+esac
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
 	w := assignedWorker{dir: dir}
 	if got, err := w.git(t.Context(), "fetch"); err != nil || got != "ok" {
 		t.Fatal(got, err)
+	}
+	checker := filepath.Join(dir, "check")
+	t.Setenv("OLYMPUS_CHECK", checker)
+	if err := os.WriteFile(checker, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(`#!/bin/sh
+echo '{"Verdict":"APPROVE","Body":"Verified"}'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, author := range []bool{false, true} {
+		req := request{Execution: "fixture", Repo: "sample/service", Runtime: "claude", Base: base, Head: head, Seconds: 10}
+		if author {
+			req.Task = "test change"
+		}
+		raw, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := guest(t.Context(), strings.NewReader(string(raw)+"\n\"fixture\"\n"), io.Discard, author); err != nil {
+			t.Fatalf("author=%v: %v", author, err)
+		}
 	}
 }
 

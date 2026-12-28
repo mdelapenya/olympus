@@ -26,8 +26,7 @@ func authorReady() error {
 
 func checkedChange(ctx context.Context, dir, head string) (result, error) {
 	git := func(args ...string) (string, error) {
-		cmd := process(ctx, "git", args...)
-		cmd.Dir = dir
+		cmd := guestGit(ctx, dir, args...)
 		var data capped
 		cmd.Stdout = &data
 		if cmd.Run() != nil {

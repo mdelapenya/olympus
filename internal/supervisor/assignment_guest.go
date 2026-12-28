@@ -86,11 +86,7 @@ func (w *assignedWorker) inspect(ctx context.Context) (string, error) {
 }
 
 func (w *assignedWorker) git(ctx context.Context, args ...string) (string, error) {
-	c := process(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"}, args...)...)
-	c.Dir = filepath.Join(w.dir, "checkout")
-	// The guest's scoped credential helper supplies private read access.
-	// Keep broker publication credentials out of Git and its subprocesses.
-	c.Env = append(networkEnvironment("XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GIT_ASKPASS", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH"), "GIT_TERMINAL_PROMPT=0")
+	c := guestGit(ctx, filepath.Join(w.dir, "checkout"), append([]string{"-c", "core.hooksPath=/dev/null", "-c", "http.followRedirects=false"}, args...)...)
 	var output capped
 	c.Stdout = &output
 	if c.Run() != nil {

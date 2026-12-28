@@ -178,17 +178,14 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 		}
 	}()
 	git := func(args ...string) error {
-		c := process(ctx, "git", args...)
-		c.Dir = dir
-		return c.Run()
+		return guestGit(ctx, dir, args...).Run()
 	}
 	var patch capped
 	if !req.Plan && req.Mention == "" {
 		if git("init", "-q") != nil || git("fetch", "-q", "--no-tags", "https://github.com/"+req.Repo+".git", req.Base, req.Head) != nil || git("checkout", "-q", "--detach", req.Head) != nil {
 			return failed
 		}
-		diff := process(ctx, "git", "diff", "--no-ext-diff", "--no-textconv", req.Base+"..."+req.Head, "--")
-		diff.Dir = dir
+		diff := guestGit(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", req.Base+"..."+req.Head, "--")
 		diff.Stdout = &patch
 		if !author && (diff.Run() != nil || patch.Len() == 0) {
 			return failed
@@ -372,6 +369,15 @@ func runtimeEnvironment(runtime string) []string {
 		return networkEnvironment("NODE_EXTRA_CA_CERTS", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 	}
 	return networkEnvironment("NODE_EXTRA_CA_CERTS", "CODEX_HOME", "OPENAI_API_KEY")
+}
+
+// The guest's scoped credential helper supplies private read access.
+// Keep broker publication credentials out of Git and its subprocesses.
+func guestGit(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	c := process(ctx, "git", args...)
+	c.Dir = dir
+	c.Env = append(networkEnvironment("XDG_CONFIG_HOME", "GH_CONFIG_DIR", "GIT_ASKPASS", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH"), "GIT_TERMINAL_PROMPT=0")
+	return c
 }
 
 func networkEnvironment(extra ...string) []string {
