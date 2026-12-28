@@ -53,13 +53,32 @@ func (s service) call(ctx context.Context, token, method, path string, in, out a
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
+	provider := "github"
+	if req.URL.Host == "slack.com" {
+		provider = "slack"
+	}
+	b := retries(ctx)
+	if err := b.gate(provider); err != nil {
+		return err
+	}
+	identity := path == github+"/graphql" || path == slack+"auth.test"
+	global := identity || strings.HasPrefix(path, s.pulls()+"?") || strings.HasPrefix(path, slack+"conversations.history")
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if global && ctx.Err() == nil {
+			return b.fail(provider, "unreachable", "", identity)
+		}
 		return unavailable
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 429 {
-		return errors.New("provider rate limited")
+	if resp.StatusCode == 401 {
+		return b.fail(provider, "authentication", "", identity)
+	}
+	if resp.StatusCode == 429 || resp.StatusCode == 403 && resp.Header.Get("Retry-After") != "" {
+		return b.fail(provider, "rate-limited", resp.Header.Get("Retry-After"), identity)
+	}
+	if resp.StatusCode >= 500 && global {
+		return b.fail(provider, "outage", resp.Header.Get("Retry-After"), identity)
 	}
 	if resp.StatusCode/100 != 2 {
 		return unavailable
@@ -67,6 +86,9 @@ func (s service) call(ctx context.Context, token, method, path string, in, out a
 	data, err := slackwire.ReadResponse(resp.Body, 8<<20)
 	if err != nil || json.Unmarshal(data, out) != nil {
 		return unavailable
+	}
+	if !identity {
+		delete(b, provider)
 	}
 	return nil
 }
@@ -80,9 +102,13 @@ func (s service) identity(ctx context.Context) error {
 		Data   struct{ Viewer struct{ Login string } }
 		Errors []json.RawMessage
 	}
-	if s.api(ctx, s.github, github+"/graphql", map[string]string{"query": "{viewer{login}}"}, &viewer) != nil || len(viewer.Errors) != 0 || viewer.Data.Viewer.Login != s.Reviewer {
-		return unavailable
+	if err := s.api(ctx, s.github, github+"/graphql", map[string]string{"query": "{viewer{login}}"}, &viewer); err != nil {
+		return err
 	}
+	if len(viewer.Errors) != 0 || viewer.Data.Viewer.Login != s.Reviewer {
+		return retries(ctx).fail("github", "identity-mismatch", "", true)
+	}
+	retries(ctx).verified("github")
 	return s.slackIdentity(ctx)
 }
 func (s service) slackIdentity(ctx context.Context) error {
@@ -96,10 +122,14 @@ func (s service) slackIdentity(ctx context.Context) error {
 			TeamID string `json:"team_id"`
 			UserID string `json:"user_id"`
 		}
-		if s.api(ctx, tok, slack+"auth.test", nil, &auth) != nil || !auth.OK || auth.TeamID != s.Workspace || tok == s.bot && auth.UserID != s.Bot {
-			return unavailable
+		if err := s.api(ctx, tok, slack+"auth.test", nil, &auth); err != nil {
+			return err
+		}
+		if !auth.OK || auth.TeamID != s.Workspace || tok == s.bot && auth.UserID != s.Bot {
+			return retries(ctx).fail("slack", "identity-mismatch", "", true)
 		}
 	}
+	retries(ctx).verified("slack")
 	return nil
 }
 

@@ -42,6 +42,7 @@ type subscription struct {
 	wake      chan struct{}
 }
 type channelGroup struct {
+	cooldown    map[string]retryBook
 	members     []*subscription
 	since, path string
 }
@@ -192,10 +193,17 @@ func (g *channelGroup) reconcile(ctx context.Context) error {
 			continue
 		}
 		s := service{p, "guest", "guest", "guest", guestClient(f.dir, p.Guest)}
-		if s.slackIdentity(ctx) != nil {
+		if g.cooldown == nil {
+			g.cooldown = map[string]retryBook{}
+		}
+		if g.cooldown[p.Handle] == nil {
+			g.cooldown[p.Handle] = retryBook{}
+		}
+		readerCtx := withRetries(ctx, g.cooldown[p.Handle])
+		if s.slackIdentity(readerCtx) != nil {
 			continue
 		}
-		if err := g.scan(ctx, s); err == nil || errors.Is(err, invalid) {
+		if err := g.scan(readerCtx, s); err == nil || errors.Is(err, invalid) {
 			return err
 		}
 	}

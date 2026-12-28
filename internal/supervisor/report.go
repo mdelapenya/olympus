@@ -13,13 +13,14 @@ import (
 // Report is the only supervisor data exposed to Observatory. Never serialize
 // the private journal, provider payloads, worker output or transport paths.
 type Report struct {
-	At       time.Time       `json:"at"`
-	LastScan time.Time       `json:"lastScan"`
-	NextScan time.Time       `json:"nextScan"`
-	Paused   bool            `json:"paused"`
-	Degraded bool            `json:"degraded"`
-	Requests []RequestStatus `json:"requests,omitempty"`
-	Work     []Summary       `json:"work"`
+	At        time.Time       `json:"at"`
+	LastScan  time.Time       `json:"lastScan"`
+	NextScan  time.Time       `json:"nextScan"`
+	Paused    bool            `json:"paused"`
+	Degraded  bool            `json:"degraded"`
+	Providers retryBook       `json:"providers,omitempty"`
+	Requests  []RequestStatus `json:"requests,omitempty"`
+	Work      []Summary       `json:"work"`
 }
 type Summary struct {
 	Owner    string `json:"owner"`
@@ -32,6 +33,7 @@ type Summary struct {
 
 func (j *Journal) report(path string, paused bool) error {
 	r := Report{At: time.Now().UTC(), LastScan: j.LastScan, NextScan: j.NextScan, Paused: paused, Degraded: j.Problem != ""}
+	r.Providers = j.Providers
 	r.Requests = j.requests(r.At)
 	if len(r.Requests) > 100 {
 		r.Requests = r.Requests[:100]
@@ -75,6 +77,16 @@ func ReadReport(path string) *Report {
 	var r Report
 	if err != nil || json.Unmarshal(data, &r) != nil || r.At.IsZero() || len(r.Work) > 100 {
 		return nil
+	}
+	for provider, h := range r.Providers {
+		if provider != "slack" && provider != "github" {
+			return nil
+		}
+		switch h.Reason {
+		case "authentication", "identity-mismatch", "outage", "unreachable", "rate-limited":
+		default:
+			return nil
+		}
 	}
 	if len(r.Requests) > 100 {
 		return nil

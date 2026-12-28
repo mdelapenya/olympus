@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -58,5 +59,59 @@ func TestPreparationBudget(t *testing.T) {
 	e := f.restart()
 	if e.cycle(t.Context()) == nil || f.restart().Runs != 1 || f.restart().Jobs[1].Phase != "running" {
 		t.Fatal("missing durable release")
+	}
+}
+
+func TestProviderCooldownAndIndependentIntake(t *testing.T) {
+	for _, status := range []int{401, 429, 503} {
+		calls := 0
+		svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "slack.com" {
+				return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
+			}
+			calls++
+			if calls <= 2 {
+				r := response("private diagnostic")
+				r.StatusCode = status
+				r.Header = http.Header{"Retry-After": {"600"}}
+				return r, nil
+			}
+			return response(`{"data":{"viewer":{"login":"reader"}}}`), nil
+		})}}
+		b := retryBook{}
+		now := time.Now()
+		for i := 1; i <= 2; i++ {
+			ctx := withRetries(t.Context(), b)
+			if svc.identity(ctx) == nil || b["github"].Failures != i {
+				t.Fatal(status, b)
+			}
+			if status != 401 && b["github"].RetryAt.Before(now.Add(600*time.Second)) {
+				t.Fatal(b)
+			}
+			data, _ := json.Marshal(b)
+			b = retryBook{}
+			if json.Unmarshal(data, &b) != nil {
+				t.Fatal("restore")
+			}
+			ctx = withRetries(t.Context(), b)
+			for range 20 {
+				if svc.identity(ctx) == nil || svc.slackIdentity(ctx) != nil {
+					t.Fatal("isolation")
+				}
+			}
+			if calls != i {
+				t.Fatal("ignored cooldown", calls)
+			}
+			h := b["github"]
+			h.RetryAt = time.Time{}
+			b["github"] = h
+		}
+		if err := svc.identity(withRetries(t.Context(), b)); err != nil || calls != 3 || len(b) != 0 {
+			t.Fatal(err, calls)
+		}
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if !retryAfter(now.Format(http.TimeFormat), now).Equal(now) {
+		t.Fatal("HTTP date")
 	}
 }

@@ -29,6 +29,9 @@ func (e *engine) notify(ctx context.Context, s Snapshot, j *Job, kind, body stri
 		return nil
 	}
 	if !s.Posts[id] {
+		if err := retries(ctx).gate("slack"); err != nil {
+			return err
+		}
 		if e.Writes[id] != "" {
 			return uncertain
 		}
@@ -397,6 +400,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 				return saveErr
 			}
 		}
+		return err
+	}
+	if err := retries(work).gate("github"); err != nil {
 		return err
 	}
 	j.Phase = "publishing"

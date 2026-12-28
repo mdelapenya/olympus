@@ -22,8 +22,9 @@ type providerRequest struct {
 	Body        json.RawMessage
 }
 type providerResponse struct {
-	Status int
-	Body   json.RawMessage
+	RetryAfter string
+	Status     int
+	Body       json.RawMessage
 }
 
 func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -54,7 +55,11 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 	if cmd.Wait() != nil || err != nil || json.Unmarshal(raw, &reply) != nil || reply.Status < 100 || reply.Status > 599 {
 		return nil, unavailable
 	}
-	return &http.Response{StatusCode: reply.Status, Body: io.NopCloser(bytes.NewReader(reply.Body)), Header: make(http.Header), Request: req}, nil
+	header := make(http.Header)
+	if at := retryAfter(reply.RetryAfter, time.Now()); !at.IsZero() {
+		header.Set("Retry-After", at.UTC().Format(http.TimeFormat))
+	}
+	return &http.Response{StatusCode: reply.Status, Body: io.NopCloser(bytes.NewReader(reply.Body)), Header: header, Request: req}, nil
 }
 
 var reviewRead = regexp.MustCompile(`^/(pulls(/[0-9]+(/reviews)?)?|issues/[0-9]+(/comments)?|git/ref/heads/[a-zA-Z0-9_.-]+)$`)
@@ -108,10 +113,12 @@ func ReviewAPI(ctx context.Context, repo, channel, githubToken, bot string, in i
 	}
 	defer resp.Body.Close()
 	data, err := slackwire.ReadResponse(resp.Body, 8<<20)
-	if err != nil || !json.Valid(data) {
+	if resp.StatusCode/100 != 2 {
+		data = json.RawMessage("null")
+	} else if err != nil || !json.Valid(data) {
 		return unavailable
 	}
-	return json.NewEncoder(out).Encode(providerResponse{resp.StatusCode, data})
+	return json.NewEncoder(out).Encode(providerResponse{resp.Header.Get("Retry-After"), resp.StatusCode, data})
 }
 
 // Validate and authenticate the exact request that will be sent.

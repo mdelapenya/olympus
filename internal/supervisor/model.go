@@ -143,6 +143,7 @@ func (j *Job) freshRequest(r Receipt) bool {
 }
 
 type Journal struct {
+	Providers          retryBook     `json:",omitempty"`
 	feed               *subscription // daemon only, never persisted
 	InboxRevision      string
 	Mentions           map[string]*Mention
