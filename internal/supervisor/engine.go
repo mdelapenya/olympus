@@ -60,9 +60,9 @@ func (e *engine) cycle(ctx context.Context) error {
 	now := e.now().UTC()
 	// Record GitHub evidence even if Slack fails or a different PR runs first.
 	revoked := false
-	for n, p := range s.Pulls {
-		j := e.Jobs[n]
-		if j != nil && !j.Revoked && j.Phase != "retired" && (s.excluded[n] == "reassigned" || !p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "") {
+	for n, j := range e.Jobs {
+		p, observed := s.Pulls[n]
+		if j != nil && !j.Revoked && j.Phase != "retired" && (s.excluded[n] == "reassigned" || observed && (!p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "")) {
 			j.Revoked = true
 			j.RetiredAt = now
 			revoked = true

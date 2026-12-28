@@ -288,14 +288,18 @@ func TestFractionalSlackEnrollment(t *testing.T) {
 }
 
 func TestRemovalWithUnavailableSlack(t *testing.T) {
-	for _, fail := range []string{"blocked", "post", "inventory"} {
+	for _, fail := range []string{"blocked", "post", "inventory", "partial"} {
 		f := setup()
 		f.tick(t)
 		f.tick(t)
 		p := f.Pulls[1]
 		p.Assigned = false
 		f.Pulls[1] = p
-		if fail == "inventory" {
+		if fail == "partial" {
+			delete(f.Pulls, 1)
+			f.excluded[1] = "reassigned"
+			f.failure = fail
+		} else if fail == "inventory" {
 			p.Assigned = true
 			f.Pulls[1] = p
 			f.excluded[1] = "reassigned"
