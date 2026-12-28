@@ -158,4 +158,4 @@ be running cannot be replaced from its heartbeat alone. Preserve the
 private guest checkout and any result until the operator verifies recovery.
 Never publish raw diagnostic logs or grant files in a public issue.
 
-The optional [T3 LAN forwarder](TEAM_LAN.md) runs alongside channel scanners in the host daemon. It has a separate opt-in configuration and uses a foreground SSH stream per connection. It has no role in review authorization.
+The optional [T3 LAN forwarder](TEAM_LAN.md) runs alongside channel scanners in the host daemon. It has a separate opt-in configuration and maintains one foreground SSH session per route and multiplexes isolated client streams over it. It has no role in review authorization.

@@ -25,6 +25,11 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "t3-tunnel":
+			if len(args) != 2 || teamlan.ServeTunnel(ctx, args[1], os.Stdin, os.Stdout) != nil {
+				return 1
+			}
+			return 0
 		case "t3-stream":
 			if len(args) != 2 || teamlan.Stream(ctx, args[1], os.Stdin, os.Stdout) != nil {
 				return 1

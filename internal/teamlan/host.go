@@ -108,10 +108,8 @@ type dialer func(context.Context, route) (net.Conn, error)
 func transport(members map[string]Member) dialer {
 	return func(ctx context.Context, r route) (net.Conn, error) {
 		m := members[r.Handle]
-		if m.Ready(ctx) != nil {
-			return nil, unavailable
-		}
-		cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6", "--", m.Guest+".sbx", "exec ~/.local/state/olympus/reviewer/agent t3-stream "+r.EnvironmentID)
+
+		cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6", "--", m.Guest+".sbx", "exec ~/.local/state/olympus/reviewer/agent t3-tunnel "+r.EnvironmentID)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
 		a, b := net.Pipe()
 		cmd.Stdout = b
@@ -280,7 +278,20 @@ func Control(ctx context.Context, op, root string, members map[string]Member, ou
 			}
 		}
 	}
-	result, err := cfg.check(ctx, ip, transport(members), trial)
+	var dial dialer
+	if trial {
+		sessions := map[string]dialer{}
+		for _, r := range cfg.Routes {
+			t := new(tunnel)
+			defer t.close()
+			if err := t.refresh(ctx, members[r.Handle], r, transport(members)); err != nil {
+				return fmt.Errorf("%s: %w", r.Handle, err)
+			}
+			sessions[r.Handle] = openStream(t.session)
+		}
+		dial = func(ctx context.Context, r route) (net.Conn, error) { return sessions[r.Handle](ctx, r) }
+	}
+	result, err := cfg.check(ctx, ip, dial, trial)
 	if err != nil {
 		return err
 	}
@@ -301,10 +312,15 @@ func Run(ctx context.Context, root string, members map[string]Member) {
 	approved := filepath.Join(root, "lan.enabled.json")
 	status := filepath.Join(root, "lan.status.json")
 	active := map[string]listener{}
+	tunnels := map[string]*tunnel{}
 	reset := func() {
 		for k, l := range active {
 			l.stop()
 			delete(active, k)
+		}
+		for k, t := range tunnels {
+			t.close()
+			delete(tunnels, k)
 		}
 		_ = os.Remove(status)
 	}
@@ -339,7 +355,12 @@ func Run(ctx context.Context, root string, members map[string]Member) {
 				var wg sync.WaitGroup
 				ok := make([]bool, len(cfg.Routes))
 				for i, r := range cfg.Routes {
-					wg.Go(func() { ok[i] = probe(ctx, dial, r) == nil })
+					t := tunnels[r.Handle]
+					if t == nil {
+						t = new(tunnel)
+						tunnels[r.Handle] = t
+					}
+					wg.Go(func() { ok[i] = t.refresh(ctx, members[r.Handle], r, dial) == nil })
 				}
 				wg.Wait()
 				current, err := cfg.local(ctx)
@@ -351,6 +372,7 @@ func Run(ctx context.Context, root string, members map[string]Member) {
 					for i, r := range cfg.Routes {
 						l, exists := active[r.Handle]
 						if !ok[i] {
+							tunnels[r.Handle].close()
 							if exists {
 								l.stop()
 								delete(active, r.Handle)
@@ -358,16 +380,18 @@ func Run(ctx context.Context, root string, members map[string]Member) {
 							continue
 						}
 						if !exists {
+							open := openStream(tunnels[r.Handle].session)
 							guard := func(session context.Context, route route) (net.Conn, error) {
 								current, err := cfg.local(session)
 								var live config
 								if err != nil || current != ip || read(approved, &live) != nil || !reflect.DeepEqual(cfg, live) {
 									return nil, invalid
 								}
-								return dial(session, route)
+								return open(session, route)
 							}
 							l, err = start(ctx, ip, prefix, r.Port, r, guard)
 							if err != nil {
+								tunnels[r.Handle].close()
 								continue
 							}
 							active[r.Handle] = l

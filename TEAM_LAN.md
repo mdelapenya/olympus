@@ -54,9 +54,12 @@ the prior configuration for rollback. Never stop another port owner implicitly.
 
 The daemon binds the configured interface address only when the subnet,
 router IP and ARP hardware address match. It checks the source subnet and
-network before accepting work. A separate inventory check verifies that
-the guest and immutable sandbox ID still match enrollment. The foreground
-SSH command discovers the T3 port from the guest's server-runtime.json
+network before accepting work. A health check before publication and every 15 seconds verifies that
+the guest and immutable sandbox ID still match enrollment. Olympus keeps one
+foreground SSH session per route and uses yamux to open a separate stream
+for each client. Only the health check can start a session. Failed checks
+withdraw the route and close the session before a subsequent retry. The
+guest agent discovers the T3 port from the guest's server-runtime.json
 under ~/.t3/userdata. Only loopback ports 3773 and 38733 are supported.
 The guest checks /.well-known/t3/environment on the exact TCP connection
 it then relays. Raw bidirectional forwarding supports WebSocket upgrades.
