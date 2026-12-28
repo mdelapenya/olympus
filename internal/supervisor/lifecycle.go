@@ -299,13 +299,10 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 			if current != expected {
 				return c.decision(ctx, d, "blocked", "Inspect an unexpected branch change.")
 			}
-			if err = c.graph.claim(ctx, d.task("author")); err != nil {
+			if err = c.graph.verify(ctx, d.task("author")); err != nil {
 				return err
 			}
 			if d.PR != 0 {
-				if err = c.graph.verify(ctx, d.task("author")); err != nil {
-					return err
-				}
 				if _, err = c.correction(ctx, *d); err != nil {
 					return c.correctionError(ctx, d, err)
 				}
@@ -442,6 +439,7 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		return c.decision(ctx, d, "blocked", "Reduce the issue or review context and take over.")
 	}
 	job := d.task("author")
+	job.Phase = "starting"
 	if d.PR != 0 && !recovering {
 		job.Head = d.Head
 		// Journal intent before the graph write. A restart cannot treat a claimed task as unstarted.
@@ -453,7 +451,7 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 	if recovering {
 		job.Phase = "running"
 	}
-	if err := c.graph.claim(ctx, job); err != nil {
+	if err := workerOwnership(ctx, c.graph, job); err != nil {
 		return err
 	}
 	work, cancel := context.WithTimeout(ctx, time.Duration(c.Policy.TimeoutSeconds)*time.Second)

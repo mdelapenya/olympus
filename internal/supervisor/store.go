@@ -16,6 +16,19 @@ type tasks interface {
 	close(context.Context, Job, string) error
 }
 
+// Only unreleased work may acquire a lease. A cached result is evidence
+// of execution, never authority to replace a lost claim.
+func workerOwnership(ctx context.Context, store tasks, j Job) error {
+	switch j.Phase {
+	case "running":
+		return store.verify(ctx, j)
+	case "starting", "waiting":
+		return store.claim(ctx, j)
+	default:
+		return invalid
+	}
+}
+
 type beads struct{ dir, actor string }
 
 var ownership = errors.New("check Beads server, task owner and lease")

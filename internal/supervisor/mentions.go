@@ -280,13 +280,8 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 			return err
 		}
 	}
-	if j.Phase == "starting" {
-		if err := e.store.claim(work, j.Job); err != nil {
-			return err
-		}
-	}
-	if j.Phase != "starting" && j.Phase != "running" {
-		return invalid
+	if err := workerOwnership(work, e.store, j.Job); err != nil {
+		return err
 	}
 	check := func() error {
 		if e.paused() {

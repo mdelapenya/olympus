@@ -723,3 +723,14 @@ func TestInterruptedRequestStatusSurvivesRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerOwnershipNeverRefreshesReleasedClaims(t *testing.T) {
+	f := setup()
+	f.failure = "owner"
+	if err := workerOwnership(t.Context(), f, Job{Phase: "running"}); !errors.Is(err, ownership) || len(f.events) != 0 {
+		t.Fatal(err, f.events)
+	}
+	if err := workerOwnership(t.Context(), f, Job{Phase: "complete"}); !errors.Is(err, invalid) || len(f.events) != 0 {
+		t.Fatal(err, f.events)
+	}
+}

@@ -259,7 +259,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 	if e.paused() {
 		return changed
 	}
-	if err = e.store.claim(ctx, j.Job); err != nil {
+	if err = workerOwnership(ctx, e.store, j.Job); err != nil {
 		return err
 	}
 	if !recovering {
