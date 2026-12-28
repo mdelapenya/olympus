@@ -454,6 +454,7 @@ func TestBrokenBacklogParent(t *testing.T) {
 	p.Number = 2
 	s.Pulls[2] = p
 	j := Journal{Backlog: SlackBacklog{Threads: []string{"11.1", "12.1"}}}
+	j.Receipts = map[string]Receipt{"old": {PR: 1, Thread: "11.1", Head: head}}
 	svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.Query().Get("ts") {
 		case "":

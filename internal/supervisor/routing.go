@@ -142,7 +142,11 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	for count := 0; count < 4 && len(batch.Threads) > 0 && outstanding(); count++ {
 		root := batch.Threads[0]
-		if _, read := threads[root]; !read {
+		if prior, read := threads[root]; read && prior != nil {
+			if !slices.Contains(batch.Retry, root) {
+				batch.Retry = append(batch.Retry, root)
+			}
+		} else if !read {
 			part := newSnapshot()
 			part.Pulls = snap.Pulls
 			err := s.messages(ctx, part, root)
