@@ -228,7 +228,9 @@ and interactive sessions must not share publication credentials.
    follows the existing thread without another request. On the same head,
    the reviewer can post `/olympus fix FULL_SHA` and the author can post
    `/olympus review FULL_SHA` in the PR discussion. Put details on the next
-   line. Ordinary comments cannot release work.
+   line. Ordinary comments cannot release work. The latest decisive review
+   or fix command wins by submission or edit time. If the time is missing
+   or two decisions tie, Olympus holds the merge for reconciliation.
 4. Automatic squash merge requires AutoMerge, current authorization,
    an unchanged base, the exact checked head, the independently published
    approval and a clean, mergeable PR. Configure branch protection without

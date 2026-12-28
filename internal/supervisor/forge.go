@@ -42,6 +42,9 @@ type pullState struct {
 }
 
 type feedback struct {
+	Submitted   time.Time `json:"submitted_at"`
+	Created     time.Time `json:"created_at"`
+	Updated     time.Time `json:"updated_at"`
 	ID          int64
 	State, Body string
 	URL         string `json:"html_url"`
@@ -176,25 +179,47 @@ func (s service) feedback(ctx context.Context, d *Delivery) (feedback, error) {
 		return feedback{}, err
 	}
 	var latest feedback
+	// Review and issue comment IDs belong to different sequences. Only
+	// provider timestamps can order them. Never guess at a tied verdict.
+	var latestAt time.Time
+	var tied bool
+	consider := func(candidate feedback, at time.Time) {
+		if at.After(latestAt) {
+			latest, latestAt, tied = candidate, at, false
+		} else if at.Equal(latestAt) {
+			tied = true
+		}
+	}
 	for _, r := range rows {
 		if r.User.Login != s.Reviewer || r.Commit != d.Head || r.State == "COMMENTED" || r.State == "PENDING" {
 			continue
 		}
-		if r.ID <= 0 || r.URL != s.url(d.PR)+"#pullrequestreview-"+strconv.FormatInt(r.ID, 10) {
+		if r.Submitted.IsZero() || r.ID <= 0 || r.URL != s.url(d.PR)+"#pullrequestreview-"+strconv.FormatInt(r.ID, 10) {
 			return feedback{}, unavailable
 		}
-		latest = r
+		consider(r, r.Submitted)
 	}
 	comments, err := pages[feedback](ctx, s, fmt.Sprintf("%s/issues/%d/comments", s.repoURL(), d.PR))
 	if err != nil {
 		return feedback{}, err
 	}
 	for _, c := range comments {
-		if c.User.Login == s.Reviewer && strings.HasPrefix(c.Body, "/olympus fix "+d.Head+"\n") && c.ID > 0 && c.URL == s.url(d.PR)+"#issuecomment-"+strconv.FormatInt(c.ID, 10) {
-			latest = c
-			latest.State = "CHANGES_REQUESTED"
-			latest.Commit = d.Head
+		if c.User.Login != s.Reviewer || !strings.HasPrefix(c.Body, "/olympus fix "+d.Head+"\n") {
+			continue
 		}
+		if c.ID <= 0 || c.URL != s.url(d.PR)+"#issuecomment-"+strconv.FormatInt(c.ID, 10) || c.Created.IsZero() || !c.Updated.IsZero() && c.Updated.Before(c.Created) {
+			return feedback{}, unavailable
+		}
+		at := c.Created
+		if !c.Updated.IsZero() {
+			at = c.Updated
+		}
+		c.State = "CHANGES_REQUESTED"
+		c.Commit = d.Head
+		consider(c, at)
+	}
+	if tied {
+		return feedback{}, unavailable
 	}
 	return latest, nil
 }

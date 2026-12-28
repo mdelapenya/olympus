@@ -140,7 +140,7 @@ func (w *world) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			id := len(w.reviews) + 1
 			state := map[string]string{"REQUEST_CHANGES": "CHANGES_REQUESTED", "APPROVE": "APPROVED"}[body["event"]]
-			review := map[string]any{"id": id, "commit_id": body["commit_id"], "body": body["body"], "state": state, "user": map[string]string{"login": token}, "html_url": fmt.Sprintf("https://github.com/sample/service/pull/12#pullrequestreview-%d", id)}
+			review := map[string]any{"submitted_at": "2026-01-02T10:00:00Z", "id": id, "commit_id": body["commit_id"], "body": body["body"], "state": state, "user": map[string]string{"login": token}, "html_url": fmt.Sprintf("https://github.com/sample/service/pull/12#pullrequestreview-%d", id)}
 			w.reviews = append(w.reviews, review)
 			out = review
 		} else {
@@ -308,7 +308,7 @@ func TestManualMergeAfterCoverageRetires(t *testing.T) {
 	cfg.Lifecycle.Base = "main"
 	link := cfg.url(12) + "#pullrequestreview-1"
 	w := &world{t: t, merged: strings.Repeat("c", 40), branch: "olympus/fixture", base: base, body: "Channel: Slack\nIssue: Closes #7\nReviewers: @reader\n\n<!-- olympus:fixture -->",
-		reviews: []map[string]any{{"commit_id": head, "state": "APPROVED", "user": map[string]string{"login": "reader"}, "id": 1, "html_url": link}}}
+		reviews: []map[string]any{{"submitted_at": "2026-01-02T10:00:00Z", "commit_id": head, "state": "APPROVED", "user": map[string]string{"login": "reader"}, "id": 1, "html_url": link}}}
 	d := &Delivery{ID: "fixture", Issue: 7, PR: 12, Phase: "waiting-for-human", Head: head, Checked: head, Base: base, Branch: w.branch}
 	f := setup()
 	e := f.restart()

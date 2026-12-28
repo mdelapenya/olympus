@@ -253,3 +253,45 @@ func TestRecoverRequestThreadFromMarker(t *testing.T) {
 		t.Fatal(err, d)
 	}
 }
+
+func TestFeedbackChronology(t *testing.T) {
+	const before = "2026-01-02T09:00:00Z"
+	const approval = "2026-01-02T10:00:00Z"
+	const after = "2026-01-02T11:00:00Z"
+	for _, tc := range []struct{ name, submitted, created, updated, want string }{
+		{"older fix", approval, before, "", "APPROVED"},
+		{"newer fix", approval, after, "", "CHANGES_REQUESTED"},
+		{"edited fix", approval, before, after, "CHANGES_REQUESTED"},
+		{"tie", approval, approval, "", ""},
+		{"missing review time", "", before, "", ""},
+		{"missing fix time", approval, "", "", ""},
+		{"invalid edit order", approval, after, before, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := policy()
+			s := service{Policy: p, github: "reader", client: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				row := map[string]any{"user": map[string]string{"login": p.Reviewer}}
+				if strings.HasSuffix(req.URL.Path, "/reviews") {
+					row["id"], row["state"], row["commit_id"], row["html_url"] = 1, "APPROVED", head, p.url(1)+"#pullrequestreview-1"
+					if tc.submitted != "" {
+						row["submitted_at"] = tc.submitted
+					}
+				} else {
+					row["id"], row["body"], row["html_url"] = 22, "/olympus fix "+head+"\nPlease revise", p.url(1)+"#issuecomment-22"
+					if tc.created != "" {
+						row["created_at"] = tc.created
+					}
+					if tc.updated != "" {
+						row["updated_at"] = tc.updated
+					}
+				}
+				data, _ := json.Marshal([]any{row})
+				return response(string(data)), nil
+			})}}
+			got, err := s.feedback(t.Context(), &Delivery{PR: 1, Head: head})
+			if got.State != tc.want || (err != nil) != (tc.want == "") {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
