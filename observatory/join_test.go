@@ -198,7 +198,7 @@ func TestTeamCollectorRefreshRejectsOldCompletion(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			c, path := joinedFixture(t)
 			inventory := filepath.Join(c.Root, "team", "agents.json")
-			putMapping(t, inventory, `{"gamma":{"sandbox":"worker-c","sandboxId":"id-c","island":5}}`)
+			putMapping(t, inventory, `{"gamma":{"sandbox":"worker-c","sandboxId":"id-c","island":4}}`)
 			putMapping(t, path, `{"gamma":{"limit":1}}`)
 			c.Period = 5 * time.Millisecond
 			c.Run = func(_ context.Context, _, _ string, _ []string, _ io.Reader, _ int64) ([]byte, error) {
@@ -250,13 +250,25 @@ func TestTeamCollectorRefreshRejectsOldCompletion(t *testing.T) {
 			} else {
 				putMapping(t, path, `{"gamma":{"limit":2,"t3":true,"island":2}}`)
 			}
-			select {
-			case s := <-snapshots:
-				if s.Agents[0].Status != "Connecting" {
-					t.Fatalf("new generation: %+v", s)
+			// An old Connecting snapshot can already be waiting on the channel.
+			// Observe the changed roster before releasing the old sample.
+			wantArt := 5
+			if change == "mapping" {
+				wantArt = 2
+			}
+		refresh:
+			for {
+				select {
+				case s := <-snapshots:
+					if len(s.Agents) != 1 || s.Agents[0].Status != "Connecting" {
+						t.Fatalf("new generation: %+v", s)
+					}
+					if s.Agents[0].Art == wantArt {
+						break refresh
+					}
+				case <-ctx.Done():
+					t.Fatal("refresh")
 				}
-			case <-ctx.Done():
-				t.Fatal("refresh")
 			}
 			close(release)
 			for {
@@ -267,10 +279,7 @@ func TestTeamCollectorRefreshRejectsOldCompletion(t *testing.T) {
 						t.Fatal("old completion published")
 					}
 					if v.Status == "Connected" {
-						wantArt := 5
-						if change == "mapping" {
-							wantArt = 2
-						}
+
 						if v.Art != wantArt || v.Files == nil || *v.Files != 22 || len(s.Events) != 0 {
 							t.Fatalf("new completion: %+v", s)
 						}
