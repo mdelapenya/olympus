@@ -56,6 +56,14 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 			err = s.messages(ctx, part, thread)
 			threads[thread] = err
 			if err == nil {
+				if s.secondary {
+					// A thread read revalidates existing admissions. Only the
+					// direct mention handler may admit a secondary request.
+					maps.DeleteFunc(part.Requests, func(id string, live Receipt) bool {
+						r, ok := state.Receipts[id]
+						return !ok || r.Actor != live.Actor || r.PR != live.PR || r.Thread != live.Thread || r.Head != "" && r.Head != live.Head
+					})
+				}
 				maps.Copy(snap.Requests, part.Requests)
 				maps.Copy(snap.Posts, part.Posts)
 				maps.Copy(snap.Announcements, part.Announcements)

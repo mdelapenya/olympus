@@ -146,3 +146,32 @@ func TestProviderBridgeRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSecondaryThreadCannotAdmitSibling(t *testing.T) {
+	_, routes := extraReviewPolicy(t)
+	p := routes["sample/tools"]
+	p.AdditionalAuthors[0] = Candidate{Login: "peer", Bot: "U5"}
+	root := message{User: "U5", Ts: "110.1", Text: "<@U2> review <" + p.url(91) + "> " + head}
+	sibling := message{User: "U4", Ts: "111.1", Thread: root.Ts, Text: root.Text}
+	j := Journal{routes: map[string]Policy{p.Repo: p}}
+	ok, err := j.routeReview(root, root.Ts, time.Now())
+	if !ok || err != nil {
+		t.Fatal(err)
+	}
+	svc := service{p, "github", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		b, _ := json.Marshal(map[string]any{"ok": true, "messages": []message{root, sibling}})
+		return response(string(b)), nil
+	})}}
+	for _, admit := range []bool{false, true} {
+		if admit {
+			if ok, err = j.routeReview(sibling, root.Ts, time.Now()); !ok || err != nil {
+				t.Fatal(err)
+			}
+		}
+		snap := newSnapshot()
+		snap.Pulls[91] = Pull{Number: 91, Author: p.Author, Open: true, Assigned: true, Head: head}
+		if err = svc.routeSlack(t.Context(), &Journal{Receipts: j.Repositories[p.Repo].Receipts}, snap); err != nil || (len(snap.Requests) == 1) != admit {
+			t.Fatal(err, snap.Requests)
+		}
+	}
+}
