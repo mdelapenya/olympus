@@ -119,6 +119,9 @@ func (s service) identity(ctx context.Context) error {
 	return s.slackIdentity(ctx)
 }
 func (s service) slackIdentity(ctx context.Context) error {
+	return gatedSlack(ctx, s.verifySlackIdentity)
+}
+func (s service) verifySlackIdentity(ctx context.Context) error {
 	for i, tok := range []string{s.bot, s.reader} {
 		if i == 1 && tok == s.bot {
 			break

@@ -73,6 +73,15 @@ func withSlackGate(ctx context.Context, f *subscription) context.Context {
 	return context.WithValue(ctx, slackGateKey{}, f)
 }
 
+// Run an entire logical operation under one gate, including validation.
+// Nested API calls use the same retry book without reentering the mutex.
+func gatedSlack(ctx context.Context, call func(context.Context) error) error {
+	if f, ok := ctx.Value(slackGateKey{}).(*subscription); ok {
+		return f.slackCall(ctx, func() error { return call(context.WithValue(ctx, slackGateKey{}, struct{}{})) })
+	}
+	return call(ctx)
+}
+
 // Serialize only this identity's Slack calls, including the response that
 // sets Retry-After. The scanner never reads or mutates the member journal.
 func (f *subscription) slackCall(ctx context.Context, call func() error) error {
@@ -99,9 +108,7 @@ func (f *subscription) slackCall(ctx context.Context, call func() error) error {
 		return err
 	}
 	err := call()
-	if err == nil && saved.Identity {
-		delete(b, "slack")
-	}
+
 	if h := b["slack"]; h != saved {
 		if privatejson.WriteDurable(path, h, 0600) != nil {
 			return invalid

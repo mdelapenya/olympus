@@ -44,11 +44,7 @@ func (e *engine) notify(ctx context.Context, s Snapshot, j *Job, kind, body stri
 		}
 		// The scanner can set a cooldown between the preliminary gate and the
 		// write. Keep the durable gate through intent and send, without reentry.
-		if f, ok := ctx.Value(slackGateKey{}).(*subscription); ok {
-			if err := f.slackCall(ctx, func() error { return post(context.WithValue(ctx, slackGateKey{}, struct{}{})) }); err != nil {
-				return err
-			}
-		} else if err := post(ctx); err != nil {
+		if err := gatedSlack(ctx, post); err != nil {
 			return err
 		}
 	}

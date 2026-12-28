@@ -358,3 +358,18 @@ func TestNoReminderBeforeRetry(t *testing.T) {
 		t.Fatal(err, f.Posts)
 	}
 }
+
+func TestSharedIdentityMismatch(t *testing.T) {
+	dir := t.TempDir()
+	calls := 0
+	svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return response(`{"ok":true,"team_id":"T1","user_id":"wrong"}`), nil
+	})}}
+	for range 2 {
+		ctx := withSlackGate(withRetries(t.Context(), retryBook{}), &subscription{dir: dir})
+		if svc.slackIdentity(ctx) == nil || retries(ctx)["slack"].Reason != "identity-mismatch" || calls != 1 {
+			t.Fatal(calls, retries(ctx))
+		}
+	}
+}
