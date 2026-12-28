@@ -123,10 +123,14 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 	if save := e.save(); save != nil {
 		return save
 	}
+	onlyRoute := ctx.Value(routingOnly{}) == true
 	var pending []string
 	for ts, j := range e.Mentions {
 		if j == nil || ts != j.Request || !stamp.MatchString(ts) || !stamp.MatchString(j.Thread) || j.Execution != key("mention", s.Workspace, s.Channel, s.Bot, ts) {
 			return invalid
+		}
+		if onlyRoute && j.Phase != "waiting" {
+			continue
 		}
 		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
 			pending = append(pending, ts)
@@ -215,7 +219,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		}
 		return e.finishMention(work, j)
 	}
-	if input.Ts == "" && !(rootSeen && j.Phase == "starting") {
+	if input.Ts == "" && !(rootSeen && (j.Phase == "starting" || j.Phase == "waiting")) {
 		return unavailable
 	}
 	if input.User != j.Actor || !addressed(input, s.Bot) || sensitive.MatchString(input.Text) || len(input.Text) > 8000 || j.Digest != "" && j.Digest != key(input.User, input.Text) {
@@ -249,6 +253,9 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		j.Phase = "complete"
 		j.Verdict = "REVIEW"
 		return e.save()
+	}
+	if ctx.Value(routingOnly{}) == true {
+		return nil
 	}
 	// Pin the normalized context for both the release and publication checks.
 	originalThread := slices.Clone(thread)

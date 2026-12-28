@@ -191,6 +191,30 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	authorAPI.bot = os.Getenv("OLYMPUS_AUTHOR_BOT_TOKEN")
 	co := coordinator{engine: &e, api: authorAPI, git: repository{filepath.Join(dir, "objects"), "https://github.com/" + cfg.Repo + ".git", authorAPI.github, cfg.Author}, author: bridge{filepath.Join(dir, "connect-author")}, graph: beads{filepath.Join(dir, "tasks"), cfg.Lifecycle.Writer}, available: cfg.writer().ready, stopped: authorPaused}
 	defer func() { _ = state.report(filepath.Join(dir, "report.json"), true) }()
+	socketWake := func(wait context.Context) <-chan struct{} {
+		wake := make(chan struct{}, 1)
+		path := filepath.Join(dir, "connect-wake")
+		if cfg.GuestAPI && !reviewerPaused() && !exists(drain) && exists(filepath.Join(dir, "mentions.json")) && exists(path) && len(state.InboxRevision) == 64 && state.Listener {
+			cmd := transport(wait, path, cfg.Guest)
+			cmd.Stdin = strings.NewReader(state.InboxRevision)
+			go func() {
+				if cmd.Run() == nil {
+					wake <- struct{}{}
+				}
+			}()
+		}
+		return wake
+	}
+	routed := false
+	if feed != nil {
+		ctx = context.WithValue(ctx, intakeKey{}, workerIntake{incoming: incoming, wake: socketWake, route: func(pass context.Context) error {
+			if reviewerPaused() || exists(drain) {
+				return changed
+			}
+			routed = true
+			return e.mentions(pass, svc, dir)
+		}})
+	}
 	delay := time.Minute
 	for ctx.Err() == nil && !exists(drain) {
 		if !paused() {
@@ -224,19 +248,13 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		if report() != nil {
 			return invalid
 		}
+		if routed {
+			routed = false
+			continue
+		}
 		until := time.Now().Add(delay)
 		wait, stop := context.WithDeadline(ctx, until)
-		wake := make(chan struct{}, 1)
-		path := filepath.Join(dir, "connect-wake")
-		if cfg.GuestAPI && !reviewerPaused() && !exists(drain) && exists(filepath.Join(dir, "mentions.json")) && exists(path) && len(state.InboxRevision) == 64 && state.Listener {
-			cmd := transport(wait, path, cfg.Guest)
-			cmd.Stdin = strings.NewReader(state.InboxRevision)
-			go func() {
-				if cmd.Run() == nil {
-					wake <- struct{}{}
-				}
-			}()
-		}
+		wake := socketWake(wait)
 	idle:
 		for time.Now().Before(until) && !exists(drain) {
 			select {

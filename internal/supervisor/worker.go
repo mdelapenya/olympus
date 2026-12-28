@@ -109,7 +109,13 @@ func (b bridge) exchange(ctx context.Context, p Policy, j Job, task string, acce
 	}
 	stdin.Close()
 	var r result
-	if dec.Decode(&r) != nil || cmd.Wait() != nil || (task == "" && !r.validWorker(j.mention, j.reply)) || (task != "" && (!sha.MatchString(r.Verdict) || len(r.Body) == 0 || len(r.Body) > 512<<10)) {
+	if err := readWorkerResult(ctx, dec, &r); err != nil {
+		if errors.Is(err, invalid) {
+			return result{}, invalid
+		}
+		return result{}, failed
+	}
+	if cmd.Wait() != nil || (task == "" && !r.validWorker(j.mention, j.reply)) || (task != "" && (!sha.MatchString(r.Verdict) || len(r.Body) == 0 || len(r.Body) > 512<<10)) {
 		return result{}, failed
 	}
 	return r, nil

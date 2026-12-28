@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type chatRunner struct {
@@ -431,4 +433,55 @@ func TestVerifiedMentionNeedsNoSlackRead(t *testing.T) {
 		}
 	}
 
+}
+
+func TestWorkerWaitRoutesWithoutReleasingAnotherWorker(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	p := policy()
+	ping := message{Ts: "101.1", User: p.Sender, Text: "<@U2> Please review " + p.url(42) + " " + head}
+	chat := message{Ts: "102.1", User: p.Sender, Text: "<@U2> handoff"}
+	svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		rows := []message{ping, chat}
+		if ts := req.URL.Query().Get("ts"); ts == ping.Ts {
+			rows = rows[:1]
+		} else if ts == chat.Ts {
+			rows = rows[1:]
+		}
+		raw, _ := json.Marshal(map[string]any{"ok": true, "messages": rows})
+		return response(string(raw)), nil
+	})}}
+	in, out := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	wake := make(chan struct{}, 1)
+	wake <- struct{}{}
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	go func() { <-ctx.Done(); out.Close() }()
+	intake := workerIntake{incoming: wake, wake: func(context.Context) <-chan struct{} { return nil }, route: func(pass context.Context) error {
+		if err := e.receive(pass, svc, mentionConfig{Since: "100.0"}, inbox{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.restart().Receipts) != 1 || len(f.events) != 0 || e.Mentions[chat.Ts].Phase != "waiting" {
+			t.Fatal(e.Mentions, f.events)
+		}
+		return json.NewEncoder(out).Encode(result{"APPROVE", "checked"})
+	}}
+	var r result
+	if err := readWorkerResult(context.WithValue(ctx, intakeKey{}, intake), json.NewDecoder(in), &r); err != nil || !r.valid() {
+		t.Fatal(err, r)
+	}
+}
+func TestMissingQueuedReplyRetires(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	p := policy()
+	svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		return response(`{"ok":true,"messages":[{"ts":"101.1","user":"U1","text":"root"}]}`), nil
+	})}}
+	j := &Mention{Job: Job{Request: "102.1", Thread: "101.1", Phase: "waiting"}, Actor: p.Sender}
+	if err := e.answer(t.Context(), svc, j, ""); err != nil || j.Phase != "retired" || len(f.events) != 0 {
+		t.Fatal(err, j, f.events)
+	}
 }
