@@ -22,6 +22,7 @@ type issue struct {
 		ID    int64
 	}
 	Labels  []struct{ Name string }
+	Created time.Time `json:"created_at"`
 	Updated time.Time `json:"updated_at"`
 }
 
@@ -81,7 +82,7 @@ func pages[T any](ctx context.Context, s service, path string) ([]T, error) {
 
 func (s service) eligible(i issue) bool {
 	l := s.Lifecycle
-	if i.Number <= 0 || i.State != "open" || len(i.Pull) != 0 || i.User.Login != l.Requester || i.User.ID != l.RequesterID || i.Updated.Before(s.Since) {
+	if i.Number <= 0 || i.State != "open" || len(i.Pull) != 0 || i.User.Login != l.Requester || i.User.ID != l.RequesterID || !i.Created.After(s.Since) || i.Updated.Before(i.Created) {
 		return false
 	}
 	for _, label := range i.Labels {
@@ -126,7 +127,7 @@ func (s service) authorize(ctx context.Context, n int) (issue, int64, error) {
 			last = v
 		}
 	}
-	if last.Event != "labeled" || last.Actor.Login != s.Lifecycle.Requester || last.Actor.ID != s.Lifecycle.RequesterID || last.At.Before(s.Since) {
+	if last.Event != "labeled" || last.Actor.Login != s.Lifecycle.Requester || last.Actor.ID != s.Lifecycle.RequesterID || last.At.Before(i.Created) {
 		return i, 0, nil
 	}
 	return i, last.ID, nil

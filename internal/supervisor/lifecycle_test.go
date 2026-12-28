@@ -97,7 +97,7 @@ func (w *world) RoundTrip(req *http.Request) (*http.Response, error) {
 		w.messages = append(w.messages, message{Ts: ts, Thread: body["thread_ts"], User: token, Text: body["text"]})
 		out = map[string]any{"ok": true, "channel": "C1", "ts": ts}
 	case "/issues", "/issues/7":
-		item := map[string]any{"number": 7, "state": "open", "title": "Write the answer", "body": "Use src/answer", "updated_at": "2026-01-01T10:00:00Z", "user": map[string]any{"login": "operator", "id": 43}, "labels": []any{map[string]string{"name": "ship"}}}
+		item := map[string]any{"number": 7, "state": "open", "title": "Write the answer", "body": "Use src/answer", "created_at": "2026-01-01T09:00:00Z", "updated_at": "2026-01-01T10:00:00Z", "user": map[string]any{"login": "operator", "id": 43}, "labels": []any{map[string]string{"name": "ship"}}}
 		out = item
 		if path == "/issues" {
 			out = []any{item}
@@ -317,5 +317,38 @@ func TestManualMergeAfterCoverageRetires(t *testing.T) {
 	c := coordinator{engine: e, api: service{cfg, "writer", "U1", "history", &http.Client{Transport: w}}, graph: f, stopped: func() bool { return false }}
 	if err := c.advance(t.Context(), d); err != nil || d.Phase != "cleanup" || d.Merge != w.merged || w.merges != 0 {
 		t.Fatal(err, d)
+	}
+}
+
+func TestLifecycleCreationCutoff(t *testing.T) {
+	cfg := policy()
+	cfg.Since = time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC)
+	cfg.Lifecycle = Lifecycle{Enabled: true, Requester: "operator", RequesterID: 43, Label: "ship"}
+	for _, tc := range []struct {
+		name, created string
+		want          int64
+	}{
+		{"older issue newly labeled", "2026-01-01T08:00:00Z", 0},
+		{"at enrollment", "2026-01-01T09:00:00Z", 0},
+		{"missing creation", "", 0},
+		{"new issue", "2026-01-01T09:30:00Z", 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := service{Policy: cfg, github: "writer", client: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, "/events") {
+					return response(`[{"id":413,"event":"labeled","actor":{"login":"operator","id":43},"label":{"name":"ship"},"created_at":"2026-01-01T10:00:00Z"}]`), nil
+				}
+				item := map[string]any{"number": 7, "state": "open", "user": map[string]any{"login": "operator", "id": 43}, "labels": []any{map[string]string{"name": "ship"}}, "updated_at": "2026-01-01T10:00:00Z"}
+				if tc.created != "" {
+					item["created_at"] = tc.created
+				}
+				b, _ := json.Marshal(item)
+				return response(string(b)), nil
+			})}}
+			_, id, err := s.authorize(t.Context(), 7)
+			if err != nil || id != tc.want {
+				t.Fatal(id, err)
+			}
+		})
 	}
 }
