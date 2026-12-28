@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -113,5 +114,30 @@ func TestProviderCooldownAndIndependentIntake(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	if !retryAfter(now.Format(http.TimeFormat), now).Equal(now) {
 		t.Fatal("HTTP date")
+	}
+}
+
+func TestReplaceWithdrawnRequest(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	e.worker = failedPrep{}
+	if e.cycle(t.Context()) == nil {
+		t.Fatal("expected prep failure")
+	}
+	f.Requests = map[string]Receipt{}
+	f.now = f.now.Add(time.Second)
+	r, ok := policy().request("U1", fmt.Sprintf("%d.100000", f.now.Unix()), "20.1", "<@U2> Please review #1", f.now)
+	if !ok {
+		t.Fatal("ping")
+	}
+	r.Head = head
+	f.Requests[r.ID] = r
+	if f.tick(t).Jobs[1].Phase != "retired" {
+		t.Fatal("old request retained")
+	}
+	f.tick(t)
+	e = f.tick(t)
+	if e.Runs != 1 || e.Jobs[1].Thread != "20.1" || e.Jobs[1].Phase != "complete" {
+		t.Fatal(e.Jobs[1])
 	}
 }
