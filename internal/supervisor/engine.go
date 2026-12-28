@@ -228,7 +228,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			j.Phase = "waiting"
 			j.Thread = ""
 			j.Request = ""
-		} else if !j.Inherited && s.Requests[j.Request].Head != p.Head {
+		} else if r := s.Requests[j.Request]; !j.Inherited && (r.Head != p.Head || r.PR != p.Number || r.Thread != j.Thread || r.Actor != sender) {
 			// The complete thread was read successfully. Retire this generation
 			// without invalidating a newer replacement that already arrived.
 			if err := e.store.close(ctx, *j, "request withdrawn before release"); err != nil {

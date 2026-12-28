@@ -120,13 +120,25 @@ func TestProviderCooldownAndIndependentIntake(t *testing.T) {
 }
 
 func TestReplaceWithdrawnRequest(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		testReplaceWithdrawn(t, edit)
+	}
+}
+func testReplaceWithdrawn(t *testing.T, edit bool) {
 	f := setup()
 	e := f.restart()
 	e.worker = failedPrep{}
 	if e.cycle(t.Context()) == nil {
 		t.Fatal("expected prep failure")
 	}
-	f.Requests = map[string]Receipt{}
+	if edit {
+		for id, r := range f.Requests {
+			r.PR = 2
+			f.Requests[id] = r
+		}
+	} else {
+		f.Requests = map[string]Receipt{}
+	}
 	f.now = f.now.Add(time.Second)
 	r, ok := policy().request("U1", fmt.Sprintf("%d.100000", f.now.Unix()), "20.1", "<@U2> Please review #1", f.now)
 	if !ok {
