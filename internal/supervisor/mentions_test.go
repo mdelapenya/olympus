@@ -403,3 +403,15 @@ func TestMentionClaimCrashBeforeEdit(t *testing.T) {
 		t.Fatal(err, f.events)
 	}
 }
+
+func TestMentionClaimDeletedReply(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	j := &Mention{Job: Job{Request: "102.1", Thread: "100.1", Phase: "starting"}, Actor: "U1"}
+	svc := service{policy(), "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		return response(`{"ok":true,"messages":[{"ts":"100.1","user":"U1"}]}`), nil
+	})}}
+	if err := e.answer(t.Context(), svc, j, ""); err != nil || j.Phase != "retired" || strings.Join(f.events, ",") != "close" {
+		t.Fatal(err, f.events)
+	}
+}

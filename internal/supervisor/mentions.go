@@ -170,12 +170,17 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	defer cancel()
 	snap := newSnapshot()
 	var input message
+	var rootSeen bool
 	var thread []message
 	read := func() error {
 		snap = newSnapshot()
 		input = message{}
+		rootSeen = false
 		thread = nil
 		return s.readMessages(work, snap, j.Thread, &messageScan{oldest: "0", observe: func(m message) {
+			if m.Ts == j.Thread {
+				rootSeen = true
+			}
 			if m.Ts == j.Request {
 				input = m
 			}
@@ -205,7 +210,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		}
 		return e.finishMention(work, j)
 	}
-	if input.Ts == "" {
+	if input.Ts == "" && !(rootSeen && j.Phase == "starting") {
 		return unavailable
 	}
 	if input.User != j.Actor || !addressed(input, s.Bot) || sensitive.MatchString(input.Text) || len(input.Text) > 8000 || j.Digest != "" && j.Digest != key(input.User, input.Text) {
