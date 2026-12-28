@@ -204,3 +204,34 @@ func TestContextChurnDoesNotSpendPreparations(t *testing.T) {
 		t.Fatal(err, e.Jobs[1])
 	}
 }
+
+type crashClaim struct{ *fixture }
+
+func (c crashClaim) claim(ctx context.Context, j Job) error {
+	if err := c.fixture.claim(ctx, j); err != nil {
+		return err
+	}
+	return interrupted
+}
+func TestClaimIntentSurvivesCrash(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		f := setup()
+		e := f.restart()
+		e.store = crashClaim{f}
+		if e.cycle(t.Context()) == nil || f.restart().Jobs[1].Phase != "starting" {
+			t.Fatal("missing intent")
+		}
+		p := f.Pulls[1]
+		if remove {
+			p.Assigned = false
+		} else {
+			p.Head = base
+		}
+		f.Pulls[1] = p
+		f.Requests = nil
+		f.tick(t)
+		if len(f.events) < 2 || f.events[1] != "close" {
+			t.Fatal(f.events)
+		}
+	}
+}

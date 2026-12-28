@@ -319,9 +319,6 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if err := e.ready(ctx); err != nil {
 		return err
 	}
-	if err := e.store.claim(ctx, *j); err != nil {
-		return err
-	}
 	if !recovering {
 		// The discussion may have changed while waiting for Slack. Persist
 		// the exact snapshot this attempt revalidates before release.
@@ -331,6 +328,11 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		j.PreparationFailure = ""
 	}
 	if err := e.save(); err != nil {
+		return err
+	}
+	// Starting is the durable claim intent. Reclaim by the deterministic
+	// bead ID on restart, or reconcile it before superseding this job.
+	if err := e.store.claim(ctx, *j); err != nil {
 		return err
 	}
 	work, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSeconds)*time.Second)

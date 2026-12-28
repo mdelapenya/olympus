@@ -90,6 +90,23 @@ func (b beads) verify(ctx context.Context, j Job) error {
 	return nil
 }
 func (b beads) close(ctx context.Context, j Job, reason string) error {
+	if j.Phase == "starting" {
+		var rows []bead
+		if b.run(ctx, &rows, "list", "--all", "--id", j.Bead) != nil {
+			return ownership
+		}
+		if len(rows) == 0 {
+			return nil
+		} // crash before create
+		if len(rows) != 1 || rows[0].ID != j.Bead {
+			return ownership
+		}
+		if rows[0].Status == "open" && rows[0].Assignee == "" {
+			if err := b.claim(ctx, j); err != nil {
+				return err
+			}
+		}
+	}
 	row, err := b.lookup(ctx, j)
 	if err != nil {
 		return err
