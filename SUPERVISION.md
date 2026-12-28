@@ -110,6 +110,13 @@ the sender and an escalation to the chief. A new reviewable head after
 acceptance reuses the thread. When the current SHA and PR link are missing,
 the reviewer posts an unmentioned status reply. Closure or removal retires the assignment.
 
+For a reassigned review, the author sends a fresh request after retirement.
+Olympus checks its Slack timestamp and the current GitHub assignment,
+then starts a new review without inheriting the old thread. If an older
+journal lacks a retirement time, wait for the first scan of the renewed
+assignment before sending the request. Managed lifecycle jobs retain their
+original retirement evidence for manual merge verification.
+
 The host journals the request, claims its bead and starts the guest process.
 The guest fetches the exact objects and checks out the head in a temporary
 repository. It waits for the execution ID before invoking a model. The host

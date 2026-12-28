@@ -93,8 +93,26 @@ func (e *engine) cycle(ctx context.Context) error {
 func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) error {
 	cfg := e.Policy
 	j := e.Jobs[p.Number]
-	if j != nil && j.Phase == "retired" {
-		return nil
+	reassign := j != nil && j.Phase == "retired"
+	if reassign {
+		if cfg.Lifecycle.Enabled || !p.Open || !p.Assigned || p.Empty || cfg.senderFor(p.Author) == "" {
+			return nil
+		}
+		if j.RetiredAt.IsZero() {
+			// Legacy journals have no reliable retirement boundary.
+			j.RetiredAt = now
+			return e.save()
+		}
+		fresh := false
+		for _, r := range s.Requests {
+			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.senderFor(p.Author) && j.freshRequest(r) {
+				fresh = true
+				break
+			}
+		}
+		if !fresh {
+			return nil
+		}
 	}
 	if cfg.Lifecycle.Enabled && p.Open {
 		d := e.delivery(p.Number)
@@ -169,16 +187,18 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return err
 		}
 		j.Phase = "retired"
+		j.RetiredAt = now
 		return e.save()
 	}
 	if p.Empty {
 		return nil
 	}
 	newReply := j != nil && j.Phase == "complete" && p.ReplyID != 0 && (p.ReplyID > j.ReplyID || p.ReplyID == j.ReplyID && p.ReplyKey != j.ReplyKey)
-	if j == nil || newReply || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
+	if j == nil || reassign || newReply || j.Head != p.Head || j.Phase == "covered" || (j.Phase != "complete" && j.Base != p.Base) {
 		next := &Job{Pull: p, Generation: 1, Phase: "waiting", Deadline: business(now, cfg.ReminderHours, cfg.Zone), Escalate: now.Add(time.Duration(cfg.EscalationHours) * time.Hour)}
 		if j != nil {
 			next.Generation = j.Generation + 1
+			next.RetiredAt = j.RetiredAt
 			if j.Phase == "complete" || j.Phase == "covered" {
 				next.Thread, next.Request = j.Thread, j.Request
 				next.Inherited = true
@@ -204,7 +224,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	if j.Thread == "" {
 		for id, r := range s.Requests {
-			if r.PR == p.Number && r.Head == p.Head && (j.Request == "" || id < j.Request) {
+			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.Sender && j.freshRequest(r) && (j.Request == "" || id < j.Request) {
 				j.Request, j.Thread = id, r.Thread
 			}
 		}

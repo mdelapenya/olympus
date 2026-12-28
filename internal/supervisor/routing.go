@@ -47,7 +47,10 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	for n, p := range snap.Pulls {
 		j := state.Jobs[n]
 		if j != nil && j.Phase == "retired" {
-			continue
+			if s.Lifecycle.Enabled || j.RetiredAt.IsZero() {
+				continue
+			}
+			j = nil // Never follow the previous assignment’s thread.
 		}
 		if j != nil && j.Thread != "" {
 			if j.Phase != "complete" || j.Pull != p {
@@ -77,7 +80,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	// Revalidate known matches before searching unrelated threads.
 	for _, r := range state.Receipts {
-		if waiting[r.PR] != "" && (r.Head == "" || waiting[r.PR] == r.Head) && !threads[r.Thread] && r.Thread != "" {
+		if waiting[r.PR] != "" && state.Jobs[r.PR].freshRequest(r) && (r.Head == "" || waiting[r.PR] == r.Head) && !threads[r.Thread] && r.Thread != "" {
 			if err := s.messages(ctx, snap, r.Thread); err != nil {
 				return err
 			}
@@ -89,7 +92,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	outstanding := func() bool {
 		for _, r := range snap.Requests {
-			if waiting[r.PR] == r.Head {
+			if waiting[r.PR] == r.Head && state.Jobs[r.PR].freshRequest(r) {
 				delete(waiting, r.PR)
 			}
 		}

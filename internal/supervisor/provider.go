@@ -350,7 +350,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		}
 	}
 	for n, j := range jobs {
-		if j.Phase == "retired" {
+		if j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
 			continue
 		}
 		if err := s.detail(ctx, n, snap); err != nil {

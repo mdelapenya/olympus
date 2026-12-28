@@ -107,8 +107,34 @@ type Job struct {
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
 	Started, Deadline, Escalate, Ended                     time.Time
+	RetiredAt                                              time.Time `json:",omitzero"`
 	Generation, Attempts                                   int
 	Inherited                                              bool
+}
+
+// An old ping can be discovered again after reassignment. Compare its
+// Slack timestamp, not the time at which this host recovered the receipt.
+func (j *Job) freshRequest(r Receipt) bool {
+	if j == nil {
+		return true
+	}
+	if j.RetiredAt.IsZero() {
+		return j.Phase != "retired"
+	}
+	if j.Phase == "retired" && r.ID == j.Request {
+		return false
+	}
+	ts := r.ID[strings.LastIndexByte(r.ID, '/')+1:]
+	seconds, fraction, _ := strings.Cut(ts, ".")
+	if !stamp.MatchString(ts) || len(fraction) > 9 {
+		return false
+	}
+	sec, err := strconv.ParseInt(seconds, 10, 64)
+	if err != nil {
+		return false
+	}
+	ns, err := strconv.ParseInt(fraction+strings.Repeat("0", 9-len(fraction)), 10, 64)
+	return err == nil && time.Unix(sec, ns).After(j.RetiredAt)
 }
 
 type Journal struct {

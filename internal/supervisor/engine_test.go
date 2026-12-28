@@ -535,3 +535,40 @@ echo ok
 		t.Fatal(got, err)
 	}
 }
+
+func TestReassignmentRequiresNewRequest(t *testing.T) {
+	f := setup()
+	f.tick(t)
+	f.tick(t)
+	p := f.Pulls[1]
+	p.Assigned = false
+	f.Pulls[1] = p
+	retired := f.tick(t).Jobs[1]
+	if retired.Phase != "retired" || !retired.RetiredAt.Equal(f.now) {
+		t.Fatal(retired)
+	}
+	f.now = f.now.Add(time.Minute)
+	p.Assigned = true
+	f.Pulls[1] = p
+	add := func(at time.Time) Receipt {
+		ts := fmt.Sprintf("%d.000000", at.Unix())
+		r, ok := policy().request("U1", ts, ts, "<@U2> Please review #1", f.now)
+		if !ok {
+			t.Fatal("request")
+		}
+		r.Head = p.Head
+		f.Requests[r.ID] = r
+		return r
+	}
+	add(retired.RetiredAt)
+	if j := f.tick(t).Jobs[1]; j.Phase != "retired" || j.Execution != retired.Execution {
+		t.Fatal("old request restarted coverage", j)
+	}
+	fresh := add(f.now)
+	f.tick(t)
+	f.tick(t)
+	e := f.tick(t)
+	if j := e.Jobs[1]; j.Phase != "complete" || j.Generation != 2 || j.Inherited || j.Thread != fresh.Thread || j.Request != fresh.ID || e.Runs != 2 {
+		t.Fatal(j, f.events)
+	}
+}

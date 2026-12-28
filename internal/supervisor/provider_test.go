@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -194,6 +195,19 @@ func TestFocusUnderSlackBacklog(t *testing.T) {
 	state.Jobs[1] = j
 	if _, err = svc.scan(t.Context(), state); err != nil || history != 5 || replies != 2 {
 		t.Fatal(err, history, replies)
+	}
+
+	// After retirement the daemon revalidates only the new request.
+	j.Phase, j.Thread, j.Request, j.RetiredAt = "retired", "101.1", "T1/C1/101.1", time.Unix(500, 0).UTC()
+	state.feed = &subscription{}
+	state.Receipts = snap.Requests
+	state.Receipts[j.Request] = Receipt{ID: j.Request, PR: 1, Thread: j.Thread, Head: head, Actor: p.Sender}
+	if live, err := svc.scan(t.Context(), state); err != nil || len(live.Requests) != 1 || history != 5 || replies != 3 {
+		t.Fatal(err, live, history, replies)
+	}
+	svc.NewPRsOnly = true
+	if live, err := svc.scan(t.Context(), state); err != nil || len(live.Pulls) != 0 || replies != 3 {
+		t.Fatal(err, live, replies)
 	}
 }
 
