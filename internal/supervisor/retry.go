@@ -13,10 +13,11 @@ import (
 // Each reviewer owns this state on its serial event loop. Never retain
 // response bodies, URLs, credentials or provider-supplied error strings.
 type ProviderHealth struct {
-	Reason   string
-	Identity bool
-	Failures int
-	RetryAt  time.Time
+	Reason    string
+	Identity  bool
+	Operation string
+	Failures  int
+	RetryAt   time.Time
 }
 type retryBook map[string]ProviderHealth
 type retryKey struct{}
@@ -39,12 +40,13 @@ func retryAfter(raw string, now time.Time) time.Time {
 	at, _ := http.ParseTime(raw)
 	return at
 }
-func (b retryBook) fail(provider, reason, header string, identity bool) error {
+func (b retryBook) fail(provider, reason, header string, identity bool, operation string) error {
 	if b == nil {
 		return fmt.Errorf("%s %s: %w", provider, reason, unavailable)
 	}
 	now := time.Now().UTC()
 	h := b[provider]
+	h.Operation = operation
 	h.Reason = reason
 	h.Identity = identity
 	h.Failures = min(8, h.Failures+1)

@@ -141,3 +141,28 @@ func TestReplaceWithdrawnRequest(t *testing.T) {
 		t.Fatal(e.Jobs[1])
 	}
 }
+
+func TestInventoryDoesNotResetDetailBackoff(t *testing.T) {
+	b := retryBook{}
+	svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		r := response("{}")
+		if req.URL.Path == "/detail" {
+			r.StatusCode = 429
+		}
+		return r, nil
+	})}}
+	for i := 1; i <= 3; i++ {
+		ctx := withRetries(t.Context(), b)
+		if svc.api(ctx, "gh", github+"/inventory", nil, &struct{}{}) != nil || svc.api(ctx, "gh", github+"/detail", nil, &struct{}{}) == nil || b["github"].Failures != i {
+			t.Fatal(b)
+		}
+		h := b["github"]
+		h.RetryAt = time.Time{}
+		b["github"] = h
+		data, _ := json.Marshal(b)
+		b = retryBook{}
+		if json.Unmarshal(data, &b) != nil {
+			t.Fatal("restore")
+		}
+	}
+}
