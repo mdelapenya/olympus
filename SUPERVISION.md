@@ -608,3 +608,33 @@ No new model run is allowed to reconstruct that decision.
 ## Mobile access
 
 See [optional T3 access on a private LAN](TEAM_LAN.md) for network restrictions, identity checks, migration and removal.
+
+## Diagnosing a quiet review request
+
+Use `olympus team supervise status "$member"` and inspect `Requests`, `Jobs`
+and `Providers`. A completed mention means that Slack delivery was handled.
+The review receipt has its own state, age in seconds, next action, hashed
+reference and execution ID. An unmatched ping remains visible after restart.
+A policy exclusion requires checking the allowed author and creation cutoff.
+Reassignment requires checking the current reviewer header. Neither permits
+a worker to bypass the assignment check. Observatory includes up to 100
+requests, with unresolved requests first and the oldest first within each
+group. The CLI shows the full list.
+
+Each PR generation permits three preparation attempts. Inspect
+`Preparations` and `PreparationFailure` on its job for fetch, checkout,
+diff, patch-limit, runtime or pre-release errors. The model counters are
+reserved in the durable running checkpoint immediately before release.
+Recovery reads a saved result without reserving another run. Older journal
+counts are retained because a prior release cannot safely be inferred.
+
+A failed detail, discussion or verdict read fences the affected PR until
+a complete read succeeds. A failed inventory or identity check still
+prevents release. Each reviewer records separate GitHub and Slack retry
+deadlines. Authentication failures, identity mismatches, throttling and
+provider-wide outages use exponential delays starting at a minute, capped
+at 15 minutes before jitter, and respect later Retry-After deadlines.
+The regular wake loop can collect Slack requests during a GitHub outage.
+A channel scanner can also switch to a different enrolled Slack reader.
+After correcting credentials, allow the next eligible probe to verify
+identity. Never clear a pending publication to force a retry.
