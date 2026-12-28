@@ -272,3 +272,33 @@ func TestFractionalSlackEnrollment(t *testing.T) {
 		t.Fatal("incorrect boundary")
 	}
 }
+
+func TestRemovalWithUnavailableSlack(t *testing.T) {
+	for _, fail := range []string{"blocked", "post"} {
+		f := setup()
+		f.tick(t)
+		f.tick(t)
+		p := f.Pulls[1]
+		p.Assigned = false
+		f.Pulls[1] = p
+		if fail == "blocked" {
+			f.blocked[1] = unavailable
+		} else {
+			f.failure = "post"
+		}
+		if f.restart().cycle(t.Context()) == nil {
+			t.Fatal("expected Slack failure")
+		}
+		delete(f.blocked, 1)
+		f.failure = ""
+		p.Assigned = true
+		p.Head = base
+		f.Pulls[1] = p
+		f.Requests = nil
+		f.tick(t)
+		e := f.tick(t)
+		if e.Runs != 1 || e.Jobs[1].Phase != "retired" {
+			t.Fatal(e.Jobs[1])
+		}
+	}
+}

@@ -52,10 +52,23 @@ func (e *engine) cycle(ctx context.Context) error {
 		return nil
 	}
 	s, err := e.source.scan(ctx, e.Journal)
+	now := e.now().UTC()
+	// Record GitHub evidence even if Slack fails or a different PR runs first.
+	revoked := false
+	for n, p := range s.Pulls {
+		j := e.Jobs[n]
+		if j != nil && !j.Revoked && j.Phase != "retired" && (!p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "") {
+			j.Revoked = true
+			j.RetiredAt = now
+			revoked = true
+		}
+	}
 	if err != nil {
+		if revoked {
+			return errors.Join(err, e.save())
+		}
 		return err
 	}
-	now := e.now().UTC()
 	for id, r := range s.Requests {
 		if old, ok := e.Receipts[id]; !ok || old.Head != r.Head || old.PR != r.PR {
 			if ok {
@@ -137,7 +150,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 	}
 	sender := cfg.senderFor(p.Author)
-	active := p.Open && p.Assigned && sender != ""
+	active := p.Open && p.Assigned && sender != "" && (j == nil || !j.Revoked || reassign)
 	if sender != "" {
 		cfg.Sender = sender
 		cfg.Author = p.Author
@@ -224,12 +237,14 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		if j == nil {
 			return nil
 		}
-		if err := e.notify(ctx, s, j, "retired", "Coverage ended "+cfg.url(p.Number)+" "+p.Head); err != nil {
+		j.Phase = "retired"
+		if j.RetiredAt.IsZero() {
+			j.RetiredAt = now
+		}
+		if err := e.save(); err != nil {
 			return err
 		}
-		j.Phase = "retired"
-		j.RetiredAt = now
-		return e.save()
+		return e.notify(ctx, s, j, "retired", "Coverage ended "+cfg.url(p.Number)+" "+j.Head)
 	}
 	if p.Empty {
 		return nil
