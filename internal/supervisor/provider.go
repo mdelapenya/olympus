@@ -41,6 +41,12 @@ func (s service) api(ctx context.Context, token, path string, in, out any) error
 	return s.call(ctx, token, method, path, in, out)
 }
 func (s service) call(ctx context.Context, token, method, path string, in, out any) error {
+	if f, ok := ctx.Value(slackGateKey{}).(*subscription); ok && strings.HasPrefix(path, slack) {
+		return f.slackCall(ctx, func() error { return s.doCall(ctx, token, method, path, in, out) })
+	}
+	return s.doCall(ctx, token, method, path, in, out)
+}
+func (s service) doCall(ctx context.Context, token, method, path string, in, out any) error {
 	var body bytes.Buffer
 	if in != nil {
 		if err := json.NewEncoder(&body).Encode(in); err != nil {

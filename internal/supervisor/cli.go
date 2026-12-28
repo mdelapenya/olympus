@@ -103,6 +103,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		if cfg != feed.policy {
 			return invalid
 		}
+		ctx = withSlackGate(ctx, feed)
 		state.feed = feed
 		incoming = feed.wake
 	}

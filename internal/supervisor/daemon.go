@@ -36,13 +36,13 @@ type channelState struct {
 	Pending  map[string]map[string]channelRef
 }
 type subscription struct {
+	slackMu   sync.Mutex
 	policy    Policy
 	dir, path string
 	config    mentionConfig
 	wake      chan struct{}
 }
 type channelGroup struct {
-	cooldown    map[string]retryBook
 	members     []*subscription
 	since, path string
 }
@@ -193,13 +193,7 @@ func (g *channelGroup) reconcile(ctx context.Context) error {
 			continue
 		}
 		s := service{p, "guest", "guest", "guest", guestClient(f.dir, p.Guest)}
-		if g.cooldown == nil {
-			g.cooldown = map[string]retryBook{}
-		}
-		if g.cooldown[p.Handle] == nil {
-			g.cooldown[p.Handle] = retryBook{}
-		}
-		readerCtx := withRetries(ctx, g.cooldown[p.Handle])
+		readerCtx := withSlackGate(withRetries(ctx, retryBook{}), f)
 		if s.slackIdentity(readerCtx) != nil {
 			continue
 		}

@@ -235,3 +235,28 @@ func TestClaimIntentSurvivesCrash(t *testing.T) {
 		}
 	}
 }
+
+func TestScannerSharesSlackDeadlineAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	f := &subscription{dir: dir}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 2)
+	ctx := withRetries(t.Context(), retryBook{})
+	go func() {
+		done <- f.slackCall(ctx, func() error {
+			close(started)
+			<-release
+			return retries(ctx).fail("slack", "rate-limited", "600", false, "history")
+		})
+	}()
+	<-started
+	probe := func(s *subscription) error {
+		return s.slackCall(withRetries(t.Context(), retryBook{}), func() error { t.Error("early call"); return nil })
+	}
+	go func() { done <- probe(f) }()
+	close(release)
+	if <-done == nil || <-done == nil || probe(&subscription{dir: dir}) == nil {
+		t.Fatal("cooldown lost")
+	}
+}

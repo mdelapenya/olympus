@@ -3,8 +3,11 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"github.com/mdelapenya/olympus/internal/privatejson"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -62,4 +65,47 @@ func (b retryBook) verified(provider string) {
 	if b[provider].Identity {
 		delete(b, provider)
 	}
+}
+
+type slackGateKey struct{}
+
+func withSlackGate(ctx context.Context, f *subscription) context.Context {
+	return context.WithValue(ctx, slackGateKey{}, f)
+}
+
+// Serialize only this identity's Slack calls, including the response that
+// sets Retry-After. The scanner never reads or mutates the member journal.
+func (f *subscription) slackCall(ctx context.Context, call func() error) error {
+	f.slackMu.Lock()
+	defer f.slackMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	path := filepath.Join(f.dir, "slack-retry.json")
+	b := retries(ctx)
+	var saved ProviderHealth
+	if err := readPrivate(path, &saved); err != nil {
+		if !os.IsNotExist(err) {
+			return invalid
+		}
+		saved = b["slack"]
+	}
+	if saved.Reason != "" {
+		b["slack"] = saved
+	} else {
+		delete(b, "slack")
+	}
+	if err := b.gate("slack"); err != nil {
+		return err
+	}
+	err := call()
+	if err == nil && saved.Identity {
+		delete(b, "slack")
+	}
+	if h := b["slack"]; h != saved {
+		if privatejson.WriteDurable(path, h, 0600) != nil {
+			return invalid
+		}
+	}
+	return err
 }
