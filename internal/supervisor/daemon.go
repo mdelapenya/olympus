@@ -328,6 +328,12 @@ func (f *subscription) discoveryPending(mentions map[string]*Mention) bool {
 			return true
 		}
 	}
+	// The scanner can prune a reference as soon as the journal owns it.
+	for ts, j := range mentions {
+		if j != nil && j.Phase == "waiting" && slackTime(ts).After(slackTime(f.config.Since)) && f.config.allowed(f.policy, j.Actor) {
+			return true
+		}
+	}
 	for ts := range st.Pending[f.policy.Bot] {
 		if j := mentions[ts]; j == nil || j.Phase == "waiting" {
 			return true
