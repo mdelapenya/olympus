@@ -396,8 +396,18 @@ func TestApprovalSupersedesUnreleasedCorrection(t *testing.T) {
 	}
 }
 
+type correctionGraph struct {
+	tasks
+	duringVerify func()
+}
+
+func (g correctionGraph) verify(ctx context.Context, j Job) error {
+	g.duringVerify()
+	return g.tasks.verify(ctx, j)
+}
+
 func TestCorrectionFences(t *testing.T) {
-	for _, stage := range []string{"before release", "after inference", "before push", "already pushed", "claimed restart"} {
+	for _, stage := range []string{"before release", "after inference", "before push", "already pushed", "claimed restart", "verify release", "verify result", "verify push"} {
 		t.Run(stage, func(t *testing.T) {
 			root := t.TempDir()
 			cfg := policy()
@@ -431,6 +441,11 @@ func TestCorrectionFences(t *testing.T) {
 			})}}
 			path := filepath.Join(root, "author")
 			c := coordinator{engine: e, api: api, graph: f, git: repository{filepath.Join(root, "objects"), root, "", "writer"}, author: bridge{path}, available: func(context.Context) error { return nil }, stopped: func() bool { return false }}
+			c.graph = correctionGraph{f, func() {
+				if stage == "verify release" && d.Phase == "implement" || stage == "verify result" && d.Phase == "author-running" || stage == "verify push" && d.Phase == "staged" {
+					w.reviews[0]["body"] = "edited during ownership check"
+				}
+			}}
 			if err := c.review(t.Context(), d); err != nil || d.Phase != "implement" {
 				t.Fatal(err, d)
 			}
@@ -445,7 +460,7 @@ echo '{"Verdict":"%s","Body":"unused"}'
 			}
 			want := "blocked"
 			switch stage {
-			case "already pushed", "before push":
+			case "already pushed", "before push", "verify push":
 				d.Phase, d.Input, d.Head = "staged", remote, head
 				if stage == "already pushed" {
 					d.Head, d.Input = remote, head
@@ -463,7 +478,7 @@ echo '{"Verdict":"%s","Body":"unused"}'
 				t.Fatal(saved)
 			}
 			attempts := 1
-			if stage == "after inference" {
+			if stage == "after inference" || stage == "verify result" {
 				attempts++
 			}
 			if saved.Attempts != attempts {

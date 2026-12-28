@@ -303,11 +303,11 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 				return err
 			}
 			if d.PR != 0 {
-				if _, err = c.correction(ctx, *d); err != nil {
-					return c.correctionError(ctx, d, err)
-				}
 				if err = c.graph.verify(ctx, d.task("author")); err != nil {
 					return err
+				}
+				if _, err = c.correction(ctx, *d); err != nil {
+					return c.correctionError(ctx, d, err)
 				}
 			}
 			if c.stopped() {
@@ -473,6 +473,9 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		if event != d.Authorization || !latest.Updated.Equal(i.Updated) {
 			return changed
 		}
+		if err := c.graph.verify(work, job); err != nil {
+			return err
+		}
 		if d.PR != 0 {
 			if _, err := c.correction(work, *d); err != nil {
 				if errors.Is(err, changed) {
@@ -484,7 +487,7 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		if c.stopped() {
 			return changed
 		}
-		return c.graph.verify(work, job)
+		return nil
 	}
 	r, err := c.author.exchange(work, c.Policy.writer(), job, prompt, func() error {
 		if err := verify(); err != nil {
