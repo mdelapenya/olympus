@@ -693,3 +693,18 @@ func TestTransferDuringAcceptance(t *testing.T) {
 		t.Fatal(err, f.events)
 	}
 }
+
+func TestReleasedReviewCannotReclaim(t *testing.T) {
+	f := setup()
+	f.failure = "worker"
+	if err := f.restart().cycle(t.Context()); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	f.failure = "owner"
+	f.events = nil
+	e := f.restart()
+	e.worker = bridge{path: "unused"}
+	if err := e.cycle(t.Context()); !errors.Is(err, ownership) || len(f.events) != 0 || len(f.Reviews) != 0 || e.Runs != 1 {
+		t.Fatal(err, f.events, e.Runs)
+	}
+}
