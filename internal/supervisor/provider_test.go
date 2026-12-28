@@ -55,6 +55,8 @@ func TestReconcilePages(t *testing.T) {
 						return response(`{"ok":true,"messages":[],"response_metadata":{"next_cursor":"later"}}`), nil
 					}
 					return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"11.2","thread_ts":"10.1","user":"U1","text":"to: reader <@U2> <%s> %s"}]}`, p.url(1), head)), nil
+				case "/repos/sample/service/issues/1/comments":
+					return response("[]"), nil
 				case "/repos/sample/service/pulls/1":
 					return response(fmt.Sprintf(`{"number":1,"changed_files":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}`, head, base)), nil
 				case "/repos/sample/service/pulls":
@@ -374,5 +376,46 @@ func TestKnownThreadFailureIsolatesReview(t *testing.T) {
 				t.Fatal("partial evidence persisted")
 			}
 		})
+	}
+}
+
+func TestFirstDiscoveryIncludesExistingDiscussion(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	e.Policy.MaxRuns = 1
+	e.Receipts = f.Requests
+	e.feed = &subscription{}
+	pr := fmt.Sprintf(`{"number":1,"changed_files":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}`, head, base)
+	discussion := "/olympus review " + head + "\nPlease reconsider"
+	published := 0
+	e.source = service{e.Policy, "github", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/graphql":
+			return response(`{"data":{"viewer":{"login":"reader"}}}`), nil
+		case "/api/auth.test":
+			return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
+		case "/repos/sample/service/pulls":
+			return response("[" + pr + "]"), nil
+		case "/repos/sample/service/pulls/1":
+			return response(pr), nil
+		case "/repos/sample/service/issues/1/comments":
+			return response(fmt.Sprintf(`[{"id":42,"user":{"login":"writer"},"body":%q,"html_url":"%s#issuecomment-42"}]`, discussion, e.Policy.url(1))), nil
+		case "/api/conversations.replies":
+			return response(`{"ok":true,"messages":[{"ts":"10.1","thread_ts":"9.1","user":"U1","text":"<@U2> Please review #1"}]}`), nil
+		case "/api/chat.postMessage":
+			return response(`{"ok":true,"channel":"C1","ts":"10.2"}`), nil
+		case "/repos/sample/service/pulls/1/reviews":
+			published++
+			return response(`{"id":43}`), nil
+		default:
+			t.Fatal(req.URL)
+			return nil, unavailable
+		}
+	})}}
+	if err := e.cycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if j := e.Jobs[1]; e.Runs != 1 || published != 1 || j == nil || j.ReplyID != 42 || j.ReplyKey != key(discussion) {
+		t.Fatal(e.Runs, published, j)
 	}
 }

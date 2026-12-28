@@ -332,15 +332,11 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 					continue
 				}
 				if jobs[p.Number] == nil {
-					var details remotePR
-					if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(p.Number), nil, &details); err != nil {
+					// Match confirm's evidence before spending the first review attempt.
+					if err := s.detail(ctx, p.Number, snap); err != nil {
 						return snap, err
 					}
-					current, err := s.convert(details)
-					if err != nil || current.Number != p.Number || details.ChangedFiles == nil {
-						return snap, unavailable
-					}
-					p = current
+					continue
 				}
 				snap.Pulls[p.Number] = p
 			}
