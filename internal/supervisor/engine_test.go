@@ -55,7 +55,7 @@ func (f *fixture) publish(_ context.Context, j Job, r result) error {
 		panic("duplicate review")
 	}
 	f.events = append(f.events, r.Verdict)
-	f.Reviews[j.Execution] = Review{j.Head, r.Verdict, "https://github.com/sample/service/pull/1#pullrequestreview-1"}
+	f.Reviews[j.Execution] = Review{j.Head, r.Verdict, "https://github.com/sample/service/pull/1#pullrequestreview-1", reviewDigest(reviewBody(j, r))}
 	if f.failure == "publish" {
 		return uncertain
 	}
@@ -658,6 +658,23 @@ func TestRevokeAcrossReviewCompletion(t *testing.T) {
 		e := f.tick(t)
 		if e.Jobs[1].Phase != "retired" || e.Runs != 1 {
 			t.Fatal(stage, e.Jobs[1])
+		}
+	}
+}
+
+func TestConflictingPublication(t *testing.T) {
+	for _, field := range []string{"verdict", "digest"} {
+		f := setup()
+		j := f.tick(t).Jobs[1]
+		r := f.Reviews[j.Execution]
+		if field == "verdict" {
+			r.Verdict = "APPROVED"
+		} else {
+			r.Digest = "other"
+		}
+		f.Reviews[j.Execution] = r
+		if !errors.Is(f.restart().cycle(t.Context()), uncertain) || f.restart().Jobs[1].Phase != "publishing" {
+			t.Fatal(field)
 		}
 	}
 }

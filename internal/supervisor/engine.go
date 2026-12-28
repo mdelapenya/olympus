@@ -152,7 +152,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	if j != nil && j.Phase == "publishing" {
 		r, ok := s.Reviews[j.Execution]
-		if !ok || r.Head != j.Head || r.Link == "" {
+		if !ok || r.Head != j.Head || r.Link == "" || j.ExpectedVerdict == "" || normalizedVerdict(r.Verdict) != j.ExpectedVerdict || j.PublicationDigest == "" || r.Digest != j.PublicationDigest {
 			return uncertain
 		}
 		j.Link, j.Verdict, j.Phase, j.Ended = r.Link, r.Verdict, "verified", now
@@ -424,6 +424,8 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	if err := retries(work).gate("github"); err != nil {
 		return err
 	}
+	j.ExpectedVerdict = normalizedVerdict(r.Verdict)
+	j.PublicationDigest = reviewDigest(reviewBody(*j, r))
 	j.Phase = "publishing"
 	if err = e.save(); err != nil {
 		return err

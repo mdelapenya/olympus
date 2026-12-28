@@ -91,7 +91,22 @@ type Pull struct {
 	Open, Assigned, Empty bool
 }
 
-type Review struct{ Head, Verdict, Link string }
+type Review struct{ Head, Verdict, Link, Digest string }
+
+func normalizedVerdict(v string) string {
+	switch v {
+	case "APPROVE", "APPROVED":
+		return "APPROVED"
+	case "REQUEST_CHANGES", "CHANGES_REQUESTED":
+		return "CHANGES_REQUESTED"
+	}
+	return ""
+}
+func reviewBody(j Job, r result) string {
+	return r.Body + "\n\n" + j.Head + " [olympus:" + j.Execution + "]"
+}
+func reviewDigest(body string) string { return key(strings.ReplaceAll(body, "\r\n", "\n")) }
+
 type Snapshot struct {
 	excluded      map[int]string
 	blocked       map[int]error // Incomplete evidence for individual PRs in this pass.
@@ -103,10 +118,11 @@ type Snapshot struct {
 }
 
 type Job struct {
-	discussion      string
-	plan, reply     bool
-	mention         string
-	Parent, Depends string
+	ExpectedVerdict, PublicationDigest string
+	discussion                         string
+	plan, reply                        bool
+	mention                            string
+	Parent, Depends                    string
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
 	Started, Deadline, Escalate, Ended                     time.Time

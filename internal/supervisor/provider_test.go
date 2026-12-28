@@ -109,6 +109,9 @@ func TestReviewEvidence(t *testing.T) {
 	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[id].Head != head {
 		t.Fatal(err, snap)
 	}
+	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[id].Head != "" {
+		t.Fatal("duplicate accepted", err)
+	}
 }
 
 func TestReviewerHeader(t *testing.T) {

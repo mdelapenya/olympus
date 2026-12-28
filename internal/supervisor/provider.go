@@ -321,8 +321,16 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 		}
 		for _, row := range rows {
 			match := marker.FindStringSubmatch(row.Body)
-			if row.User.Login == s.Reviewer && match != nil && sha.MatchString(row.Commit) && strings.HasPrefix(row.Link, s.url(p.Number)+"#pullrequestreview-") && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
-				snap.Reviews[match[1]] = Review{row.Commit, row.State, row.Link}
+			if row.User.Login != s.Reviewer || match == nil {
+				continue
+			}
+			if _, exists := snap.Reviews[match[1]]; exists {
+				snap.Reviews[match[1]] = Review{}
+				continue
+			}
+			snap.Reviews[match[1]] = Review{}
+			if sha.MatchString(row.Commit) && strings.HasPrefix(row.Link, s.url(p.Number)+"#pullrequestreview-") && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
+				snap.Reviews[match[1]] = Review{row.Commit, row.State, row.Link, reviewDigest(row.Body)}
 			}
 		}
 		if len(rows) < 100 {
@@ -457,7 +465,7 @@ func (s service) send(ctx context.Context, id, thread, text string, root *string
 	return nil
 }
 func (s service) publish(ctx context.Context, j Job, r result) error {
-	in := map[string]string{"commit_id": j.Head, "event": r.Verdict, "body": r.Body + "\n\n" + j.Head + " [olympus:" + j.Execution + "]"}
+	in := map[string]string{"commit_id": j.Head, "event": r.Verdict, "body": reviewBody(j, r)}
 	var resp struct{ ID int64 }
 	if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d/reviews", s.pulls(), j.Number), in, &resp); err != nil {
 		return err
