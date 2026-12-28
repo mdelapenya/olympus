@@ -281,9 +281,9 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 			if current != evidence {
 				return changed
 			}
-			if err = e.store.verify(work, j.Job); err != nil {
-				return err
-			}
+		}
+		if err := e.store.verify(work, j.Job); err != nil {
+			return err
 		}
 		if !slices.Equal(thread, originalThread) || input.Ts != j.Request || key(input.User, input.Text) != j.Digest || !addressed(input, s.Bot) || e.paused() {
 			return changed

@@ -328,6 +328,7 @@ func TestMentionRechecksSuppliedContext(t *testing.T) {
 		changeAt, calls, posts int
 		want                   error
 	}{
+		{"transfer before release", 2, 0, 0, ownership}, {"transfer before post", 3, 1, 0, ownership},
 		{"edit before release", 2, 0, 0, changed},
 		{"edit before publication", 3, 1, 0, changed},
 		{"delete earlier reply", 3, 1, 0, changed},
@@ -348,6 +349,8 @@ func TestMentionRechecksSuppliedContext(t *testing.T) {
 				rows := []message{root, prior, ping}
 				if reads >= tc.changeAt {
 					switch tc.name {
+					case "transfer before release", "transfer before post":
+						f.failure = "owner"
 					case "delete earlier reply":
 						rows = []message{root, ping}
 					case "later unrelated reply":
