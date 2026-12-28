@@ -124,6 +124,7 @@ func TestDirectedRequestReadsOnlyPostedThread(t *testing.T) {
 		return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"104.1","user":"U2","text":"Review [olympus:%s]"}]}`, key(a.id(), "request"))), nil
 	})}
 	w.api = service{a.policy(), "git", "bot", "history", client}
+	w.confirm = func() error { return nil }
 	ts, err := w.notice(t.Context(), "request", "", "Review")
 	if err != nil || ts != "104.1" || calls != 2 {
 		t.Fatal(ts, err, calls)
@@ -204,6 +205,11 @@ func TestPlanHandoff(t *testing.T) {
 	})}
 	w.api = service{a.policy(), "git", "bot", "history", client}
 	w.Action = "checked"
+	w.confirm = func() error { return ownership }
+	if err := w.advance(ctx); !errors.Is(err, ownership) || posts != 0 {
+		t.Fatal(err, posts)
+	}
+	w.confirm = func() error { return nil }
 	if err := w.advance(ctx); err == nil {
 		t.Fatal("lost response counted as success")
 	}
@@ -222,6 +228,11 @@ func TestPlanHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	comments[0].Body = original
+	w.confirm = func() error { return ownership }
+	if err := w.advance(ctx); !errors.Is(err, ownership) || requests != 0 {
+		t.Fatal(err, requests)
+	}
+	w.confirm = func() error { return nil }
 	if err := w.advance(ctx); err != nil || w.State.Phase != "requested" || requests != 1 || posts != 1 {
 		t.Fatal(err, w.State, requests, posts)
 	}

@@ -118,6 +118,9 @@ func (w *assignedWorker) notice(ctx context.Context, kind, thread, text string) 
 	id := key(w.State.ID, kind)
 	scan := &messageScan{authorMarker: id}
 	var sent string
+	if kind == "request" && (w.confirm == nil || w.confirm() != nil) {
+		return "", ownership
+	}
 	if err := w.once(kind); err == nil {
 		if err := w.api.send(ctx, id, thread, text, &sent); err != nil {
 			return "", err
@@ -381,6 +384,9 @@ func (w *assignedWorker) planComment(ctx context.Context, publish bool) (string,
 	if err != nil || link != "" || !publish {
 		return link, err
 	}
+	if w.confirm == nil || w.confirm() != nil {
+		return "", ownership
+	}
 	if err = w.once("comment"); err != nil {
 		return "", err
 	}
@@ -434,17 +440,18 @@ func AssignmentGuest(ctx context.Context, in io.Reader, out io.Writer) error {
 	if dec.Decode(&w.dispatchCall) != nil || !w.Grant.valid() || w.State.ID != w.Grant.id() {
 		return invalid
 	}
-	if w.Action == "claimed" {
-		return invalid
-	}
-	if w.Action == "claimed-v2" {
-		w.Action = "claimed"
+	if w.Action != "inspect" {
+		action, ok := strings.CutSuffix(w.Action, "-v3")
+		if !ok || nextPhase(action) == "" {
+			return invalid
+		}
+		w.Action = action
 		w.confirm = func() error {
 			if err := json.NewEncoder(out).Encode(DispatchState{ID: w.State.ID, Phase: "release-check", Digest: w.Grant.Digest}); err != nil {
 				return err
 			}
 			var ack string
-			if dec.Decode(&ack) != nil || ack != key(w.State.ID, w.Grant.Digest, "release") {
+			if dec.Decode(&ack) != nil || ack != key(w.State.ID, w.Grant.Digest, action, "release") {
 				return ownership
 			}
 			return nil
