@@ -185,3 +185,22 @@ func TestCoalescedReceiptsAfterRestart(t *testing.T) {
 		t.Fatal(qs)
 	}
 }
+
+func TestContextChurnDoesNotSpendPreparations(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	p := f.Pulls[1]
+	p.ReplyID = 5
+	p.ReplyKey = "old"
+	e.Receipts = f.Requests
+	e.source = service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return response("[]"), nil })}}
+	for range 3 {
+		if err := e.step(t.Context(), f.Snapshot, p, f.now); err != changed || e.Jobs[1].Preparations != 0 {
+			t.Fatal(err, e.Jobs[1])
+		}
+	}
+	e.source = f
+	if err := e.cycle(t.Context()); err != nil || e.Runs != 1 || e.Jobs[1].Preparations != 1 {
+		t.Fatal(err, e.Jobs[1])
+	}
+}

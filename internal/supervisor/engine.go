@@ -328,7 +328,6 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		j.Pull = p
 		j.Phase = "starting"
 		j.Started = now
-		j.Preparations++
 		j.PreparationFailure = ""
 	}
 	if err := e.save(); err != nil {
@@ -383,6 +382,13 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		if len(input.discussion) > 100000 {
 			return changed
 		}
+	}
+	if !recovering {
+		j.Preparations++
+		if err := e.save(); err != nil {
+			return err
+		}
+		input.Preparations = j.Preparations
 	}
 	r, err := e.worker.run(work, cfg, input, func() error {
 		snap, err := check()
