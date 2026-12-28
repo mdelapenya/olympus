@@ -42,6 +42,10 @@ type request struct {
 	Recover                              bool
 }
 
+type preparationError string
+
+func (p preparationError) Error() string { return "worker preparation: " + string(p) }
+
 var failed = errors.New("worker unavailable, interrupted or invalid output")
 
 func process(ctx context.Context, program string, args ...string) *exec.Cmd {
@@ -87,7 +91,14 @@ func (b bridge) exchange(ctx context.Context, p Policy, j Job, task string, acce
 	}
 	dec := json.NewDecoder(io.LimitReader(stdout, 2<<20))
 	var ready string
-	if dec.Decode(&ready) != nil || ready != j.Execution {
+	if dec.Decode(&ready) != nil {
+		return result{}, failed
+	}
+	switch ready {
+	case "error:fetch", "error:patch-limit", "error:diff", "error:runtime", "error:checkout":
+		return result{}, preparationError(strings.TrimPrefix(ready, "error:"))
+	}
+	if ready != j.Execution {
 		return result{}, failed
 	}
 	if err = accept(); err != nil {
@@ -180,15 +191,25 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 	git := func(args ...string) error {
 		return guestGit(ctx, dir, args...).Run()
 	}
+	reject := func(reason string) error {
+		_ = json.NewEncoder(out).Encode("error:" + reason)
+		return preparationError(reason)
+	}
 	patch := capped{limit: 8 << 20}
 	if !req.Plan && req.Mention == "" {
-		if git("init", "-q") != nil || git("fetch", "-q", "--no-tags", "https://github.com/"+req.Repo+".git", req.Base, req.Head) != nil || git("checkout", "-q", "--detach", req.Head) != nil {
-			return failed
+		if git("init", "-q") != nil || git("fetch", "-q", "--no-tags", "https://github.com/"+req.Repo+".git", req.Base, req.Head) != nil {
+			return reject("fetch")
+		}
+		if git("checkout", "-q", "--detach", req.Head) != nil {
+			return reject("checkout")
 		}
 		diff := guestGit(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", req.Base+"..."+req.Head, "--")
 		diff.Stdout = &patch
 		if !author && (diff.Run() != nil || patch.Len() == 0) {
-			return failed
+			if patch.overflow {
+				return reject("patch-limit")
+			}
+			return reject("diff")
 		}
 	}
 	// Run in a clean directory, away from repository-provided runtime settings.
@@ -261,7 +282,7 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 	}
 	cmd.Stdout = &answer
 	if _, err = exec.LookPath(req.Runtime); err != nil {
-		return failed
+		return reject("runtime")
 	}
 	if err := releaseWorker(ctx, dec, out, req.Execution); err != nil {
 		return err
@@ -334,8 +355,9 @@ func releaseWorker(ctx context.Context, dec *json.Decoder, out io.Writer, id str
 }
 
 type capped struct {
-	buffer bytes.Buffer
-	limit  int
+	overflow bool
+	buffer   bytes.Buffer
+	limit    int
 }
 
 func (c *capped) Len() int      { return c.buffer.Len() }
@@ -347,6 +369,7 @@ func (c *capped) Write(p []byte) (int, error) {
 		limit = 512 << 10
 	}
 	if len(p) > limit-c.Len() {
+		c.overflow = true
 		return 0, failed
 	}
 	return c.buffer.Write(p)

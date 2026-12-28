@@ -65,6 +65,9 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 				q.State = "confirmed"
 			case "starting":
 				q.State = "preparing"
+				if job.PreparationFailure != "" || job.Preparations >= 3 {
+					q.State = "blocked"
+				}
 			case "running", "publishing", "verified":
 				q.State = "accepted"
 			}

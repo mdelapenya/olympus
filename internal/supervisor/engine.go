@@ -263,6 +263,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return err
 		}
 	}
+	if !recovering && j.Preparations >= 3 {
+		return errors.New("preparation limit reached; inspect worker before retry")
+	}
 	if !recovering && (e.Runs >= cfg.MaxRuns || j.Attempts >= 3) {
 		return errors.New("run limit reached; operator decision required")
 	}
@@ -287,8 +290,8 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		j.Pull = p
 		j.Phase = "starting"
 		j.Started = now
-		j.Attempts++
-		e.Runs++
+		j.Preparations++
+		j.PreparationFailure = ""
 	}
 	if err := e.save(); err != nil {
 		return err
@@ -360,10 +363,25 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		if e.paused() {
 			return changed
 		}
+		if !recovering {
+			j.Attempts++
+			e.Runs++
+			j.PreparationFailure = ""
+		}
 		j.Phase = "running"
 		return e.save()
 	})
 	if err != nil {
+		if j.Phase == "starting" {
+			j.PreparationFailure = "pre-release"
+			var reason preparationError
+			if errors.As(err, &reason) {
+				j.PreparationFailure = string(reason)
+			}
+			if saveErr := e.save(); saveErr != nil {
+				return saveErr
+			}
+		}
 		return err
 	}
 	e.record(*j, cfg.Handle, cfg.Runtime, "reviewed", e.now())
