@@ -168,6 +168,12 @@ func addressed(m message, bot string) bool {
 func (e *engine) answer(ctx context.Context, s service, j *Mention, branch string) error {
 	work, cancel := context.WithTimeout(ctx, time.Duration(s.TimeoutSeconds)*time.Second)
 	defer cancel()
+	if j.Phase == "verified" {
+		if j.Verdict == "" || e.Writes[key(j.Execution, "reply")] != "sent" {
+			return invalid
+		}
+		return e.finishMention(work, j)
+	}
 	snap := newSnapshot()
 	var input message
 	var rootSeen bool
@@ -244,9 +250,6 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		j.Phase = "complete"
 		j.Verdict = "REVIEW"
 		return e.save()
-	}
-	if j.Phase == "verified" {
-		return e.finishMention(work, j)
 	}
 	// Pin the normalized context for both the release and publication checks.
 	originalThread := slices.Clone(thread)
