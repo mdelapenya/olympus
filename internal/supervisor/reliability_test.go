@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -300,5 +302,32 @@ func TestRemovalWithUnavailableSlack(t *testing.T) {
 		if e.Runs != 1 || e.Jobs[1].Phase != "retired" {
 			t.Fatal(e.Jobs[1])
 		}
+	}
+}
+
+func TestCooldownPrecedesPostIntent(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	sub := &subscription{dir: t.TempDir()}
+	ctx := withRetries(t.Context(), retryBook{})
+	if sub.slackCall(ctx, func() error { return retries(ctx).fail("slack", "rate-limited", "600", false, "history") }) == nil {
+		t.Fatal("missing deadline")
+	}
+	j := &Job{Execution: "x"}
+	work := withSlackGate(withRetries(t.Context(), retryBook{}), sub)
+	if e.notify(work, f.Snapshot, j, "accept", "test") == nil || len(e.Writes) != 0 || len(f.Posts) != 0 {
+		t.Fatal(e.Writes)
+	}
+	retries(ctx)["slack"] = ProviderHealth{}
+	if err := os.Remove(filepath.Join(sub.dir, "slack-retry.json")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.notify(withSlackGate(ctx, sub), f.Snapshot, j, "accept", "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.Posts) != 1 {
+		t.Fatal(f.Posts)
 	}
 }

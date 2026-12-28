@@ -35,11 +35,20 @@ func (e *engine) notify(ctx context.Context, s Snapshot, j *Job, kind, body stri
 		if e.Writes[id] != "" {
 			return uncertain
 		}
-		e.Writes[id] = "posting"
-		if err := e.save(); err != nil {
-			return err
+		post := func(work context.Context) error {
+			e.Writes[id] = "posting"
+			if err := e.save(); err != nil {
+				return err
+			}
+			return e.source.post(work, id, j.Thread, body)
 		}
-		if err := e.source.post(ctx, id, j.Thread, body); err != nil {
+		// The scanner can set a cooldown between the preliminary gate and the
+		// write. Keep the durable gate through intent and send, without reentry.
+		if f, ok := ctx.Value(slackGateKey{}).(*subscription); ok {
+			if err := f.slackCall(ctx, func() error { return post(context.WithValue(ctx, slackGateKey{}, struct{}{})) }); err != nil {
+				return err
+			}
+		} else if err := post(ctx); err != nil {
 			return err
 		}
 	}
