@@ -32,6 +32,9 @@ func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 var invalid = errors.New("check private directory, policy and journal version")
 
 func command(ctx context.Context, op, dir string, out io.Writer) error {
+	return runMember(ctx, op, dir, out, nil)
+}
+func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscription) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return invalid
@@ -90,6 +93,14 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 				return invalid
 			}
 		}
+	}
+	var incoming <-chan struct{}
+	if feed != nil {
+		if cfg != feed.policy {
+			return invalid
+		}
+		state.feed = feed
+		incoming = feed.wake
 	}
 	for id, plan := range state.Plans {
 		if plan == nil || plan.Execution != id || !name.MatchString(id) || plan.Issue <= 0 || cfg.PlanInbox == "" {
@@ -152,7 +163,7 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 	svc := service{cfg, os.Getenv("OLYMPUS_REVIEW_TOKEN"), os.Getenv("OLYMPUS_BOT_TOKEN"), os.Getenv("OLYMPUS_HISTORY_TOKEN"), slackwire.Client(&http.Client{Timeout: 15 * time.Second})}
 	if cfg.GuestAPI {
 		svc.github, svc.bot, svc.reader = "guest", "guest", "guest"
-		svc.client = slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{filepath.Join(dir, "connect-provider"), cfg.Guest}})
+		svc.client = guestClient(dir, cfg.Guest)
 	}
 	e := engine{ready: cfg.ready, Journal: &state, source: svc, store: beads{filepath.Join(dir, "tasks"), cfg.Handle}, worker: bridge{filepath.Join(dir, "connect")}, now: time.Now, paused: reviewerPaused}
 	report := func() error {
@@ -218,6 +229,8 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 	idle:
 		for time.Now().Before(until) && !exists(drain) {
 			select {
+			case <-incoming:
+				break idle
 			case <-wake:
 				break idle
 			case <-ctx.Done():

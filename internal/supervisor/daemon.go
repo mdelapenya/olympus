@@ -1,0 +1,272 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+	"github.com/mdelapenya/olympus/internal/slackwire"
+	"golang.org/x/sys/unix"
+)
+
+func guestClient(dir, guest string) *http.Client {
+	return slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{filepath.Join(dir, "connect-provider"), guest}})
+}
+
+// A channel checkpoint is the durable fan-out log. Only the scanner writes
+// it. Each consumer verifies the exact thread under its own identity and
+// deduplicates replay against its independent execution journal.
+type channelRef struct{ Thread, Actor, Via, Digest string }
+type channelState struct {
+	Version  int
+	LastScan time.Time
+	Reader   string
+	Backlog  SlackBacklog
+	Replies  map[string]ReplyCursor
+	Pending  map[string]map[string]channelRef
+}
+type subscription struct {
+	policy    Policy
+	dir, path string
+	config    mentionConfig
+	wake      chan struct{}
+}
+type channelGroup struct {
+	members     []*subscription
+	since, path string
+}
+
+func readPrivate(path string, value any) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return invalid
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, value) != nil {
+		return invalid
+	}
+	return nil
+}
+
+func (f *subscription) deliver(queue func(string, string, string, string, string)) error {
+	var st channelState
+	err := readPrivate(f.path, &st)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || st.Version != 1 || st.Pending == nil {
+		return invalid
+	}
+	for ts, r := range st.Pending[f.policy.Bot] {
+		queue(ts, r.Thread, r.Actor, r.Via, r.Digest)
+	}
+	return nil
+}
+
+func loadGroups(root string) (map[string]*channelGroup, error) {
+	var handles []string
+	if readPrivate(filepath.Join(root, "daemon.json"), &handles) != nil || len(handles) == 0 {
+		return nil, invalid
+	}
+	slices.Sort(handles)
+	groups := map[string]*channelGroup{}
+	seen := map[string]bool{}
+	for _, handle := range handles {
+		if !name.MatchString(handle) || handle == "." || handle == ".." {
+			return nil, invalid
+		}
+		dir := filepath.Join(root, handle)
+		info, err := os.Lstat(dir)
+		var p Policy
+		var cfg mentionConfig
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || readPrivate(filepath.Join(dir, "policy.json"), &p) != nil || !p.valid() || p.Handle != handle || !p.GuestAPI || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !stamp.MatchString(cfg.Since) || cfg.Since < fmt.Sprint(p.Since.Unix())+".000000" {
+			return nil, invalid
+		}
+		id := key(p.Workspace, p.Bot)
+		if seen[id] {
+			return nil, invalid
+		}
+		seen[id] = true
+		k := key(p.Workspace, p.Channel)
+		g := groups[k]
+		if g == nil {
+			g = &channelGroup{since: cfg.Since}
+			groups[k] = g
+		}
+		g.since = min(g.since, cfg.Since)
+		g.members = append(g.members, &subscription{policy: p, dir: dir, config: cfg, wake: make(chan struct{}, 1)})
+	}
+	for k, g := range groups {
+		// A changed audience must rediscover older threads from its own cutoffs.
+		var audience []string
+		for _, f := range g.members {
+			audience = append(audience, f.policy.Bot, key(f.config))
+		}
+		g.path = filepath.Join(root, "channel-"+key(k, audience)+".json")
+		for _, f := range g.members {
+			f.path = g.path
+		}
+	}
+	return groups, nil
+}
+
+func (g *channelGroup) scan(ctx context.Context, s service) error {
+	var st channelState
+	if err := readPrivate(g.path, &st); os.IsNotExist(err) {
+		st = channelState{Version: 1, Pending: map[string]map[string]channelRef{}}
+	} else if err != nil || st.Version != 1 || st.Pending == nil {
+		return invalid
+	}
+	// A failed commit discards the in-memory pass. A retry always begins at
+	// the last durable cursor, including after a reader change or host crash.
+	e := engine{Journal: &Journal{MentionBacklog: st.Backlog, ReplyCursors: st.Replies}, now: time.Now, paused: func() bool { return ctx.Err() != nil }, save: func() error { return nil }}
+	// Prune only after the recipient has durably accepted the reference.
+	accepted := map[string]map[string]*Mention{}
+	for _, f := range g.members {
+		var state struct{ Mentions map[string]*Mention }
+		if readPrivate(filepath.Join(f.dir, "journal.json"), &state) == nil {
+			bot := f.policy.Bot
+			accepted[bot] = state.Mentions
+			for ts := range st.Pending[bot] {
+				if state.Mentions[ts] != nil {
+					delete(st.Pending[bot], ts)
+				}
+			}
+		}
+	}
+	changed := map[*subscription]bool{}
+	err := e.scanMentions(ctx, s, g.since, func(m message, via string) {
+		for _, f := range g.members {
+			bot := f.policy.Bot
+			if m.Ts <= f.config.Since || accepted[bot][m.Ts] != nil || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
+				continue
+			}
+			refs := st.Pending[bot]
+			if refs == nil {
+				refs = map[string]channelRef{}
+				st.Pending[bot] = refs
+			}
+			if _, exists := refs[m.Ts]; !exists {
+				refs[m.Ts] = channelRef{rootOf(m), m.User, via, key(m.User, m.Text)}
+				changed[f] = true
+			}
+		}
+	})
+	if errors.Is(err, invalid) || ctx.Err() != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	st.Backlog, st.Replies = e.MentionBacklog, e.ReplyCursors
+	if err == nil {
+		st.LastScan = time.Now().UTC()
+		st.Reader = s.Handle
+	}
+	if privatejson.WriteDurable(g.path, st, 0600) != nil {
+		return invalid
+	}
+	for f := range changed {
+		select {
+		case f.wake <- struct{}{}:
+		default:
+		}
+	}
+	return err
+}
+
+func (g *channelGroup) reconcile(ctx context.Context) error {
+	for _, f := range g.members {
+		p := f.policy
+		if disabled(f.dir) || p.ready(ctx) != nil {
+			continue
+		}
+		s := service{p, "guest", "guest", "guest", guestClient(f.dir, p.Guest)}
+		if s.slackIdentity(ctx) != nil {
+			continue
+		}
+		if err := g.scan(ctx, s); err == nil || errors.Is(err, invalid) {
+			return err
+		}
+	}
+	return unavailable
+}
+func disabled(dir string) bool {
+	for _, file := range []string{"paused", "pause-reviewer", "drain"} {
+		if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+			return true
+		}
+	}
+	return false
+}
+
+func Daemon(ctx context.Context, args []string, diag io.Writer) int {
+	if len(args) != 1 || !filepath.IsAbs(args[0]) {
+		fmt.Fprintln(diag, "usage: olympus daemon /absolute/private/directory")
+		return 2
+	}
+	if err := serveDaemon(ctx, args[0], diag); err != nil {
+		fmt.Fprintln(diag, "daemon:", err)
+		return 1
+	}
+	return 0
+}
+
+func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return invalid
+	}
+	lock, err := os.Open(root)
+	if err != nil {
+		return invalid
+	}
+	defer lock.Close()
+	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return errors.New("daemon already running or lock unavailable")
+	}
+	groups, err := loadGroups(root)
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	var logMu sync.Mutex
+	run := func(label string, interval time.Duration, fn func() error) {
+		wg.Go(func() {
+			for ctx.Err() == nil {
+				if err := fn(); err != nil && ctx.Err() == nil {
+					logMu.Lock()
+					fmt.Fprintln(diag, label, err)
+					logMu.Unlock()
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(interval):
+				}
+			}
+		})
+	}
+	for k, g := range groups {
+		run("channel "+k, time.Minute, func() error { return g.reconcile(ctx) })
+		for _, f := range g.members {
+			run(f.policy.Handle, 5*time.Second, func() error {
+				if _, err := os.Lstat(filepath.Join(f.dir, "drain")); !os.IsNotExist(err) {
+					return nil
+				}
+				return runMember(ctx, "start", f.dir, io.Discard, f)
+			})
+		}
+	}
+	wg.Wait()
+	return nil
+}

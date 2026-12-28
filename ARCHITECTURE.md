@@ -16,7 +16,9 @@ flowchart LR
   G[GitHub] -->|PR discovery| W[Team watcher]
   W --> I
   I -->|Addressed Slack references| H
-  S -->|History or exact thread| H[Host supervisor]
+  S -->|Paginated history| Q[Channel scanner]
+  Q -->|Durable references by recipient| H[Per-engineer loop in host daemon]
+  H -->|Verify selected thread| S
   G -->|Issue, PR and evidence| H
   T[Reviewed roster and operator grant] --> H
   H <--> J[Private journal]
@@ -31,6 +33,15 @@ flowchart LR
   B -->|Directed author mode only| G
   B -->|Directed author mode only| S
 ```
+
+The host daemon groups explicitly enrolled recipients by workspace and
+channel. Each group persists its channel cursor, independent reply cursors
+and recipient references in one atomic checkpoint. A buffered wake signal
+is only a hint. Each worker reads its own references on startup and on its
+timer, merges socket receipts by timestamp, and commits its journal before
+the scanner prunes delivery records. A slow model never holds the scanner
+or another member's execution lock. Only the addressed member can authorize
+a review. Each sandbox keeps its own provider credentials and socket.
 
 The graph shows logical data flow. In directed mode the guest broker makes
 the authenticated provider calls on behalf of the host. A managed SSH

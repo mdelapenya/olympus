@@ -1,0 +1,211 @@
+package supervisor
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+)
+
+func daemonFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if os.Chmod(root, 0700) != nil {
+		t.Fatal("chmod")
+	}
+	for handle, bot := range map[string]string{"first": "U2", "second": "U4", "third": "U5"} {
+		p := policy()
+		p.Handle, p.Bot, p.GuestAPI = handle, bot, true
+		if handle == "third" {
+			p.Workspace = "T2"
+		}
+		dir := filepath.Join(root, handle)
+		if privatejson.Write(filepath.Join(dir, "policy.json"), p, 0600) != nil || privatejson.Write(filepath.Join(dir, "mentions.json"), mentionConfig{Since: "100.0"}, 0600) != nil {
+			t.Fatal("fixture")
+		}
+	}
+	if privatejson.Write(filepath.Join(root, "daemon.json"), []string{"first", "second", "third"}, 0600) != nil {
+		t.Fatal("config")
+	}
+	return root
+}
+
+func TestDaemonSharedDiscovery(t *testing.T) {
+	root := daemonFixture(t)
+	groups, err := loadGroups(root)
+	if err != nil || len(groups) != 2 {
+		t.Fatal(groups, err)
+	}
+	g := groups[key("T1", "C1")]
+	first, second := g.members[0], g.members[1]
+	history, replies := 0, 0
+	parent := message{Ts: "101.1", User: "U1", Text: "<@U2> private handoff", Replies: 1, LatestReply: "102.1"}
+	reply := message{Ts: "102.1", Thread: "101.1", User: "U1", Text: "<@U4> private handoff"}
+	svc := service{first.policy, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		var rows []message
+		switch req.URL.Path {
+		case "/api/conversations.history":
+			history++
+			rows = []message{parent, {Ts: "103.1", User: "unknown", Text: reply.Text}, {Ts: "099.1", User: "U1", Text: reply.Text}}
+		case "/api/conversations.replies":
+			replies++
+			rows = []message{parent, reply}
+		default:
+			t.Fatal(req.URL)
+		}
+		data, _ := json.Marshal(map[string]any{"ok": true, "messages": rows})
+		return response(string(data)), nil
+	})}}
+	if err := g.scan(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	if history != 1 || replies != 1 || len(first.wake) != 1 || len(second.wake) != 1 {
+		t.Fatal(history, replies)
+	}
+	raw, _ := os.ReadFile(g.path)
+	if strings.Contains(string(raw), "private handoff") {
+		t.Fatal("message persisted")
+	}
+	// Restart before consumption, then deliver the same work through the socket.
+	groups, err = loadGroups(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g = groups[key("T1", "C1")]
+	first, second = g.members[0], g.members[1]
+	f := setup()
+	worker := &chatRunner{verdict: "ANSWER"}
+	for range 2 {
+		e := f.restart()
+		e.feed = first
+		e.worker = worker
+		var box inbox
+		if json.Unmarshal([]byte(`{"Refs":[{"channel":"C1","ts":"101.1","thread":"101.1","user":"U1"}]}`), &box) != nil {
+			t.Fatal()
+		}
+		if err := e.receive(t.Context(), svc, first.config, box); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Mentions) != 1 || worker.calls != 1 || history != 1 {
+			t.Fatal(e.Mentions, worker.calls, history)
+		}
+	}
+	if os.WriteFile(filepath.Join(first.dir, "journal.json"), f.disk, 0600) != nil {
+		t.Fatal()
+	}
+	before := replies
+	if err := g.scan(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	if history != 2 || replies != before || len(first.wake) != 0 || len(second.wake) != 0 {
+		t.Fatal("replayed inbox")
+	}
+	if first.deliver(func(string, string, string, string, string) { t.Fatal("already delivered") }) != nil {
+		t.Fatal()
+	}
+	var seen []string
+	if second.deliver(func(ts, thread, user, via, digest string) {
+		seen = append(seen, ts)
+		if thread != "101.1" || user != "U1" || digest != key("U1", reply.Text) {
+			t.Fatal("wrong routing")
+		}
+	}) != nil || len(seen) != 1 || seen[0] != "102.1" {
+		t.Fatal(seen)
+	}
+}
+
+func TestDaemonOwnershipAndIsolation(t *testing.T) {
+	root := daemonFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, h := range []string{"first", "second", "third"} {
+		if err := command(t.Context(), "pause", filepath.Join(root, h), io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := command(t.Context(), "drain", filepath.Join(root, "second"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- serveDaemon(ctx, root, io.Discard) }()
+	for _, h := range []string{"first", "third"} {
+		deadline := time.Now().Add(4 * time.Second)
+		for {
+			if _, err := os.Stat(filepath.Join(root, h, "report.json")); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("healthy member did not start", h)
+			}
+			time.Sleep(time.Millisecond * 10)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "second", "report.json")); !os.IsNotExist(err) {
+		t.Fatal("drained member launched")
+	}
+	if err := serveDaemon(ctx, root, io.Discard); err == nil {
+		t.Fatal("duplicate daemon")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"first", "first"}, {"../first"}, {}} {
+		if privatejson.Write(filepath.Join(root, "daemon.json"), bad, 0600) != nil {
+			t.Fatal()
+		}
+		if _, err := loadGroups(root); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestDaemonOfflineReaderFailover(t *testing.T) {
+	root := daemonFixture(t)
+	groups, err := loadGroups(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := groups[key("T1", "C1")]
+	t.Setenv("PATH", root+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(root, "sbx"), []byte(`#!/bin/sh
+echo '[{"name":"online","id":"fixture","status":"running"}]'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	roster := map[string]any{}
+	for i, f := range group.members {
+		p := &f.policy
+		p.TeamRoot = root
+		p.Guest = []string{"offline", "online"}[i]
+		roster[p.Handle] = map[string]string{"Sandbox": p.Guest, "SandboxID": p.SandboxID, "Repository": p.Repo, "Runtime": p.Runtime, "Role": "engineer", "GitHubApp": p.Reviewer, "SlackBotUser": p.Bot}
+	}
+	if privatejson.Write(filepath.Join(root, "team", "agents.json"), roster, 0600) != nil {
+		t.Fatal("roster")
+	}
+	bridge := `#!/bin/sh
+case "$(cat)" in
+ *auth.test*) echo '{"Status":200,"Body":{"ok":true,"team_id":"T1","user_id":"U4"}}';;
+ *conversations.history*) echo '{"Status":200,"Body":{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":"<@U2> question"}]}}';;
+ *) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(group.members[1].dir, "connect-provider"), []byte(bridge), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var st channelState
+	if readPrivate(group.path, &st) != nil || st.Reader != "second" || len(st.Pending["U2"]) != 1 {
+		t.Fatal(st)
+	}
+}

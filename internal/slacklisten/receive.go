@@ -72,8 +72,12 @@ func (l *listener) receive(parent context.Context, ticket string) (int, *failure
 	var recovery <-chan result
 	var healthySince time.Time
 	recoveredThrough := map[string]string{}
-	if l.wakeOnly {
+	if l.wakeOnly || l.SocketOnly {
 		healthySince = l.now()
+		if l.SocketOnly && l.Connected != nil {
+			l.Connected(true)
+			defer l.Connected(false)
+		}
 	} else {
 		completed := make(chan result, 1)
 		recovery = completed

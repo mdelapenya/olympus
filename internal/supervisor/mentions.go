@@ -23,6 +23,22 @@ type mentionConfig struct {
 	Since   string
 	Senders []string
 }
+
+func (cfg mentionConfig) allowed(s Policy, user string) bool {
+	if user == "" || user == s.Bot {
+		return false
+	}
+	if user == s.Sender || user == s.Chief || slices.Contains(cfg.Senders, user) {
+		return true
+	}
+	for _, a := range s.AdditionalAuthors {
+		if a.Bot == user {
+			return true
+		}
+	}
+	return false
+}
+
 type inbox struct {
 	Revision  string
 	Connected bool
@@ -74,20 +90,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 	if e.Mentions == nil {
 		e.Mentions = map[string]*Mention{}
 	}
-	allowed := func(user string) bool {
-		if user == "" || user == s.Bot {
-			return false
-		}
-		if user == s.Sender || user == s.Chief || slices.Contains(cfg.Senders, user) {
-			return true
-		}
-		for _, a := range s.AdditionalAuthors {
-			if a.Bot == user {
-				return true
-			}
-		}
-		return false
-	}
+	allowed := func(user string) bool { return cfg.allowed(s.Policy, user) }
 	queue := func(ts, root, user, via, digest string) {
 		if ts <= cfg.Since || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) || e.Mentions[ts] != nil {
 			return
@@ -100,7 +103,19 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 			queue(ref.Ts, ref.Thread, ref.User, "Socket Mode", "")
 		}
 	}
-	err := e.reconcileMentions(ctx, s, cfg.Since, queue)
+	var err error
+	if e.feed != nil {
+		if cfg.Since != e.feed.config.Since || !slices.Equal(cfg.Senders, e.feed.config.Senders) {
+			return invalid
+		}
+		err = e.feed.deliver(queue)
+	} else {
+		err = e.scanMentions(ctx, s, cfg.Since, func(m message, via string) {
+			if addressed(m, s.Bot) {
+				queue(m.Ts, rootOf(m), m.User, via, key(m.User, m.Text))
+			}
+		})
+	}
 	if errors.Is(err, invalid) {
 		return invalid
 	}
@@ -290,20 +305,22 @@ type ReplyCursor struct {
 	Checked         time.Time
 }
 
+func rootOf(m message) string {
+	if m.Thread != "" {
+		return m.Thread
+	}
+	return m.Ts
+}
+
 // Always inspect the newest roots and rotate through retained history. A
 // reply can arrive on a root older than both enrollment and the last poll.
-func (e *engine) reconcileMentions(ctx context.Context, s service, since string, queue func(string, string, string, string, string)) error {
+func (e *engine) scanMentions(ctx context.Context, s service, since string, visit func(message, string)) error {
 	if e.ReplyCursors == nil {
 		e.ReplyCursors = map[string]ReplyCursor{}
 	}
 	observe := func(m message) {
-		root := m.Thread
-		if root == "" {
-			root = m.Ts
-		}
-		if addressed(m, s.Bot) {
-			queue(m.Ts, root, m.User, "Slack history", key(m.User, m.Text))
-		}
+		root := rootOf(m)
+		visit(m, "Slack history")
 		if root != m.Ts || m.Replies <= 0 || m.LatestReply != "" && (!stamp.MatchString(m.LatestReply) || m.LatestReply <= since) {
 			return
 		}
@@ -350,9 +367,8 @@ func (e *engine) reconcileMentions(ctx context.Context, s service, since string,
 				return
 			}
 			high = max(high, m.Ts)
-			if addressed(m, s.Bot) {
-				queue(m.Ts, root, m.User, "Slack thread history", key(m.User, m.Text))
-			}
+			m.Thread = root
+			visit(m, "Slack thread history")
 		}})
 		if readErr != nil {
 			err = errors.Join(err, readErr)

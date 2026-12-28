@@ -112,6 +112,7 @@ type Job struct {
 }
 
 type Journal struct {
+	feed               *subscription // daemon only, never persisted
 	InboxRevision      string
 	Mentions           map[string]*Mention
 	MentionBacklog     SlackBacklog

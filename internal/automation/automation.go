@@ -98,6 +98,9 @@ func (s *supervisor) slackLoop(ctx context.Context) {
 	deps.Connected = s.slack.Store
 	deps.Deliver = s.deliver
 	for ctx.Err() == nil {
+		// A private channel marker delegates history only. Keep the durable socket and GitHub receiver.
+		managed, _ := os.ReadFile(filepath.Join(s.root, "host-history"))
+		deps.SocketOnly = s.channel != "" && strings.TrimSpace(string(managed)) == s.channel
 		code := slacklisten.Run(ctx, []string{"300", s.channel}, io.Discard, io.Discard, deps)
 		if code != 0 && code != 3 {
 			pause(ctx, 30*time.Second)

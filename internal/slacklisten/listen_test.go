@@ -680,3 +680,27 @@ func TestDurableRecoveryDrainsPages(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedSocketStillPersistsAndAcknowledges(t *testing.T) {
+	conn := newSocket()
+	conn.mention("delivery", "C1", "900.001", "U2", "", "800", "untrusted")
+	d := fixture(t, func(method string, _ *http.Request) (*http.Response, error) {
+		if method == "conversations.history" {
+			t.Error("guest repeated host history scan")
+		}
+		return nil, nil
+	})
+	d.SocketOnly = true
+	d.dial = func(context.Context, string) (socket, error) { return conn, nil }
+	var delivered, connected atomic.Bool
+	d.Connected = func(ok bool) {
+		if ok {
+			connected.Store(true)
+		}
+	}
+	d.Deliver = func(_, ts, _, _ string) error { delivered.Store(ts == "900.001"); return nil }
+	code, _, diag := invoke(t, d, "5", "C1")
+	if code != 0 || !delivered.Load() || !connected.Load() || len(conn.acks) != 1 {
+		t.Fatal(code, diag)
+	}
+}

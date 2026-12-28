@@ -67,6 +67,8 @@ func (f fileState) Write(bot string, cursors map[string]string) error {
 }
 
 type Dependencies struct {
+	// SocketOnly leaves history reconciliation to the host while retaining durable delivery before ACK.
+	SocketOnly bool
 	// Connected reports a working socket after the history recovery check.
 	Connected func(bool)
 	// Deliver persists a mention before advancing the cursor or acknowledging a

@@ -31,7 +31,9 @@ func main() {
 func dispatch(ctx, termination context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, deps factory.Deps) int {
 	deps.AttachContext = termination
 	var code int
-	if len(args) > 0 && args[0] == "ping" {
+	if len(args) > 0 && args[0] == "daemon" {
+		code = supervisor.Daemon(ctx, args[1:], stderr)
+	} else if len(args) > 0 && args[0] == "ping" {
 		code = slackpost.Ping(ctx, args[1:], stdout, stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 	} else if len(args) > 1 && args[0] == "slack" && args[1] == "listen" {
 		code = slacklisten.Run(ctx, args[2:], stdout, stderr, slacklisten.Dependencies{})

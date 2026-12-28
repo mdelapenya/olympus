@@ -18,6 +18,61 @@ came back empty. In review and lifecycle mode the host publishes. In directed mo
 trusted guest broker publishes. Keep publication credentials out of model input.
 An interrupted worker cannot be replaced on heartbeat expiry alone.
 
+## One daemon per host
+
+Use `olympus daemon` for several guest-backed engineers. One scanner per
+Slack workspace and channel reads a page once for everyone. One loop per
+engineer handles Socket Mode wakeups, the private queue, GitHub verification
+and execution. The daemon requires `GuestAPI` and direct mentions for every
+listed engineer. Directed dispatch and the separately credentialed lifecycle
+mode retain their own commands. Enabling the daemon grants no new authority.
+
+1. Prepare each member directory as described below, including `mentions.json`,
+   the pinned bridges and the Beads store. Put them under a private 0700 root
+   with the handle as the directory name. Use 0600 for policy and configuration
+   files. The manifest is explicit. Unlisted directories are ignored.
+2. Check each member with `olympus team supervise verify "$root/reader"`.
+   Drain old services, wait for `Running` to become false, then unload their
+   startup entries. Preserve all journals and stores. Resume only members
+   that were running before the migration.
+3. Run the following with the same PATH as the old launchers, including the
+   sandbox CLI, bd, Dolt and the pinned transports' dependencies.
+
+```sh
+umask 077
+printf '%s\n' '["reader","writer"]' > "$root/daemon.json"
+exec olympus daemon "$root"
+```
+
+On macOS use one LaunchAgent with the daemon executable and absolute root
+as its arguments. Set RunAtLoad and KeepAlive, with a throttle interval.
+Use a private working directory and stderr log. Stop the job with bootout
+before switching back to individual launchers. A root lock rejects duplicate
+instances. Existing member and publisher locks still apply.
+
+4. Verify `LastScan` and `Reader` in each private `channel-*.json` and check
+   `olympus team supervise status "$root/reader"` for each engineer. Once
+   history is healthy, write the exact channel ID to the guest's private
+   `~/.local/state/olympus/host-history` file. The updated automation receiver
+   reads it on each connection. This disables only guest history recovery
+   for that channel. Preserve the existing member, app, repository and channel
+   arguments when restarting an existing combined receiver. Keep one socket
+   per Slack app. Remove the marker and reconnect before rolling back.
+5. Pause, drain or resume one member with the existing commands. A drained
+   member releases its lock. Resume lets the daemon reopen it automatically.
+   Drain all members before replacing the daemon or changing the manifest,
+   policies or sender lists. Restart to load changes. Keep earlier channel
+   checkpoints until the new audience has reconciled its retained history.
+
+Each scanner chooses an available enrolled guest and verifies its Slack
+identity. A read failure tries another eligible reader. Every selected
+recipient independently verifies the live Slack thread before acting.
+References for offline members survive until their journals record them.
+An offline channel catches up when a reader returns, within Slack retention.
+A missing or invalid manifest or policy prevents startup. A running member's
+temporary failure does not stop peer loops. Inspect daemon stderr for scanner
+failures and the individual journal for execution failures.
+
 ## Store decision
 
 Use bd 1.4.2 with Dolt 2.9.1 in server mode, in a private operator workspace
