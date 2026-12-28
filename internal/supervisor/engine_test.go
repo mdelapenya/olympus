@@ -734,3 +734,23 @@ func TestWorkerOwnershipNeverRefreshesReleasedClaims(t *testing.T) {
 		t.Fatal(err, f.events)
 	}
 }
+
+func TestSharedReviewTransitions(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	j := Job{Phase: "starting"}
+	for range 2 {
+		if err := e.releaseReview(t.Context(), &j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e.Runs != 1 || j.Attempts != 1 || j.Phase != "running" {
+		t.Fatal(e.Runs, j)
+	}
+	if err := e.beginPublication(t.Context(), &j); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.beginPublication(t.Context(), &j); !errors.Is(err, invalid) {
+		t.Fatal(err)
+	}
+}

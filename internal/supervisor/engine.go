@@ -443,19 +443,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 				return err
 			}
 		}
-		if err := e.store.verify(work, *j); err != nil {
-			return err
-		}
-		if e.paused() {
-			return changed
-		}
-		if !recovering {
-			j.Attempts++
-			e.Runs++
-			j.PreparationFailure = ""
-		}
-		j.Phase = "running"
-		return e.save()
+		return e.releaseReview(work, j)
 	})
 	if err != nil {
 		if j.Phase == "starting" {
@@ -486,14 +474,50 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 		return err
 	}
-	if err := retries(work).gate("github"); err != nil {
-		return err
-	}
 	j.ExpectedVerdict = normalizedVerdict(r.Verdict)
 	j.PublicationDigest = reviewDigest(reviewBody(*j, r))
-	j.Phase = "publishing"
-	if err = e.save(); err != nil {
+	if err = e.beginPublication(work, j); err != nil {
 		return err
 	}
 	return e.source.publish(work, *j, r)
+}
+
+// Both GitHub review loops release only after acceptance and a final
+// ownership check. Recovery can read a checkpoint without charging again.
+func (e *engine) releaseReview(ctx context.Context, j *Job) error {
+	if j.Phase != "starting" && j.Phase != "running" {
+		return invalid
+	}
+	if err := e.store.verify(ctx, *j); err != nil {
+		return err
+	}
+	if e.paused() {
+		return changed
+	}
+	if j.Phase == "starting" {
+		// Older plan journals already counted the attempt during preparation.
+		if j.Attempts == 0 {
+			j.Attempts++
+			e.Runs++
+		}
+		j.PreparationFailure = ""
+		j.Phase = "running"
+	}
+	return e.save()
+}
+
+// The caller supplies the provider-specific digest before committing intent.
+// A restart from publishing can only reconcile the remote write.
+func (e *engine) beginPublication(ctx context.Context, j *Job) error {
+	if j.Phase != "running" {
+		return invalid
+	}
+	if err := retries(ctx).gate("github"); err != nil {
+		return err
+	}
+	if e.paused() {
+		return changed
+	}
+	j.Phase = "publishing"
+	return e.save()
 }

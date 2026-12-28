@@ -417,15 +417,18 @@ func TestMentionClaimDeletedReply(t *testing.T) {
 }
 
 func TestVerifiedMentionNeedsNoSlackRead(t *testing.T) {
-	f := setup()
-	e := f.restart()
-	e.Mentions = map[string]*Mention{"101.1": {Job: Job{Request: "101.1", Thread: "100.1", Execution: "delivered", Verdict: "ANSWER", Phase: "verified"}}}
-	e.Writes[key("delivered", "reply")] = "sent"
-	if err := e.save(); err != nil {
-		t.Fatal(err)
+	for _, phase := range []string{"running", "verified"} {
+		f := setup()
+		e := f.restart()
+		e.Mentions = map[string]*Mention{"101.1": {Job: Job{Request: "101.1", Thread: "100.1", Execution: "delivered", Verdict: "ANSWER", Phase: phase}}}
+		e.Writes[key("delivered", "reply")] = "sent"
+		if err := e.save(); err != nil {
+			t.Fatal(err)
+		}
+		e = f.restart()
+		if err := e.answer(t.Context(), service{Policy: policy()}, e.Mentions["101.1"], ""); err != nil || f.restart().Mentions["101.1"].Phase != "complete" || strings.Join(f.events, ",") != "close" {
+			t.Fatal(err, f.events)
+		}
 	}
-	e = f.restart()
-	if err := e.answer(t.Context(), service{Policy: policy()}, e.Mentions["101.1"], ""); err != nil || f.restart().Mentions["101.1"].Phase != "complete" || strings.Join(f.events, ",") != "close" {
-		t.Fatal(err, f.events)
-	}
+
 }

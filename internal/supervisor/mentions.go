@@ -168,8 +168,9 @@ func addressed(m message, bot string) bool {
 func (e *engine) answer(ctx context.Context, s service, j *Mention, branch string) error {
 	work, cancel := context.WithTimeout(ctx, time.Duration(s.TimeoutSeconds)*time.Second)
 	defer cancel()
-	if j.Phase == "verified" {
-		if j.Verdict == "" || e.Writes[key(j.Execution, "reply")] != "sent" {
+	replyID := key(j.Execution, "reply")
+	if j.Phase == "verified" || j.Phase == "running" && e.Writes[replyID] == "sent" {
+		if j.Verdict == "" || e.Writes[replyID] != "sent" {
 			return invalid
 		}
 		return e.finishMention(work, j)
@@ -207,10 +208,8 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	if err := read(); err != nil {
 		return err
 	}
-	replyID := key(j.Execution, "reply")
-	if j.Phase == "running" && j.Verdict != "" && (e.Writes[replyID] == "sent" || e.Writes[replyID] == "posting" && snap.Posts[replyID]) {
+	if j.Phase == "running" && j.Verdict != "" && e.Writes[replyID] == "posting" && snap.Posts[replyID] {
 		e.Writes[replyID] = "sent"
-		j.Phase = "verified"
 		if err := e.save(); err != nil {
 			return err
 		}
@@ -337,10 +336,6 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	}
 	j.Verdict = res.Verdict // Saved atomically with the posting intent.
 	if err = e.notify(work, snap, &j.Job, "reply", res.Body); err != nil {
-		return err
-	}
-	j.Phase = "verified"
-	if err = e.save(); err != nil {
 		return err
 	}
 	return e.finishMention(work, j)

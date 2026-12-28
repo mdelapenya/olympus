@@ -253,7 +253,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 	if !recovering && j.Phase != "waiting" && j.Phase != "starting" {
 		return invalid
 	}
-	if !recovering && (j.Attempts >= 3 || e.Runs >= e.Policy.MaxRuns) {
+	if !recovering && (j.Preparations >= 3 || j.Attempts >= 3 || j.Attempts == 0 && e.Runs >= e.Policy.MaxRuns) {
 		return errors.New("review run limit reached")
 	}
 	if e.paused() {
@@ -263,8 +263,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 		return err
 	}
 	if !recovering {
-		j.Attempts++
-		e.Runs++
+		j.Preparations++
 		j.Started = e.now().UTC()
 		j.Phase = "starting"
 		if err = e.save(); err != nil {
@@ -300,14 +299,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 				return err
 			}
 		}
-		if err := e.store.verify(work, j.Job); err != nil {
-			return err
-		}
-		if e.paused() {
-			return changed
-		}
-		j.Phase = "running"
-		return e.save()
+		return e.releaseReview(work, &j.Job)
 	})
 	if err != nil {
 		return err
@@ -321,13 +313,9 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 	j.Verdict = result.Verdict
 	body := planHeader(j) + "\n\n" + result.Body + "\n\n<!-- olympus:" + j.Execution + " -->"
 	j.Response = key(body)
-	j.Phase = "publishing"
 	e.record(j.Job, e.Policy.Handle, e.Policy.Runtime, "plan-"+strings.ToLower(result.Verdict), e.now())
-	if err = e.save(); err != nil {
+	if err = e.beginPublication(work, &j.Job); err != nil {
 		return err
-	}
-	if e.paused() {
-		return changed
 	}
 	var posted feedback
 	return s.api(work, s.github, fmt.Sprintf("%s/issues/%d/comments", s.repoURL(), a.Issue), map[string]string{"body": body}, &posted)
