@@ -74,11 +74,13 @@ func (e *engine) cycle(ctx context.Context) error {
 		}
 		runs := e.Runs
 		if err := e.step(ctx, s, s.Pulls[n], now); err != nil {
-			if errors.Is(err, invalid) || errors.Is(err, interrupted) || errors.Is(err, uncertain) {
+			// A broken journal stops the whole pass. Interrupted workers and
+			// uncertain writes stay fenced by their own PR checkpoints.
+			if errors.Is(err, invalid) {
 				return err
 			}
 			if first == nil {
-				first = err
+				first = fmt.Errorf("PR #%d: %w", n, err)
 			}
 		}
 		if runs != e.Runs {

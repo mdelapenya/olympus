@@ -326,7 +326,7 @@ func TestStoppedGuest(t *testing.T) {
 		e := f.restart()
 		e.ready = p.ready
 		err := e.cycle(t.Context())
-		if status == "stopped" && (err != offline || len(f.events) != 0 || e.Runs != 0) {
+		if status == "stopped" && (!errors.Is(err, offline) || len(f.events) != 0 || e.Runs != 0) {
 			t.Fatal(err, f.events)
 		}
 		if status == "running" && (err != nil || len(f.Reviews) != 1) {
@@ -459,5 +459,43 @@ case "$*" in "--version"|"login status"|"auth status") exit 0;; *) exit 1;; esac
 	}
 	if (result{"APPROVE", "xoxb-fakefixture"}).valid() {
 		t.Fatal("credential in review")
+	}
+}
+
+func TestReviewRecoveryDoesNotStarveOtherPRs(t *testing.T) {
+	for phase, want := range map[string]error{"running": interrupted, "publishing": uncertain} {
+		t.Run(phase, func(t *testing.T) {
+			f := setup()
+			e := f.restart()
+			stale := f.Pulls[1]
+			stale.Head = strings.Repeat("c", 40)
+			e.Jobs[1] = &Job{Pull: stale, Phase: phase, Execution: "unresolved"}
+			if err := e.save(); err != nil {
+				t.Fatal(err)
+			}
+			for n := 2; n <= 3; n++ {
+				p := f.Pulls[1]
+				p.Number = n
+				f.Pulls[n] = p
+				ts := fmt.Sprintf("%d.1", n+10)
+				r, ok := policy().request("U1", ts, ts, "<@U2> <"+policy().url(n)+"> "+head, f.now)
+				if !ok {
+					t.Fatal("invalid request fixture")
+				}
+				f.Requests[r.ID] = r
+			}
+			for pass := 1; pass <= 3; pass++ {
+				e = f.restart()
+				if err := e.cycle(t.Context()); !errors.Is(err, want) {
+					t.Fatalf("pass %d: %v", pass, err)
+				}
+				if e.Jobs[1].Phase != phase || e.Runs != min(pass, 2) || len(f.Reviews) != e.Runs {
+					t.Fatalf("pass %d: jobs=%+v runs=%d reviews=%v", pass, e.Jobs, e.Runs, f.Reviews)
+				}
+			}
+			if e.Jobs[2].Phase != "complete" || e.Jobs[3].Phase != "complete" {
+				t.Fatal(e.Jobs)
+			}
+		})
 	}
 }
