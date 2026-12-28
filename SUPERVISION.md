@@ -620,8 +620,11 @@ unload the service to roll back to delivery only.
 The first review is addressed once. A verified REQUEST_CHANGES transfers
 the next turn to the original author. The author answers the findings and
 posts a revised proposal on the issue. REVISED triggers another review by
-the same peer. APPROVE ends the loop. BLOCKED signals that a decision
-requires human input. Run limits, pause and evidence checks still apply.
+the same peer. APPROVE closes plan review. For an implementation assignment,
+the author continues directly into [L1](LOOPS.md#l1-author-follow-up) under
+[Norm 23](NORMS.md#23-peer-plan-review). The directed planning worker
+only records the decision. It cannot grant itself implementation access or
+start a code worker. BLOCKED signals that a decision requires human input. Run limits, pause and evidence checks still apply.
 The supervisor never treats an arbitrary issue comment as authorization.
 
 Keep both participants' journals, the dispatch directory and its private

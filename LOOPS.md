@@ -40,11 +40,12 @@ this policy use their configured handoff route.
 
 | Piece | Definition |
 | --- | --- |
-| Trigger | Open a draft or receive an item on an open PR. |
-| Owner | PR author. |
+| Trigger | The latest plan is approved for an implementation assignment (Norm 23), the author opens a draft, or an item arrives on an open PR. |
+| First action after approval | The original author checks the latest issue decision and current base, resumes any existing branch and PR, implements the agreed change with tests, and pushes the first reviewable head within the assignment's permissions. Record the PR on the issue. Continue without waiting for another ping. A duplicate approval resumes the same work. |
+| Owner | Assigned implementation author, including before the PR exists. |
 | Wake | PR watch plus feature-channel listener (L4). |
 | Iteration | Open the draft early and record the assignment. Send the initial request on the first reviewable head and verify acceptance. Fill in the verification checklist before marking it ready. Read each delivered review, discussion, comment, or edit. Fix the whole class of each finding on the same branch, or challenge it with evidence in its thread. Cite the fix SHA, rerun affected checks, and verify mergeability. Link the corrected head on the PR while coverage is confirmed, ACK the delivery when all items are handled, and rearm. Move to L3 when the gate is ready. |
-| State | PR head, open findings, pending handoff, delivery ID and its ACK. Keep the channel ACK separate. |
+| State | Issue, approved plan revision, author, branch, PR head, open findings, pending handoff, delivery ID and its ACK. Keep the channel ACK separate. |
 | Exit | L3 completes or the PR closes with a recorded disposition. |
 | Escalation | Start the deadline on each reviewable push. Check the exact-head verdict independently of watch receipts. Unless team policy overrides the defaults, remind the reviewer in the original thread after two business hours and escalate to the coordinator at 24 hours. Recover a known coverage failure immediately. |
 

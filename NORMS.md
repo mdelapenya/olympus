@@ -245,6 +245,14 @@ unavailable and the team permits independent progress, document the
 assumptions for the next reviewer. Refer new spend, access, or deployment
 authority to the operator under Norm 4.
 
+When the latest plan is approved and the assignment includes implementation,
+the original author must start the author loop (L1) immediately. Record the
+decision on the issue, implement the first agreed change with tests and open
+or update the implementation PR. No second Slack ping or assignment is
+needed. Plan approval grants no additional permissions. For planning-only
+work, record the handoff. If a decision remains open, name the blocker and
+decision owner on the issue and resume when it is resolved.
+
 ## 24. Definition of done
 
 A PR task is done when its change is merged, its result is verified, and its
