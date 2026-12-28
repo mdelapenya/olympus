@@ -359,6 +359,14 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	defer cancel()
 	check := func() (Snapshot, error) {
 		snap, err := e.source.confirm(work, j)
+		if observed, ok := snap.Pulls[p.Number]; ok && (!observed.Open || !observed.Assigned || observed.Author != p.Author) {
+			j.Revoked = true
+			j.RetiredAt = e.now().UTC()
+			if saveErr := e.save(); saveErr != nil {
+				return snap, saveErr
+			}
+			return snap, changed
+		}
 		if err != nil {
 			return snap, err
 		}
@@ -460,10 +468,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	latest, err := check()
 	if err != nil {
 		if errors.Is(err, changed) && latest.Pulls[p.Number] != p {
-			if observed, ok := latest.Pulls[p.Number]; ok && (!observed.Open || !observed.Assigned || observed.Author != p.Author) {
-				j.Revoked = true
-				j.RetiredAt = e.now().UTC()
-			}
+
 			j.Phase = "superseded"
 			j.Ended = e.now().UTC()
 			if saveErr := e.save(); saveErr != nil {

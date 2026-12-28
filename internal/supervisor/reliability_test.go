@@ -379,3 +379,36 @@ func TestSharedIdentityMismatch(t *testing.T) {
 		}
 	}
 }
+
+type removedConfirm struct {
+	*fixture
+	after int
+}
+
+func (r *removedConfirm) confirm(ctx context.Context, j *Job) (Snapshot, error) {
+	r.after--
+	if r.after > 0 {
+		return r.Snapshot, nil
+	}
+	s := newSnapshot()
+	p := r.Pulls[1]
+	p.Assigned = false
+	s.Pulls[1] = p
+	return s, unavailable
+}
+func TestRemovedDuringConfirm(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		f := setup()
+		e := f.restart()
+		e.source = &removedConfirm{f, n}
+		if e.cycle(t.Context()) == nil || !f.restart().Jobs[1].Revoked {
+			t.Fatal("missing removal")
+		}
+		f.Requests = nil
+		f.tick(t)
+		e = f.tick(t)
+		if e.Jobs[1].Phase != "retired" || len(f.Reviews) != 0 {
+			t.Fatal(e.Jobs[1])
+		}
+	}
+}
