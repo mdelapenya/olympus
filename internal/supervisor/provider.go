@@ -302,7 +302,7 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	return unavailable
 }
 func newSnapshot() Snapshot {
-	return Snapshot{blocked: map[int]error{}, Requests: map[string]Receipt{}, Pulls: map[int]Pull{}, Reviews: map[string]Review{}, Posts: map[string]bool{}, Announcements: map[string]bool{}}
+	return Snapshot{excluded: map[int]string{}, blocked: map[int]error{}, Requests: map[string]Receipt{}, Pulls: map[int]Pull{}, Reviews: map[string]Review{}, Posts: map[string]bool{}, Announcements: map[string]bool{}}
 }
 func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	jobs := state.Jobs
@@ -327,7 +327,11 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			if err != nil {
 				return snap, err
 			}
-			if s.senderFor(p.Author) != "" && p.Assigned && (!s.NewPRsOnly || !pr.Created.Before(s.Since)) {
+			if !p.Assigned {
+				snap.excluded[p.Number] = "reassigned"
+			} else if s.senderFor(p.Author) == "" || s.NewPRsOnly && pr.Created.Before(s.Since) {
+				snap.excluded[p.Number] = "policy-excluded"
+			} else {
 				if s.Lifecycle.Enabled && state.delivery(p.Number) == nil {
 					continue
 				}

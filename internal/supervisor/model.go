@@ -79,6 +79,7 @@ func (p Policy) valid() bool {
 type Receipt struct {
 	ID, Thread, Actor, Head string
 	PR                      int
+	Disposition             string `json:",omitempty"`
 	Seen                    time.Time
 }
 
@@ -92,6 +93,7 @@ type Pull struct {
 
 type Review struct{ Head, Verdict, Link string }
 type Snapshot struct {
+	excluded      map[int]string
 	blocked       map[int]error // Incomplete evidence for individual PRs in this pass.
 	Requests      map[string]Receipt
 	Pulls         map[int]Pull

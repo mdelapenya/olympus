@@ -55,9 +55,13 @@ func (e *engine) cycle(ctx context.Context) error {
 	now := e.now().UTC()
 	for id, r := range s.Requests {
 		if old, ok := e.Receipts[id]; !ok || old.Head != r.Head || old.PR != r.PR {
+			if ok {
+				r.Seen = old.Seen
+			}
 			e.Receipts[id] = r
 		}
 	}
+	e.classify(s)
 	e.LastScan = now
 	if err = e.save(); err != nil {
 		return err

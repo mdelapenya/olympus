@@ -131,9 +131,10 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Plans                        map[string]*PlanReview
 			Mentions                     map[string]*Mention
 			Listener                     bool
+			Requests                     []RequestStatus
 			PendingThreads               int
 			MoreHistory                  bool
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if err := cfg.ready(ctx); err != nil {
