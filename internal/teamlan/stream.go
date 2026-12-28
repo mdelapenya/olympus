@@ -24,11 +24,13 @@ var unavailable = errors.New("T3 identity or transport unavailable")
 
 // Check the exact connection we will forward. No redirect, HTTP proxy or
 // second dial can change the upstream between verification and handoff.
-func identify(c net.Conn, expected string) error {
+func identify(c net.Conn, expected string) error { return identifyWithin(c, expected, 5*time.Second) }
+
+func identifyWithin(c net.Conn, expected string, timeout time.Duration) error {
 	if !identity.MatchString(expected) {
 		return unavailable
 	}
-	if err := c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := c.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
 	defer c.SetDeadline(time.Time{})

@@ -126,3 +126,28 @@ func TestRejectOffSubnetAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProbeAllowsSSHStartupBeforeIdentity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises the local identity deadline")
+	}
+	slow := func(ctx context.Context, r route) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			defer b.Close()
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5100 * time.Millisecond):
+			}
+			c, _ := fakeT3("expected")(ctx, r)
+			defer c.Close()
+			go io.Copy(c, b)
+			io.Copy(b, c)
+		}()
+		return a, nil
+	}
+	if err := probe(t.Context(), slow, sample().Routes[0]); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -141,7 +141,7 @@ func probe(ctx context.Context, dial dialer, r route) error {
 		return err
 	}
 	defer c.Close()
-	return identify(c, r.EnvironmentID)
+	return identifyWithin(c, r.EnvironmentID, 12*time.Second)
 }
 
 type listener struct {
@@ -232,7 +232,8 @@ func (cfg config) check(ctx context.Context, ip netip.Addr, dial dialer, trial b
 		if err != nil {
 			return result, fmt.Errorf("%s: %w", r.Handle, unavailable)
 		}
-		err = identify(c, r.EnvironmentID)
+		// Include inventory, SSH setup and guest verification on a new tunnel.
+		err = identifyWithin(c, r.EnvironmentID, 20*time.Second)
 		c.Close()
 		if err != nil {
 			return result, fmt.Errorf("%s: %w", r.Handle, err)
