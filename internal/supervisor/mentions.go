@@ -179,6 +179,12 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 				input = m
 			}
 			if m.Ts <= j.Request && len(m.Text) <= 8000 && !sensitive.MatchString(m.Text) {
+				// Posting our own reply changes the root's counters and may
+				// add thread_ts. Keep discovery metadata out of the checkpoint.
+				m.Replies, m.LatestReply = 0, ""
+				if m.Thread == m.Ts {
+					m.Thread = ""
+				}
 				thread = append(thread, m)
 				if len(thread) > 12 {
 					thread = append(thread[:1], thread[2:]...)

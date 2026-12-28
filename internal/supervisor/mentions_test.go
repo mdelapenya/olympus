@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -265,5 +266,58 @@ func TestShortReviewResolvesAssignedHead(t *testing.T) {
 		if _, ok := p.request(p.Sender, "101.1", "101.1", text, p.Since); ok {
 			t.Fatal(text)
 		}
+	}
+}
+
+type checkpointChat struct {
+	chatRunner
+	discussion string
+	saved      result
+}
+
+func (c *checkpointChat) run(ctx context.Context, p Policy, j Job, accept func() error) (result, error) {
+	if j.Phase == "running" {
+		if c.discussion != j.discussion {
+			return result{}, interrupted
+		}
+		return c.saved, accept()
+	}
+	c.discussion = j.discussion
+	res, err := c.chatRunner.run(ctx, p, j, accept)
+	c.saved = res
+	return res, err
+}
+
+func TestMentionRecoversLostSlackResponse(t *testing.T) {
+	f := setup()
+	p := policy()
+	worker := &checkpointChat{chatRunner: chatRunner{verdict: "ANSWER"}}
+	root := message{User: p.Sender, Ts: "101.1", Text: "<@U2> handoff"}
+	svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		rows := []message{root}
+		if req.URL.Path == "/api/conversations.replies" {
+			for id := range f.Posts {
+				rows = append(rows, message{User: p.Bot, Ts: "102.1", Thread: root.Ts, Text: worker.saved.Body + " [olympus:" + id + "]"})
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"ok": true, "messages": rows})
+		return response(string(raw)), nil
+	})}}
+	run := func() error {
+		e := f.restart()
+		e.worker = worker
+		return e.receive(t.Context(), svc, mentionConfig{Since: "100.0"}, inbox{})
+	}
+	f.failure = "post"
+	if err := run(); !errors.Is(err, uncertain) {
+		t.Fatalf("expected lost response, got %v", err)
+	}
+	f.failure = ""
+	root.Replies, root.LatestReply, root.Thread = 1, "102.1", root.Ts
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if worker.calls != 1 || len(f.Posts) != 1 || f.restart().Mentions[root.Ts].Phase != "complete" || strings.Join(f.events, ",") != "claim,post:101.1,close" {
+		t.Fatal(worker.calls, f.events)
 	}
 }
