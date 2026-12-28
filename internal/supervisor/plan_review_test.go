@@ -284,3 +284,13 @@ func TestReviewProviderCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstPlanHeader(t *testing.T) {
+	j := &PlanReview{Comment: "link"}
+	for verdict, want := range map[string]string{"": "Plan feedback on link", "APPROVE": "Plan approved · link", "REQUEST_CHANGES": "Changes requested · link"} {
+		j.Verdict = verdict
+		if got := planHeader(j); got != want {
+			t.Fatal(got)
+		}
+	}
+}

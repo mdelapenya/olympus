@@ -396,7 +396,10 @@ func nextPlanTurn(dir string, h handoff, a Assignment, peer Candidate) (string, 
 }
 func planHeader(j *PlanReview) string {
 	if len(j.turns) == 0 {
-		return "Plan feedback on " + j.Comment
+		if j.Verdict == "" {
+			return "Plan feedback on " + j.Comment
+		} // legacy checkpoint digest
+		return planStatus(j.Verdict) + j.Comment
 	}
 	return planStatus(j.Verdict) + j.turns[len(j.turns)-1].Link
 }
