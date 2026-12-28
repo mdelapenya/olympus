@@ -464,3 +464,25 @@ func TestBrokenBacklogParent(t *testing.T) {
 		t.Fatal(err, j.Backlog, s.Requests)
 	}
 }
+
+func TestReplacementReceiptAfterUnreadableThread(t *testing.T) {
+	for _, feed := range []bool{false, true} {
+		f := setup()
+		s := f.Snapshot
+		s.Requests = map[string]Receipt{}
+		j := Journal{Receipts: map[string]Receipt{"old": {PR: 1, Thread: "11.1", Head: head}}}
+		if feed {
+			j.feed = &subscription{}
+			j.Receipts["new"] = Receipt{PR: 1, Thread: "12.1", Head: head, ID: "T1/C1/12.1"}
+		}
+		svc := service{policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Query().Get("ts") == "11.1" {
+				return nil, unavailable
+			}
+			return response(`{"ok":true,"messages":[{"ts":"12.1","user":"U1","text":"<@U2> Please review #1"}]}`), nil
+		})}}
+		if err := svc.routeSlack(t.Context(), &j, s); err != nil || s.blocked[1] != nil || len(s.Requests) != 1 {
+			t.Fatal(err, s)
+		}
+	}
+}
