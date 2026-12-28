@@ -110,7 +110,7 @@ func (f *fixture) restart() *engine {
 }
 func setup() *fixture {
 	p := policy()
-	f := &fixture{now: time.Date(2026, 1, 9, 16, 30, 0, 0, time.UTC), Snapshot: Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}}
+	f := &fixture{now: time.Date(2026, 1, 9, 16, 30, 0, 0, time.UTC), Snapshot: newSnapshot()}
 	f.Pulls[1] = Pull{Number: 1, Head: head, Base: base, Author: p.Author, Open: true, Assigned: true}
 	r, ok := p.request("U1", "10.1", "9.1", "<@U2> <"+p.url(1)+"> "+head, f.now)
 	if !ok {

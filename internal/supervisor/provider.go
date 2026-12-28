@@ -302,7 +302,7 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	return unavailable
 }
 func newSnapshot() Snapshot {
-	return Snapshot{map[string]Receipt{}, map[int]Pull{}, map[string]Review{}, map[string]bool{}, map[string]bool{}}
+	return Snapshot{blocked: map[int]error{}, Requests: map[string]Receipt{}, Pulls: map[int]Pull{}, Reviews: map[string]Review{}, Posts: map[string]bool{}, Announcements: map[string]bool{}}
 }
 func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	jobs := state.Jobs
@@ -368,7 +368,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	}
 	for id, r := range snap.Requests {
 		p := snap.Pulls[r.PR]
-		if !p.Open || !p.Assigned || s.senderFor(p.Author) != r.Actor || p.Head != r.Head {
+		if snap.blocked[r.PR] != nil || !p.Open || !p.Assigned || s.senderFor(p.Author) != r.Actor || p.Head != r.Head {
 			delete(snap.Requests, id)
 		}
 	}

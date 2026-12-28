@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"maps"
 	"slices"
 )
 
@@ -43,7 +44,27 @@ func (s service) confirm(ctx context.Context, j *Job) (Snapshot, error) {
 
 func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) error {
 	waiting := map[int]string{}
-	threads := map[string]bool{}
+	// Never merge partial pages. Cache failures too, since one thread
+	// can contain requests for several PRs or reappear in the backlog.
+	threads := map[string]error{}
+	readKnown := func(n int, thread string) {
+		err, seen := threads[thread]
+		if !seen {
+			part := newSnapshot()
+			part.Pulls = snap.Pulls
+			err = s.messages(ctx, part, thread)
+			threads[thread] = err
+			if err == nil {
+				maps.Copy(snap.Requests, part.Requests)
+				maps.Copy(snap.Posts, part.Posts)
+				maps.Copy(snap.Announcements, part.Announcements)
+			}
+		}
+		if err != nil {
+			snap.blocked[n] = err
+			delete(waiting, n)
+		}
+	}
 	for n, p := range snap.Pulls {
 		j := state.Jobs[n]
 		if j != nil && j.Phase == "retired" {
@@ -54,7 +75,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 		if j != nil && j.Thread != "" {
 			if j.Phase != "complete" || j.Pull != p {
-				threads[j.Thread] = true
+				readKnown(n, j.Thread)
 			}
 			continue
 		}
@@ -63,16 +84,11 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 		if s.Lifecycle.Enabled {
 			if d := state.delivery(n); d != nil && d.Thread != "" && d.Phase == "review" {
-				threads[d.Thread] = true
+				readKnown(n, d.Thread)
 			}
 			continue
 		}
 		waiting[n] = p.Head
-	}
-	for thread := range threads {
-		if err := s.messages(ctx, snap, thread); err != nil {
-			return err
-		}
 	}
 	if len(waiting) == 0 {
 		state.Backlog = SlackBacklog{}
@@ -80,11 +96,8 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	// Revalidate known matches before searching unrelated threads.
 	for _, r := range state.Receipts {
-		if waiting[r.PR] != "" && state.Jobs[r.PR].freshRequest(r) && (r.Head == "" || waiting[r.PR] == r.Head) && !threads[r.Thread] && r.Thread != "" {
-			if err := s.messages(ctx, snap, r.Thread); err != nil {
-				return err
-			}
-			threads[r.Thread] = true
+		if waiting[r.PR] != "" && state.Jobs[r.PR].freshRequest(r) && (r.Head == "" || waiting[r.PR] == r.Head) && r.Thread != "" {
+			readKnown(r.PR, r.Thread)
 			if live, ok := snap.Requests[r.ID]; ok && live.PR == r.PR && live.Head == waiting[r.PR] {
 				delete(waiting, r.PR)
 			}
@@ -116,8 +129,10 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 	}
 	for count := 0; count < 4 && len(batch.Threads) > 0 && outstanding(); count++ {
-		if err := s.messages(ctx, snap, batch.Threads[0]); err != nil {
-			return err
+		if _, read := threads[batch.Threads[0]]; !read {
+			if err := s.messages(ctx, snap, batch.Threads[0]); err != nil {
+				return err
+			}
 		}
 		batch.Threads = batch.Threads[1:]
 	}

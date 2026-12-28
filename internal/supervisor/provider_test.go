@@ -309,3 +309,70 @@ func TestFeedbackChronology(t *testing.T) {
 		})
 	}
 }
+
+func TestKnownThreadFailureIsolatesReview(t *testing.T) {
+	for _, source := range []string{"running", "receipt"} {
+		t.Run(source, func(t *testing.T) {
+			f := setup()
+			e := f.restart()
+			if source == "running" {
+				e.Jobs[1] = &Job{Pull: f.Pulls[1], Phase: "running", Thread: "10.1"}
+			} else {
+				e.Receipts["T1/C1/10.1"] = Receipt{ID: "T1/C1/10.1", Thread: "10.1", PR: 1, Actor: "U1", Head: head}
+			}
+			e.Receipts["T1/C1/20.1"] = Receipt{ID: "T1/C1/20.1", Thread: "20.1", PR: 2, Actor: "U1", Head: head}
+			e.feed = &subscription{}
+			pr := func(n int) string {
+				return fmt.Sprintf(`{"number":%d,"changed_files":1,"state":"open","user":{"login":"writer"},"body":"Reviewers: @reader","head":{"sha":"%s"},"base":{"sha":"%s"}}`, n, head, base)
+			}
+			published := 0
+			e.source = service{policy(), "github", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				switch req.URL.Path {
+				case "/graphql":
+					return response(`{"data":{"viewer":{"login":"reader"}}}`), nil
+				case "/api/auth.test":
+					return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
+				case "/repos/sample/service/pulls":
+					return response("[" + pr(1) + "," + pr(2) + "]"), nil
+				case "/repos/sample/service/pulls/1":
+					return response(pr(1)), nil
+				case "/repos/sample/service/pulls/2":
+					return response(pr(2)), nil
+				case "/repos/sample/service/issues/1/comments", "/repos/sample/service/issues/2/comments":
+					return response("[]"), nil
+				case "/api/conversations.replies":
+					if req.URL.Query().Get("ts") == "10.1" {
+						if req.URL.Query().Get("cursor") != "" {
+							return response(`{"ok":false}`), nil
+						}
+						// A partial page also mentions the healthy PR. It must not be used.
+						return response(`{"ok":true,"messages":[{"ts":"10.1","user":"U1","text":"<@U2> Please review #1"},{"ts":"10.2","thread_ts":"10.1","user":"U1","text":"<@U2> Please review #2"}],"response_metadata":{"next_cursor":"broken"}}`), nil
+					}
+					return response(`{"ok":true,"messages":[{"ts":"20.1","user":"U1","text":"<@U2> Please review #2"}]}`), nil
+				case "/api/chat.postMessage":
+					var body map[string]string
+					if json.NewDecoder(req.Body).Decode(&body) != nil || body["thread_ts"] != "20.1" {
+						t.Fatal("wrong acceptance", body)
+					}
+					return response(`{"ok":true,"channel":"C1","ts":"20.2"}`), nil
+				case "/repos/sample/service/pulls/2/reviews":
+					published++
+					return response(`{"id":42}`), nil
+				default:
+					t.Fatal(req.URL)
+					return nil, unavailable
+				}
+			})}}
+			err := e.cycle(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "PR #1") || e.Runs != 1 || published != 1 || e.Jobs[2].Thread != "20.1" {
+				t.Fatal(err, e.Runs, published, e.Jobs)
+			}
+			if j := e.Jobs[1]; source == "running" && (j == nil || j.Phase != "running") || source == "receipt" && j != nil {
+				t.Fatal("failed PR advanced", j)
+			}
+			if _, ok := e.Receipts["T1/C1/10.2"]; ok {
+				t.Fatal("partial evidence persisted")
+			}
+		})
+	}
+}

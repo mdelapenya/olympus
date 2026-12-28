@@ -92,6 +92,7 @@ type Pull struct {
 
 type Review struct{ Head, Verdict, Link string }
 type Snapshot struct {
+	blocked       map[int]error // Incomplete evidence for individual PRs in this pass.
 	Requests      map[string]Receipt
 	Pulls         map[int]Pull
 	Reviews       map[string]Review
