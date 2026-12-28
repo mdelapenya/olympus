@@ -126,6 +126,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		return json.NewEncoder(out).Encode(state.History)
 	}
 	if op == "status" || op == "tasks" {
+		state.refreshReviews(dir)
 		var session *SessionStatus
 		if g, err := sessionConfig(dir, cfg); err != nil {
 			return err
@@ -137,6 +138,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			session = &st
 		}
 		return json.NewEncoder(out).Encode(struct {
+			ReviewSessions               map[int]ReviewSession
 			Session                      *SessionStatus
 			Running, Paused, Draining    bool
 			LastScan, NextScan           time.Time
@@ -155,9 +157,12 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Requests                     []RequestStatus
 			PendingThreads               int
 			MoreHistory                  bool
-		}{session, held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{state.ReviewSessions, session, held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
+		if _, err := reviewConfig(dir, cfg); err != nil {
+			return err
+		}
 		if _, err := reviewPolicies(dir, cfg); err != nil {
 			return err
 		}

@@ -347,6 +347,10 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	e.routes = routes
+	e.native, err = reviewConfig(dir, e.Policy)
+	if err != nil {
+		return err
+	}
 	e.session, err = sessionConfig(dir, e.Policy)
 	if err != nil {
 		return err

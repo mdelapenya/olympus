@@ -398,6 +398,11 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			if err != nil {
 				return snap, err
 			}
+			if state.native != nil && state.nativePR(p.Number) {
+				// A directed request has its own enrollment cutoff and live evidence check.
+				snap.Pulls[p.Number] = p
+				continue
+			}
 			if !p.Assigned {
 				snap.excluded[p.Number] = "reassigned"
 			} else if s.senderFor(p.Author) == "" || s.NewPRsOnly && pr.Created.Before(s.Since) {
@@ -422,6 +427,9 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		}
 	}
 	for n, j := range jobs {
+		if state.native != nil && state.nativePR(n) {
+			continue
+		}
 		if !s.secondary && j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
 			continue
 		}

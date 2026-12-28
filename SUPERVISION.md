@@ -797,3 +797,44 @@ turn on the same boot, verify the worker has exited before increasing Resume
 in the grant. Missing IDs and ambiguous running records require manual
 reconciliation. Pause, drain and grant removal prevent future dispatches.
 They do not cancel an active agent. Retire the grant after checking the result.
+
+## Automatic reviewer sessions
+
+Enable native code reviews for an enrolled engineer by installing a private
+`review-sessions.json` (0600) next to the primary repository policy. Direct
+mentions and GuestAPI must be enabled. Use a fresh Slack timestamp for Since
+at or after enrollment. The sandbox needs its own GitHub identity, Git access
+to the repository and its main branch, team instructions and space for
+isolated checkouts.
+
+```json
+{
+  "Member": "reader", "Repo": "sample/service",
+  "Root": "/home/agent/workspace/olympus-reviews",
+  "TeamDir": "/home/agent/workspace/team",
+  "Since": "1700000000.000001"
+}
+```
+
+The enrolled PR author can write `@reader please review #42` in the team
+channel or a thread. A fresh request can cover a PR created before enrollment.
+NewPRsOnly still applies to discovery without a directed request. Olympus checks
+the original message digest, sender, live author, open PR, reviewer header and
+current head. A short request follows new revisions while the assignment
+remains active. An explicit commit request applies only to that commit.
+The runner accepts requested drafts, checks out the exact PR head in a
+dedicated directory, and starts the reviewer through the native session path.
+The reviewer follows team instructions and publishes evidence using their own
+identity. A busy member finishes the active session before the next release.
+
+Check ReviewSessions by PR number in `olympus team supervise status DIR`.
+The original receipt and any prior bounded job remain available for audit.
+A complete worker result is self-reported. Verify publication on GitHub.
+Pause the reviewer before maintenance. Preserve checkouts until cleanup.
+
+For an interrupted legacy job, verify the guest has exited, inspect the
+failure checkpoint and confirm there is no remote review or pending write.
+Only then add a Replace object mapping the PR number to the exact failed
+execution ID in the enrollment file. The supervisor checks the request and
+job state and closes its owned claim before transfer. Remove the entry after
+transfer. This exception never authorizes replacing a live or publishing job.

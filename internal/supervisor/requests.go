@@ -15,6 +15,7 @@ type RequestStatus struct {
 }
 
 var actions = map[string]string{
+	"reviewed":        "Check the native review on GitHub",
 	"pending":         "Await assignment and live request verification",
 	"policy-excluded": "Check enrollment cutoff and allowed author",
 	"reassigned":      "Check current reviewer assignment",
@@ -84,6 +85,18 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 				if job.Phase == "running" && job.ReviewInterrupted {
 					q.State = "blocked"
 				}
+			}
+		}
+		if v, ok := j.ReviewSessions[r.PR]; ok && v.Request == id {
+			q.Execution = v.Status.Assignment
+			q.State = "accepted"
+			switch v.Status.State {
+			case "":
+				q.State = "preparing"
+			case "blocked", "interrupted", "launch-failed":
+				q.State = "blocked"
+			case "complete":
+				q.State = "reviewed"
 			}
 		}
 		q.Action = actions[q.State]

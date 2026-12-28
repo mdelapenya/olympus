@@ -1,0 +1,292 @@
+package supervisor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+	"golang.org/x/sys/unix"
+)
+
+// Review enrollment authorizes only fresh, directed requests for the primary
+// repository. Replacement of an interrupted worker requires its exact ID.
+type reviewEnrollment struct {
+	Member, Repo, Root, TeamDir, Since string
+	Replace                            map[int]string
+	dir                                string
+}
+type ReviewSession struct {
+	Request, Head string
+	Status        SessionStatus
+}
+
+func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
+	var c reviewEnrollment
+	err := readPrivate(filepath.Join(dir, "review-sessions.json"), &c)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil || c.Member != p.Handle || c.Repo != p.Repo || !p.GuestAPI || p.Role != "engineer" || p.PlansOnly || p.Lifecycle.Enabled || !enrolled(c.Since, p.Since) {
+		return nil, badHandoff
+	}
+	for _, path := range []string{c.Root, c.TeamDir} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.ContainsAny(path, "\r\n\x00") {
+			return nil, badHandoff
+		}
+	}
+	c.dir = dir
+	return &c, nil
+}
+func (c *reviewEnrollment) grant(p Policy, n int, head, actor, ts string) SessionGrant {
+	return SessionGrant{Repo: p.Repo, Member: p.Handle, Role: "reviewer", Phase: "implementation", Scope: "team", PR: n, Head: head, Sender: actor, Request: ts, TeamDir: c.TeamDir, Workdir: filepath.Join(c.Root, fmt.Sprintf("pr-%d-%s", n, head))}
+}
+func (j *Journal) nativeRequest(r Receipt) *Mention {
+	if j.native == nil || r.PR <= 0 || !stamp.MatchString(r.Thread) {
+		return nil
+	}
+	ts, ok := strings.CutPrefix(r.ID, j.Policy.Workspace+"/"+j.Policy.Channel+"/")
+	m := j.Mentions[ts]
+	if !ok || m == nil || m.Execution != key("mention", j.Policy.Workspace, j.Policy.Channel, j.Policy.Bot, ts) || m.Request != ts || m.Thread != r.Thread || m.Actor != r.Actor || m.Verdict != "REVIEW" || m.Phase != "complete" || m.Digest == "" || !slackTime(ts).After(slackTime(j.native.Since)) {
+		return nil
+	}
+	if prior := j.Jobs[r.PR]; prior != nil && prior.Phase == "retired" && !prior.freshRequest(r) && j.ReviewSessions[r.PR].Request != r.ID {
+		return nil
+	}
+	return m
+}
+func (j *Journal) nativePR(n int) bool {
+	if _, ok := j.ReviewSessions[n]; ok {
+		return true
+	}
+	for _, r := range j.Receipts {
+		if r.PR == n && j.nativeRequest(r) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// A short ping follows GitHub's current head. An explicit SHA never floats.
+// Re-read both sources, including the original Slack digest, before release.
+func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention) (Pull, error) {
+	var pr remotePR
+	if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), r.PR), nil, &pr); err != nil {
+		return Pull{}, err
+	}
+	p, err := s.convert(pr)
+	if err != nil || p.Number != r.PR || pr.ChangedFiles == nil {
+		return Pull{}, unavailable
+	}
+	if !p.Open || !p.Assigned || p.Empty || s.senderFor(p.Author) != r.Actor {
+		return Pull{}, nil
+	}
+	matched := false
+	snap := newSnapshot()
+	snap.Pulls[p.Number] = p
+	err = s.readMessages(ctx, snap, r.Thread, &messageScan{oldest: "0", observe: func(msg message) {
+		if msg.Ts == m.Request && msg.User == m.Actor && addressed(msg, s.Bot) && key(msg.User, msg.Text) == m.Digest {
+			matched = true
+		}
+	}})
+	if err != nil {
+		return Pull{}, err
+	}
+	live := snap.Requests[r.ID]
+	if !matched || live.PR != r.PR || live.Head != p.Head || live.Actor != m.Actor {
+		return Pull{}, nil
+	}
+	return p, nil
+}
+func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) error {
+	c := e.native
+	if c == nil {
+		return nil
+	}
+	e.refreshReviews(c.dir)
+	var ids []string
+	for id, r := range e.Receipts {
+		if e.nativeRequest(r) != nil {
+			p := snap.Pulls[r.PR]
+			if !p.Open || !p.Assigned || s.senderFor(p.Author) != r.Actor {
+				continue
+			}
+			if v, ok := e.ReviewSessions[r.PR]; ok && (v.Status.State == "complete" || v.Status.State == "waiting" || v.Status.State == "blocked") && snap.Pulls[r.PR].Head == v.Head {
+				continue
+			}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		return slackTime(e.nativeRequest(e.Receipts[ids[i]]).Request).After(slackTime(e.nativeRequest(e.Receipts[ids[j]]).Request))
+	})
+	var cfg mentionConfig
+	if readPrivate(filepath.Join(c.dir, "mentions.json"), &cfg) != nil {
+		return badHandoff
+	}
+	var problems error
+	seen := map[int]bool{}
+	for _, id := range ids {
+		r := e.Receipts[id]
+		m := e.nativeRequest(r)
+		if seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
+			continue
+		}
+		if err := e.dispatchReview(ctx, s, r, m); err != nil {
+			if errors.Is(err, invalid) {
+				return err
+			}
+			problems = errors.Join(problems, fmt.Errorf("PR #%d: %w", r.PR, err))
+		} else if e.ReviewSessions[r.PR].Request == id {
+			seen[r.PR] = true
+		}
+	}
+	return problems
+}
+func (j *Journal) refreshReviews(dir string) {
+	for n, v := range j.ReviewSessions {
+		var st SessionStatus
+		id := v.Status.Assignment
+		if name.MatchString(id) && readPrivate(filepath.Join(dir, "sessions", id+".json"), &st) == nil && st.Assignment == id {
+			v.Status = st
+			j.ReviewSessions[n] = v
+		}
+	}
+}
+func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention) error {
+	c := e.native
+	lock, err := sessionLock(c.dir)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return invalid
+	}
+	defer lock.Close()
+	p, err := s.reviewEvidence(ctx, r, m)
+	if err != nil {
+		return err
+	}
+	if p.Number == 0 {
+		return nil
+	}
+	g := c.grant(s.Policy, p.Number, p.Head, m.Actor, m.Request)
+	if g.paused(c.dir) {
+		return nil
+	}
+
+	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
+		// Reuse the original assignment for duplicate pings about one revision.
+		g.Request = strings.TrimPrefix(old.Request, s.Workspace+"/"+s.Channel+"/")
+	}
+	st, err := readSession(c.dir, s.Policy, g)
+	if err != nil {
+		return err
+	}
+	if e.ReviewSessions == nil {
+		e.ReviewSessions = map[int]ReviewSession{}
+	}
+	record := ReviewSession{r.ID, p.Head, st}
+	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
+		record.Request = old.Request
+	}
+	e.ReviewSessions[p.Number] = record
+	if st.State != "" && st.State != "running" && st.State != "interrupted" {
+		return nil
+	}
+	if st.State != "" {
+		boot, err := g.boot(ctx, s.Policy)
+		if err != nil {
+			return err
+		}
+		if !sessionDue(st, g, p.Head, boot) {
+			return interrupted
+		}
+	}
+	rows, err := pages[feedback](ctx, s, fmt.Sprintf("%s/%d/reviews", s.pulls(), p.Number))
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.User.Login == s.Reviewer && row.Commit == p.Head && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
+			record.Status.State = "complete"
+			e.ReviewSessions[p.Number] = record
+			return nil
+		}
+	}
+	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
+		if !c.canReplace(j, r) {
+			return interrupted
+		}
+		if err = e.store.close(ctx, *j, "interrupted review transferred to native session"); err != nil {
+			return err
+		}
+		j.Phase = "retired"
+		j.RetiredAt = e.now().UTC()
+	}
+	if err = e.save(); err != nil {
+		return err
+	}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g}
+	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
+		return invalid
+	}
+	return launchSession(c.dir, lock)
+}
+func (c *reviewEnrollment) canReplace(j *Job, r Receipt) bool {
+	return !j.Revoked && j.Phase == "running" && j.ReviewInterrupted && j.Execution != "" && j.Execution == c.Replace[r.PR] && j.Request == r.ID && j.Verdict == "" && j.ReplyID == 0
+}
+
+func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
+	if t.Review == nil {
+		return sessionConfig(dir, p)
+	}
+	c, err := reviewConfig(dir, p)
+	g := t.Review
+	if err != nil || c == nil || g.PR <= 0 || t.Event != g.Head || !sha.MatchString(g.Head) || !slackTime(g.Request).After(slackTime(c.Since)) || *g != c.grant(p, g.PR, g.Head, g.Sender, g.Request) {
+		return nil, badHandoff
+	}
+	return g, nil
+}
+
+// Build a fresh directory per revision. Only fixed GitHub refs and verified
+// identifiers cross the guest boundary. Never reset a reviewer's edits.
+func (g SessionGrant) prepareReview(ctx context.Context, p Policy) error {
+	if err := p.ready(ctx); err != nil {
+		return err
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(check, "sbx", "exec", "--no-progress", p.Guest, "--", "sh", "-ec", `
+umask 077
+export GIT_TERMINAL_PROMPT=0
+if ! test -e "$1"; then
+ mkdir -p "$(dirname "$1")"
+ tmp=$(mktemp -d "$1.tmp.XXXXXXXX")
+ trap 'rm -rf -- "$tmp"' EXIT
+ git init -q "$tmp"
+ git -C "$tmp" remote add origin "$2"
+ git -C "$tmp" fetch --quiet --no-tags origin "+refs/heads/main:refs/remotes/origin/main" "+refs/pull/$3/head:refs/remotes/origin/review"
+ test "$(git -C "$tmp" rev-parse refs/remotes/origin/review)" = "$4"
+ git -C "$tmp" checkout -q --detach "$4"
+ mv -T "$tmp" "$1"
+ trap - EXIT
+fi
+test "$(git -C "$1" remote get-url origin)" = "$2"
+test "$(git -C "$1" rev-parse HEAD)" = "$4"
+test -z "$(git -C "$1" status --porcelain)"
+`, "sh", g.Workdir, "https://github.com/"+g.Repo+".git", fmt.Sprint(g.PR), g.Head)
+	if cmd.Run() != nil {
+		return offline
+	}
+	return nil
+}

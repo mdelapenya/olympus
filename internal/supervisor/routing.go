@@ -74,6 +74,9 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 	}
 	for n, p := range snap.Pulls {
+		if state.native != nil && state.nativePR(n) {
+			continue
+		}
 		if snap.blocked[n] != nil {
 			continue
 		}

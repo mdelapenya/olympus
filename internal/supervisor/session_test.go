@@ -109,6 +109,10 @@ func TestDetachedSession(t *testing.T) {
 		}
 		return
 	}
+	t.Run("author", func(t *testing.T) { checkDetached(t, false) })
+	t.Run("reviewer", func(t *testing.T) { checkDetached(t, true) })
+}
+func checkDetached(t *testing.T, review bool) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -121,8 +125,18 @@ func TestDetachedSession(t *testing.T) {
 		}
 	}
 	write("policy.json", p)
-	write("session.json", g)
-	write("session-ticket.json", sessionTicket{g.id(p), "ping", "102.1", 0})
+	ticket := sessionTicket{Event: "ping", Thread: "102.1"}
+	if review {
+		c := reviewEnrollment{Member: p.Handle, Repo: p.Repo, Root: "/review", TeamDir: "/team", Since: "9.0"}
+		write("review-sessions.json", c)
+		g = c.grant(p, 42, head, p.Sender, "102.1")
+		ticket.Review = &g
+		ticket.Event = head
+	} else {
+		write("session.json", g)
+	}
+	ticket.Assignment = g.id(p)
+	write("session-ticket.json", ticket)
 	write("team/agents.json", map[string]any{"reader": map[string]string{"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2"}})
 	script := `#!/bin/sh
 case "$1" in

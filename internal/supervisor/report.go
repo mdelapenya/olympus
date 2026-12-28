@@ -37,6 +37,7 @@ type Summary struct {
 func (j *Journal) report(path string, paused bool) error {
 	r := Report{At: time.Now().UTC(), LastScan: j.LastScan, NextScan: j.NextScan, Paused: paused, Degraded: j.Problem != ""}
 	r.Providers = j.Providers
+	j.refreshReviews(filepath.Dir(path))
 	r.Requests = j.requests(r.At)
 	if len(r.Requests) > 100 {
 		r.Requests = r.Requests[:100]
@@ -78,6 +79,16 @@ func (j *Journal) report(path string, paused bool) error {
 		}
 	}
 	add(j.Policy.Repo, j.Jobs)
+	for n, v := range j.ReviewSessions {
+		phase := v.Status.State
+		switch phase {
+		case "":
+			phase = "starting"
+		case "interrupted", "launch-failed":
+			phase = "blocked"
+		}
+		r.Work = append(r.Work, Summary{Owner: j.Policy.Handle, Repo: j.Policy.Repo, PR: n, Head: v.Head, Phase: phase, Attempts: v.Status.Turns})
+	}
 	for n, job := range j.Implementations {
 		if n == sessionIssue {
 			continue

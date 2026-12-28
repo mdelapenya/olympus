@@ -86,16 +86,30 @@ func (e *engine) cycle(ctx context.Context) error {
 		}
 	}
 	e.classify(s)
+	var nativeErr error
+	if e.native != nil {
+		svc, ok := e.source.(service)
+		if !ok {
+			return invalid
+		}
+		nativeErr = e.nativeReviews(ctx, svc, s)
+		if errors.Is(nativeErr, invalid) {
+			return nativeErr
+		}
+	}
 	e.LastScan = now
 	if err = e.save(); err != nil {
 		return err
 	}
 	ids := make([]int, 0, len(s.Pulls))
 	for n := range s.Pulls {
+		if e.nativePR(n) {
+			continue
+		}
 		ids = append(ids, n)
 	}
 	sort.Ints(ids)
-	var first error
+	first := nativeErr
 	// Record all isolated read failures even if an earlier PR uses this pass's worker.
 	for _, n := range ids {
 		if problem := s.blocked[n]; problem != nil {

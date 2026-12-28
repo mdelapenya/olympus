@@ -179,7 +179,9 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
-	SessionRequests    map[string]string `json:",omitempty"`
+	native             *reviewEnrollment
+	ReviewSessions     map[int]ReviewSession `json:",omitempty"`
+	SessionRequests    map[string]string     `json:",omitempty"`
 	session            *SessionGrant
 	authorGrant        *implementationGrant
 	Implementations    map[int]*Job `json:",omitempty"`
