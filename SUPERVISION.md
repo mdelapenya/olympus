@@ -443,6 +443,10 @@ the author from advancing through the merge gate.
 Status reads the local journal only. It reports the owner, worker phase,
 generation, attempts, last and next scan, deadlines, evidence and problems.
 For [Observatory](observatory/README.md), export only report.json.
+A separate reader builds this view from the latest committed journal.
+Intermediate updates may coalesce. If the export fails, check the supervisor
+log and use local status until the view refreshes. An export failure does
+not stop execution or roll back a checkpoint.
 Keep the private directory inaccessible to dashboards. Pause persists across
 restart and gates execution and publication. Drain lets the current cycle
 finish and exits. Resume clears both controls. Restart the service after a
@@ -593,8 +597,18 @@ conversion. Keep the original issue, assignment digest and base pinned.
 
 Run one host service for each enrolled reviewer. It works while the chat
 client is closed and does not compete with the team's Socket Mode receiver.
-The host polls at startup and one minute after each successful pass, backing
-off to fifteen minutes on errors. Slack scopes alone do not start a worker.
+The host polls at startup and one minute after each successful pass.
+During inference the daemon can route new review requests and queue other
+mentions from Socket Mode or channel discovery. The member loop retains
+exclusive journal access. New model work waits for the current execution.
+A missing reply under a fully read parent retires before release. Failed
+thread reads retry independently with jitter. After two failed reads the
+reference stays queued but stops holding up unrelated reminders.
+
+Members with Slack intake keep polling every minute during errors. Other
+members back off exponentially to fifteen minutes plus jitter. The shared
+scanner retries within 75 seconds, subject to provider cooldowns.
+Slack scopes alone do not start a worker.
 
 1. Prepare a private directory and server-mode Beads store per reviewer.
    Use [the reviewer example](federation/example/reviewer.json.example)
@@ -682,7 +696,11 @@ Each PR generation permits three preparation attempts. Inspect
 `Preparations` and `PreparationFailure` on its job for fetch, checkout,
 diff, patch-limit, runtime or pre-release errors. The model counters are
 reserved in the durable running checkpoint immediately before release.
-Recovery reads a saved result without reserving another run. Older journal
+Plan and PR reviews share the release and publication checkpoints.
+Recovery reads a saved result without reserving another run. A released
+author, review or mention worker must still hold its original task and a
+live lease. Recovery never recreates missing ownership. A confirmed Slack
+delivery can finish from the journal even if its thread disappears. Older journal
 counts are retained because a prior release cannot safely be inferred.
 
 A failed detail, discussion or verdict read fences the affected PR until

@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -134,4 +135,45 @@ func ReadReport(path string) *Report {
 		}
 	}
 	return &r
+}
+
+// A single subscriber reads atomic journal snapshots. Slow exports coalesce
+// and cannot block a checkpoint or turn a committed write into a failure.
+type reportStream struct {
+	updates chan struct{}
+	done    chan struct{}
+}
+
+func startReports(journal, path string, paused func() bool) *reportStream {
+	r := &reportStream{make(chan struct{}, 1), make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		failed := false
+		for {
+			_, open := <-r.updates
+			var snapshot Journal
+			err := readPrivate(journal, &snapshot)
+			if err == nil {
+				err = snapshot.report(path, !open || paused())
+			}
+			if err != nil && !failed && !os.IsNotExist(err) {
+				log.Print("supervisor could not refresh Observatory report")
+			}
+			failed = err != nil
+			if !open {
+				return
+			}
+		}
+	}()
+	return r
+}
+func (r *reportStream) refresh() {
+	select {
+	case r.updates <- struct{}{}:
+	default:
+	}
+}
+func (r *reportStream) stop() {
+	close(r.updates)
+	<-r.done
 }

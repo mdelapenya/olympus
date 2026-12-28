@@ -177,20 +177,25 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		svc.client = guestClient(dir, cfg.Guest)
 	}
 	e := engine{ready: cfg.ready, Journal: &state, source: svc, store: beads{filepath.Join(dir, "tasks"), cfg.Handle}, worker: bridge{filepath.Join(dir, "connect")}, now: time.Now, paused: reviewerPaused}
-	report := func() error {
-		return state.report(filepath.Join(dir, "report.json"), authorPaused() || reviewerPaused() || exists(drain))
-	}
-	e.save = func() error {
-		if privatejson.WriteDurable(path, state, 0600) != nil || report() != nil {
+	// A newly enrolled member can start paused, before its first scan.
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		if privatejson.WriteDurable(path, state, 0600) != nil {
 			return invalid
 		}
+	}
+	reports := startReports(path, filepath.Join(dir, "report.json"), func() bool { return authorPaused() || reviewerPaused() || exists(drain) })
+	defer reports.stop()
+	e.save = func() error {
+		if privatejson.WriteDurable(path, state, 0600) != nil {
+			return invalid
+		}
+		reports.refresh()
 		return nil
 	}
 	authorAPI := svc
 	authorAPI.github = os.Getenv("OLYMPUS_AUTHOR_TOKEN")
 	authorAPI.bot = os.Getenv("OLYMPUS_AUTHOR_BOT_TOKEN")
 	co := coordinator{engine: &e, api: authorAPI, git: repository{filepath.Join(dir, "objects"), "https://github.com/" + cfg.Repo + ".git", authorAPI.github, cfg.Author}, author: bridge{filepath.Join(dir, "connect-author")}, graph: beads{filepath.Join(dir, "tasks"), cfg.Lifecycle.Writer}, available: cfg.writer().ready, stopped: authorPaused}
-	defer func() { _ = state.report(filepath.Join(dir, "report.json"), true) }()
 	socketWake := func(wait context.Context) <-chan struct{} {
 		wake := make(chan struct{}, 1)
 		path := filepath.Join(dir, "connect-wake")
@@ -245,8 +250,8 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 				return err
 			}
 		}
-		if report() != nil {
-			return invalid
+		if paused() {
+			reports.refresh()
 		}
 		if routed {
 			routed = false
