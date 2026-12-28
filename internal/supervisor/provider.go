@@ -311,9 +311,11 @@ func (s service) convert(pr remotePR) (Pull, error) {
 	p.Assigned = slices.Contains(teamwatch.Reviewers(pr.Body), strings.TrimSuffix(strings.ToLower(s.Reviewer), "[bot]"))
 	return p, nil
 }
+func evidenceKey(number int, execution string) string { return key("review", number, execution) }
 func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	for page := 1; page <= 100; page++ {
 		var rows []struct {
+			ID          int64
 			Body, State string
 			User        struct{ Login string }
 			Commit      string `json:"commit_id"`
@@ -330,13 +332,14 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 			if row.User.Login != s.Reviewer || match == nil {
 				continue
 			}
-			if _, exists := snap.Reviews[match[1]]; exists {
-				snap.Reviews[match[1]] = Review{}
+			id := evidenceKey(p.Number, match[1])
+			if _, exists := snap.Reviews[id]; exists {
+				snap.Reviews[id] = Review{}
 				continue
 			}
-			snap.Reviews[match[1]] = Review{}
-			if sha.MatchString(row.Commit) && strings.HasPrefix(row.Link, s.url(p.Number)+"#pullrequestreview-") && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
-				snap.Reviews[match[1]] = Review{row.Commit, row.State, row.Link, reviewDigest(row.Body)}
+			snap.Reviews[id] = Review{}
+			if sha.MatchString(row.Commit) && row.ID > 0 && row.Link == s.url(p.Number)+"#pullrequestreview-"+strconv.FormatInt(row.ID, 10) && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
+				snap.Reviews[id] = Review{row.Commit, row.State, row.Link, reviewDigest(row.Body)}
 			}
 		}
 		if len(rows) < 100 {

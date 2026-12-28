@@ -54,11 +54,11 @@ func (f *fixture) post(_ context.Context, id, thread, text string) error {
 	return nil
 }
 func (f *fixture) publish(_ context.Context, j Job, r result) error {
-	if _, ok := f.Reviews[j.Execution]; ok {
+	if _, ok := f.Reviews[evidenceKey(j.Number, j.Execution)]; ok {
 		panic("duplicate review")
 	}
 	f.events = append(f.events, r.Verdict)
-	f.Reviews[j.Execution] = Review{j.Head, r.Verdict, "https://github.com/sample/service/pull/1#pullrequestreview-1", reviewDigest(reviewBody(j, r))}
+	f.Reviews[evidenceKey(j.Number, j.Execution)] = Review{j.Head, r.Verdict, "https://github.com/sample/service/pull/1#pullrequestreview-1", reviewDigest(reviewBody(j, r))}
 	if f.failure == "publish" {
 		return uncertain
 	}
@@ -669,13 +669,13 @@ func TestConflictingPublication(t *testing.T) {
 	for _, field := range []string{"verdict", "digest"} {
 		f := setup()
 		j := f.tick(t).Jobs[1]
-		r := f.Reviews[j.Execution]
+		r := f.Reviews[evidenceKey(j.Number, j.Execution)]
 		if field == "verdict" {
 			r.Verdict = "APPROVED"
 		} else {
 			r.Digest = "other"
 		}
-		f.Reviews[j.Execution] = r
+		f.Reviews[evidenceKey(j.Number, j.Execution)] = r
 		if !errors.Is(f.restart().cycle(t.Context()), uncertain) || f.restart().Jobs[1].Phase != "publishing" {
 			t.Fatal(field)
 		}

@@ -99,17 +99,20 @@ func TestReviewEvidence(t *testing.T) {
 			}
 			return response(`{"id":42}`), nil
 		}
-		return response(fmt.Sprintf(`[{"user":{"login":"reader"},"commit_id":"%s","state":"APPROVED","body":"ok [olympus:%s]","html_url":"%s#pullrequestreview-42"}]`, head, id, p.url(1))), nil
+		return response(fmt.Sprintf(`[{"id":42,"user":{"login":"reader"},"commit_id":"%s","state":"APPROVED","body":"ok [olympus:%s]","html_url":"%s#pullrequestreview-42"}]`, head, id, p.url(1))), nil
 	})}}
 	j := Job{Execution: id, Pull: Pull{Number: 1, Head: head}}
 	if err := svc.publish(t.Context(), j, result{"APPROVE", "Verified"}); err != nil {
 		t.Fatal(err)
 	}
 	snap := Snapshot{Reviews: map[string]Review{}}
-	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[id].Head != head {
+	if err := svc.reviews(t.Context(), Pull{Number: 2, Head: head}, snap); err != nil || len(snap.Reviews) != 1 || snap.Reviews[evidenceKey(2, id)].Head != "" {
 		t.Fatal(err, snap)
 	}
-	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[id].Head != "" {
+	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[evidenceKey(1, id)].Head != head {
+		t.Fatal(err, snap)
+	}
+	if err := svc.reviews(t.Context(), j.Pull, snap); err != nil || snap.Reviews[evidenceKey(1, id)].Head != "" {
 		t.Fatal("duplicate accepted", err)
 	}
 }

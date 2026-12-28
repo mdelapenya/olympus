@@ -173,7 +173,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 	}
 	if j != nil && j.Phase == "publishing" {
-		r, ok := s.Reviews[j.Execution]
+		r, ok := s.Reviews[evidenceKey(j.Number, j.Execution)]
 		if !ok || r.Head != j.Head || r.Link == "" || j.ExpectedVerdict == "" || normalizedVerdict(r.Verdict) != j.ExpectedVerdict || j.PublicationDigest == "" || r.Digest != j.PublicationDigest {
 			return uncertain
 		}
