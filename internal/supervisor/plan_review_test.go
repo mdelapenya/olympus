@@ -227,7 +227,7 @@ echo '{"Status":200,"Body":{"ok":true}}'
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	api := service{client: &http.Client{Transport: providerBridge{path, "test"}}}
+	api := service{client: &http.Client{Transport: providerBridge{path: path, guest: "test"}}}
 	var got struct{ OK bool }
 	if err := api.api(t.Context(), "guest", slack+"auth.test", nil, &got); err != nil || !got.OK {
 		t.Fatal(err)

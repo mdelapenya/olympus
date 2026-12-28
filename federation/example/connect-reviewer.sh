@@ -17,6 +17,11 @@ case "$0" in
   *connect-wake) cmd="automation wait-inbox $channel" ;;
   *connect-provider)
     repo=$(jq -er .Repo policy.json)
+    if [ "$#" -eq 2 ]; then
+      # Read a literal key from the private grant. Never use a URL from Slack.
+      repo=$(jq -er --arg r "$2" 'select(has($r)) | $r' review-repositories.json)
+      printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$' || exit 1
+    fi
     case "$repo$channel" in *[!A-Za-z0-9._/-]*) exit 1;; esac
     cmd="review-api $repo $channel" ;;
   *) cmd=review-worker ;;

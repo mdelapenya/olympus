@@ -13,6 +13,7 @@ import (
 )
 
 type Policy struct {
+	secondary                                               bool // derived from the operator grant, never from Slack
 	AdditionalAuthors                                       [8]Candidate
 	NewPRsOnly                                              bool
 	GuestAPI                                                bool
@@ -177,8 +178,10 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
-	Providers          retryBook     `json:",omitempty"`
-	feed               *subscription // daemon only, never persisted
+	routes             map[string]Policy
+	Repositories       map[string]*RepositoryReviews `json:",omitempty"`
+	Providers          retryBook                     `json:",omitempty"`
+	feed               *subscription                 // daemon only, never persisted
 	InboxRevision      string
 	Mentions           map[string]*Mention
 	MentionBacklog     SlackBacklog
@@ -213,6 +216,35 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 	}
 	fields := strings.Fields(text)
 	r := Receipt{ID: p.Workspace + "/" + p.Channel + "/" + ts, Actor: actor, Thread: thread, Seen: now.UTC()}
+	if p.secondary {
+		// Secondary repositories always require a canonical, explicitly addressed PR.
+		if len(fields) < 3 || strings.TrimSuffix(fields[0], ",") != "<@"+p.Bot+">" {
+			return Receipt{}, false
+		}
+		fields = fields[1:]
+		if strings.EqualFold(fields[0], "please") {
+			fields = fields[1:]
+		}
+		if len(fields) < 2 || len(fields) > 3 || !strings.EqualFold(fields[0], "review") {
+			return Receipt{}, false
+		}
+		ref := fields[1]
+		if strings.HasPrefix(ref, "<") && strings.HasSuffix(ref, ">") {
+			ref = ref[1 : len(ref)-1]
+		}
+		n, err := strconv.Atoi(ref[strings.LastIndex(ref, "/")+1:])
+		if err != nil || n <= 0 || ref != p.url(n) {
+			return Receipt{}, false
+		}
+		r.PR = n
+		if len(fields) == 3 {
+			if !sha.MatchString(fields[2]) {
+				return Receipt{}, false
+			}
+			r.Head = fields[2]
+		}
+		return r, true
+	}
 	// A short request identifies the PR. Only GitHub can supply its head.
 	if !p.Lifecycle.Enabled && len(fields) > 1 && strings.TrimSuffix(fields[0], ",") == "<@"+p.Bot+">" {
 		if match := shortReview.FindStringSubmatch(strings.Join(fields[1:], " ")); match != nil {

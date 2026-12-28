@@ -131,6 +131,34 @@ matching marker, login, commit and verdict back from GitHub. Slack gets the
 link, revision and verdict. GitHub and Slack each have independent write
 intents. No provider supports a transaction spanning both services.
 
+## Reviewing more than one repository
+
+A guest-backed engineer can review other repositories without another
+listener. Install the current [provider bridge](federation/example/connect-reviewer.sh).
+In the private member directory, add a mode-0600 review-repositories.json
+mapping each additional repository to its allowed GitHub and Slack author pairs.
+
+    {"example/tools":[{"Login":"writer[bot]","Bot":"U123"}]}
+
+Use the exact author login GitHub returns. The sender must already be
+eligible for direct mentions. A conversation sender alone has no review
+authority. The additional route inherits the primary guest, reviewer,
+channel, enrollment cutoff and run allowance. It grants no author access.
+The review app and Git credential helper must have access to that repository.
+The host supplies the exact repository as the second connect-provider
+argument for an additional route. The bridge checks the private grant
+and the guest restricts each call to that repository and channel.
+
+Send one addressed request such as
+`@reader please review https://github.com/example/tools/pull/42`.
+Append a full commit SHA to pin it. Bare numbers always refer to the
+primary repository. Only requested PRs are read on additional routes.
+GitHub must confirm the assigned reviewer and the Slack sender must match
+the PR author. Each repository has its own receipts, jobs and publication
+intents under Repositories in supervisor status. The parent journal saves
+these atomically with mention delivery. Drain before removing a grant,
+retain the journal and preserve the original author mapping when resuming.
+
 ## Direct mentions and handoffs
 
 Use the [engineer examples](roles/engineer.md) for a team channel. Enable

@@ -367,7 +367,22 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		return snap, err
 	}
 
-	for page := 1; ; page++ {
+	if s.secondary {
+		// Additional repositories cost no inventory scans. Only follow requested PRs.
+		seen := map[int]bool{}
+		for _, r := range state.Receipts {
+			n := r.PR
+			if jobs[n] != nil || seen[n] {
+				continue
+			}
+			seen[n] = true
+			if err := s.detail(ctx, n, snap); err != nil {
+				snap.blocked[n] = err
+				snap.Pulls[n] = Pull{Number: n}
+			}
+		}
+	}
+	for page := 1; !s.secondary; page++ {
 		var prs []remotePR
 		if page > 100 {
 			return snap, unavailable
@@ -407,7 +422,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		}
 	}
 	for n, j := range jobs {
-		if j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
+		if !s.secondary && j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
 			continue
 		}
 		if err := s.detail(ctx, n, snap); err != nil {
@@ -442,6 +457,10 @@ func (s service) detail(ctx context.Context, n int, snap Snapshot) error {
 	p, err := s.convert(pr)
 	if err != nil || p.Number != n || pr.ChangedFiles == nil {
 		return unavailable
+	}
+	if s.secondary && s.NewPRsOnly && pr.Created.Before(s.Since) {
+		p.Assigned = false
+		snap.excluded[n] = "policy-excluded"
 	}
 	if p.Open && p.Assigned && s.senderFor(p.Author) != "" {
 		s.Author = p.Author

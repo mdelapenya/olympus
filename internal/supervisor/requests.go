@@ -8,6 +8,7 @@ import (
 // The mention checkpoint acknowledges delivery only. A receipt remains
 // independently visible even when the provider never creates a job.
 type RequestStatus struct {
+	Repo                                string `json:",omitempty"`
 	PR                                  int
 	Reference, State, Action, Execution string
 	AgeSeconds                          int64
@@ -48,8 +49,18 @@ func (j *Journal) classify(s Snapshot) {
 }
 func (j *Journal) requests(now time.Time) []RequestStatus {
 	var list []RequestStatus
+	for repo, st := range j.Repositories {
+		if st == nil {
+			continue
+		}
+		child := Journal{Receipts: st.Receipts, Jobs: st.Jobs}
+		for _, r := range child.requests(now) {
+			r.Repo = repo
+			list = append(list, r)
+		}
+	}
 	for id, r := range j.Receipts {
-		q := RequestStatus{PR: r.PR, Reference: key(id), State: r.Disposition}
+		q := RequestStatus{Repo: j.Policy.Repo, PR: r.PR, Reference: key(id), State: r.Disposition}
 		if !r.Seen.IsZero() {
 			q.AgeSeconds = max(0, int64(now.Sub(r.Seen).Seconds()))
 		}

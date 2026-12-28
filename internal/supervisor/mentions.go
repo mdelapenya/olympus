@@ -225,6 +225,17 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		return e.save()
 	}
 	j.Digest = key(input.User, input.Text)
+	if j.Phase == "waiting" && enrolled(input.Ts, s.Since) {
+		routed, err := e.routeReview(input, j.Thread, e.now().UTC())
+		if err != nil {
+			return err
+		}
+		if routed {
+			j.Phase = "complete"
+			j.Verdict = "REVIEW"
+			return e.save()
+		}
+	}
 	// Review pings go directly to the existing assignment verifier.
 	if r, ok := snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request]; ok && r.Actor == j.Actor && !s.PlansOnly {
 		if existing := e.Receipts[r.ID]; existing.Head == "" {

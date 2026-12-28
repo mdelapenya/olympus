@@ -16,7 +16,7 @@ import (
 
 // providerBridge carries no Authorization header over the transport. The
 // operator pins the guest and supplies its repository and channel separately.
-type providerBridge struct{ path, guest string }
+type providerBridge struct{ path, guest, repo string }
 type providerRequest struct {
 	Method, URL string
 	Body        json.RawMessage
@@ -44,6 +44,9 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, unavailable
 	}
 	cmd := transport(req.Context(), b.path, b.guest)
+	if b.repo != "" {
+		cmd.Args = append(cmd.Args, b.repo)
+	}
 	cmd.Stdin = bytes.NewReader(raw)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {

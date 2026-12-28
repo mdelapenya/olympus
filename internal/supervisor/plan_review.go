@@ -351,11 +351,20 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		}
 		defer lock.Close()
 	}
-	err := e.mentions(ctx, s, dir)
+	routes, err := reviewPolicies(dir, e.Policy)
+	if err != nil {
+		return err
+	}
+	e.routes = routes
+	err = e.mentions(ctx, s, dir)
 	if errors.Is(err, invalid) {
 		return err
 	}
-	return errors.Join(err, e.reviewCycle(ctx, s))
+	extra := e.reviewRepositories(ctx, dir)
+	if errors.Is(extra, invalid) {
+		return extra
+	}
+	return errors.Join(err, extra, e.reviewCycle(ctx, s))
 }
 
 // A turn transfers ownership only after GitHub read-back and the thread

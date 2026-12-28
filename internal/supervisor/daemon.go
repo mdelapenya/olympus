@@ -20,7 +20,7 @@ import (
 )
 
 func guestClient(dir, guest string) *http.Client {
-	return slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{filepath.Join(dir, "connect-provider"), guest}})
+	return slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{path: filepath.Join(dir, "connect-provider"), guest: guest}})
 }
 
 // A channel checkpoint is the durable fan-out log. Only the scanner writes

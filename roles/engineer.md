@@ -26,3 +26,8 @@ investigate how retries work today and cite the implementation” or “@reader
 please read” followed by a link to the specific GitHub issue comment.
 Explain what the existing code does in the Slack thread. Keep proposal
 edits and formal review decisions on GitHub.
+
+For another enrolled repository use the full PR link. For example, run
+`olympus-agent ping reader review https://github.com/example/tools/pull/42`.
+Append the full SHA to pin a revision. A number alone always uses the
+reviewer's primary repository.

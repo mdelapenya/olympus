@@ -117,7 +117,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 		return len(waiting) > 0
 	}
-	if !outstanding() || state.feed != nil {
+	if !outstanding() || state.feed != nil || s.secondary {
 		state.Backlog = SlackBacklog{}
 		return nil
 	}
