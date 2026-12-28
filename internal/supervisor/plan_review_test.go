@@ -91,8 +91,8 @@ echo '{"Verdict":"REQUEST_CHANGES","Body":"Add a rollback step."}'
 				if json.NewDecoder(req.Body).Decode(&c) != nil {
 					t.Fatal("comment")
 				}
-				c.ID = 12
-				c.URL = a.commentPrefix() + "12"
+				c.ID = int64(12 + len(comments))
+				c.URL = fmt.Sprintf("%s%d", a.commentPrefix(), c.ID)
 				c.User.Login = p.Reviewer
 				comments = append(comments, c)
 				return nil, errors.New("connection lost after write")
@@ -138,6 +138,62 @@ echo '{"Verdict":"REQUEST_CHANGES","Body":"Add a rollback step."}'
 	if string(runs) != "ran\n" || len(notices) != 2 || len(comments) != 1 || !strings.Contains(comments[0].Body, "rollback") || strings.Contains(string(f.disk), "rollback") {
 		t.Fatal(string(runs), notices, comments)
 	}
+	// The original request remains the only Slack root. Lose the response to
+	// every write and restart both participants between every transition.
+	reviewer, reviewFixture := p, f
+	p.Handle, p.Reviewer, p.Bot, p.Runtime, p.Guest, p.SandboxID = a.Handle, a.Login, a.Bot, a.Runtime, a.Guest, a.SandboxID
+	p.Author, p.Sender = reviewer.Reviewer, reviewer.Bot
+	svc.Policy = p
+	f = setup()
+	write("claude", []byte(`#!/bin/sh
+set -eu
+input=$(cat)
+echo "$input" | grep -q 'original author'
+echo "$input" | grep -q 'Add a rollback step'
+echo revised >> "$HOME/calls"
+echo '{"Verdict":"REVISED","Body":"Revert the deployment if metrics regress."}'
+`))
+	priorFeedback := comments[0].Body
+	comments[0].Body = "edited"
+	if err = tick(true); !errors.Is(err, changed) {
+		t.Fatal("edited feedback allowed", err)
+	}
+	comments[0].Body = priorFeedback
+	if err = tick(true); !errors.Is(err, unavailable) || len(comments) != 2 {
+		t.Fatal(err, comments)
+	}
+	if err = tick(true); err != nil {
+		t.Fatal(err)
+	}
+	author, authorFixture := p, f
+	p, f = reviewer, reviewFixture
+	svc.Policy = p
+	write("codex", []byte(`#!/bin/sh
+set -eu
+grep -q 'Revert the deployment'
+echo approved >> "$HOME/calls"
+echo '{"Verdict":"APPROVE","Body":"Rollback addressed."}'
+`))
+	if err = tick(true); !errors.Is(err, unavailable) || len(comments) != 3 {
+		t.Fatal(err, comments)
+	}
+	if err = tick(true); err != nil {
+		t.Fatal(err)
+	}
+	before = calls
+	if err = tick(true); err != nil {
+		t.Fatal(err)
+	}
+	p, f = author, authorFixture
+	svc.Policy = p
+	if err = tick(true); err != nil || calls != before {
+		t.Fatal("approval did not stop both sides", err)
+	}
+	runs, _ = os.ReadFile(filepath.Join(dir, "calls"))
+	if string(runs) != "ran\nrevised\napproved\n" || len(notices) != 4 || !strings.Contains(notices[3].Text, "Plan approved") {
+		t.Fatal(string(runs), notices)
+	}
+
 }
 
 func TestReviewProviderScope(t *testing.T) {

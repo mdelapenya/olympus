@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mdelapenya/olympus/internal/privatejson"
@@ -202,13 +203,30 @@ func command(ctx context.Context, op, dir string, out io.Writer) error {
 			return invalid
 		}
 		until := time.Now().Add(delay)
+		wait, stop := context.WithDeadline(ctx, until)
+		wake := make(chan struct{}, 1)
+		path := filepath.Join(dir, "connect-wake")
+		if cfg.GuestAPI && !reviewerPaused() && !exists(drain) && exists(filepath.Join(dir, "mentions.json")) && exists(path) && len(state.InboxRevision) == 64 && state.Listener {
+			cmd := transport(wait, path, cfg.Guest)
+			cmd.Stdin = strings.NewReader(state.InboxRevision)
+			go func() {
+				if cmd.Run() == nil {
+					wake <- struct{}{}
+				}
+			}()
+		}
+	idle:
 		for time.Now().Before(until) && !exists(drain) {
 			select {
+			case <-wake:
+				break idle
 			case <-ctx.Done():
+				stop()
 				return nil
 			case <-time.After(time.Second):
 			}
 		}
+		stop()
 	}
 	return nil
 }

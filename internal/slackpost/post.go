@@ -27,6 +27,9 @@ type Dependencies struct {
 }
 
 func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, d Dependencies) int {
+	return post(ctx, args, in, out, errOut, d, false)
+}
+func post(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, d Dependencies, mention bool) int {
 	if len(args) < 1 || !slackwire.ValidChannel(args[0]) || (len(args) > 1 && args[1] != "" && !tsRE.MatchString(args[1])) || d.Token == "" {
 		fmt.Fprintln(errOut, "usage: SLACK_BOT_TOKEN=… olympus slack post CHANNEL-ID [THREAD-TS] < message.txt")
 		return 2
@@ -43,7 +46,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 	if message == "" || len(utf16.Encode([]rune(message))) > 4000 {
 		return fail()
 	}
-	payload := map[string]any{"channel": args[0], "text": message, "mrkdwn": false, "unfurl_links": false, "unfurl_media": false}
+	payload := map[string]any{"channel": args[0], "text": message, "mrkdwn": mention, "unfurl_links": false, "unfurl_media": false}
 	if len(args) > 1 && args[1] != "" {
 		payload["thread_ts"] = args[1]
 	}

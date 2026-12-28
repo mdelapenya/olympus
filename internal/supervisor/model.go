@@ -101,7 +101,7 @@ type Snapshot struct {
 
 type Job struct {
 	discussion      string
-	plan            bool
+	plan, reply     bool
 	mention         string
 	Parent, Depends string
 	Pull
@@ -112,22 +112,23 @@ type Job struct {
 }
 
 type Journal struct {
-	Mentions                    map[string]*Mention
-	MentionBacklog              SlackBacklog
-	MentionThrough, MentionHigh string
-	Listener                    bool
-	Plans                       map[string]*PlanReview
-	Backlog                     SlackBacklog
-	Issues                      map[int]*Delivery
-	History                     []RunRecord
-	Version                     int
-	Policy                      Policy
-	Receipts                    map[string]Receipt
-	Jobs                        map[int]*Job
-	Writes                      map[string]string
-	Runs                        int
-	LastScan, NextScan          time.Time
-	Problem                     string
+	InboxRevision      string
+	Mentions           map[string]*Mention
+	MentionBacklog     SlackBacklog
+	ReplyCursors       map[string]ReplyCursor
+	Listener           bool
+	Plans              map[string]*PlanReview
+	Backlog            SlackBacklog
+	Issues             map[int]*Delivery
+	History            []RunRecord
+	Version            int
+	Policy             Policy
+	Receipts           map[string]Receipt
+	Jobs               map[int]*Job
+	Writes             map[string]string
+	Runs               int
+	LastScan, NextScan time.Time
+	Problem            string
 }
 
 func key(parts ...any) string {
@@ -136,6 +137,8 @@ func key(parts ...any) string {
 }
 func (p Policy) url(n int) string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, n) }
 
+var shortReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?#([1-9][0-9]*)[.!?]?$`)
+
 // Require exactly one destination and one unambiguous work reference.
 func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt, bool) {
 	if actor != p.Sender || !stamp.MatchString(ts) || !stamp.MatchString(thread) {
@@ -143,6 +146,14 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 	}
 	fields := strings.Fields(text)
 	r := Receipt{ID: p.Workspace + "/" + p.Channel + "/" + ts, Actor: actor, Thread: thread, Seen: now.UTC()}
+	// A short request identifies the PR. Only GitHub can supply its head.
+	if !p.Lifecycle.Enabled && len(fields) > 1 && strings.TrimSuffix(fields[0], ",") == "<@"+p.Bot+">" {
+		if match := shortReview.FindStringSubmatch(strings.Join(fields[1:], " ")); match != nil {
+			n, err := strconv.Atoi(match[1])
+			r.PR = n
+			return r, err == nil
+		}
+	}
 	var to, mention int
 	for i, f := range fields {
 		switch {

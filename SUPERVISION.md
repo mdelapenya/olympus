@@ -37,17 +37,17 @@ The team supplies the reviewed roster and routing policy. Assignment cannot
 change the credentials or enable merge, deployment or provisioning.
 
 GitHub discovery looks for a `Reviewers: @reader` line in the open PR body
-and checks its author. The configured author must also post a message like
+and checks its author. The author can send `@reader please review #42` with a real Slack mention. Olympus resolves the head from GitHub and checks it again before acceptance and publication. To pin an explicit revision, use
 
 ```text
 <@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration
 ```
 
-Use one PR, SHA and destination per message. Either service can deliver first.
+Use one PR and destination per request. Either service can deliver first.
 History scans start at the configured UTC boundary. Set it before the oldest
 thread root of interest. Both roots and replies are paginated and re-read,
 so the sandbox's existing receiver remains the only Socket Mode client.
-Use a dedicated low-volume channel. A partial read, expired token, rate limit
+A partial read, expired token, rate limit
 or malformed response cannot authorize work. The initial deadline starts at
 first observation of a nonempty head. A changed head restarts the clock. Business hours run Monday through Friday from 09:00 to
 17:00 in the configured time zone. Missing requests produce a reminder to
@@ -85,12 +85,26 @@ and runs the following inside that guest with its scoped Slack environment
 
     olympus-agent automation inbox MEMBER CHANNEL
 
-The helper reuses the automation socket or restores one Slack-only receiver
+To wake immediately on delivery, install connect-wake with the same
+destination checks. Forward its stdin unchanged to
+`olympus-agent automation wait-inbox CHANNEL`. The host supplies a digest of
+the last reference set. The helper exits successfully when the set changes.
+A timeout or disconnected transport leaves the normal reconciliation timer
+in effect. This helper opens no second Slack connection.
+
+The helper for inbox reads reuses the automation socket or restores one Slack-only receiver
 when stopped. It returns connection health and at most 500 recent references.
 Never run a competing interactive listener. The host checks once per minute
-after each cycle, also scanning top-level history from a saved watermark.
-Thread replies require a delivered reference. A disconnected reply in an
-old thread can be missed. Send new requests as channel roots.
+after each cycle, also checking the newest channel page and rotating through older retained
+roots with a durable timestamp. Each thread has an independent reply cursor.
+Only roots advertising new replies enter the queue. Up to four changed
+threads are reconciled per pass, following reply pagination. The supervisor
+commits receipts and the cursor together after a complete read. A failed
+page leaves that thread eligible for replay. Socket and history deliveries
+share the same message key. The start boundary applies to the reply itself
+even when the root predates enrollment. Recovery requires readable history
+and thread replies within Slack retention. A blocked or deleted message
+cannot be reconstructed from a socket receipt.
 
 Each pass can release one new chat worker. This is separate from the PR
 run allowance. Only a verified single mention is eligible. The host claims a
@@ -426,6 +440,16 @@ decision after use. Every further attempt requires fresh verification and
 authorization. A changed issue, base, grant or ownership requires operator
 reconciliation.
 
+## Reuse a checked proposal
+
+For an earlier document-based pilot, prepare a separate issue-plan grant
+with the same assignment and a ProposalSHA256 value computed over the
+original guest answer.json bytes. The broker checks the completed checkpoint,
+author acceptance, exact saved answer, selected reviewer and plan checker.
+It uses a distinct execution ID, runs no new author inference and leaves
+the previous execution and draft untouched. Missing evidence stops the
+conversion. Keep the original issue, assignment digest and base pinned.
+
 ## Persistent reviewer service
 
 Run one host service for each enrolled reviewer. It works while the chat
@@ -444,7 +468,7 @@ off to fifteen minutes on errors. Slack scopes alone do not start a worker.
 2. Set `Since` to an explicit UTC cutoff. `NewPRsOnly` excludes older PRs
    even if someone mentions them again. Leave it off to recover new requests
    for existing PRs. The PR header assigns the reviewer. Only the matching
-   author's mention, canonical PR URL and full SHA release the review.
+   author's short review request or explicit PR URL and SHA can release the review.
    A stopped guest stays stopped. After authorized resume the next scan
    recovers the missed request from Slack history.
 3. For plan reviews, set `PlanInbox` to an absolute, operator-owned 0700
@@ -452,7 +476,9 @@ off to fifteen minutes on errors. Slack scopes alone do not start a worker.
    private child directory per assignment, for example
    `olympus team supervise dispatch /srv/private/handoffs/task-42`.
    Keep the grant and journal there until review completes. All configured
-   candidates can watch the same directory. Only the selected one acts.
+   candidates can watch the same directory. Only the selected peer reviews.
+   Run the same service for the author with that directory and the selected
+   reviewer in its peer bindings to enable revisions.
    Set `PlansOnly` to disable PR discovery or omit `PlanInbox` for PRs alone.
 4. With `GuestAPI`, install a matching Linux `olympus-agent` as
    `~/.local/state/olympus/reviewer/agent` in the running guest. Install
@@ -477,3 +503,19 @@ reads it back before closing the separate review task and posting a link.
 A missing worker checkpoint after release or an ambiguous write requires
 inspection. Do not delete the journal or replay the handoff. Drain and
 unload the service to roll back to delivery only.
+
+## Issue discussion follows the review loop
+
+The first review is addressed once. A verified REQUEST_CHANGES transfers
+the next turn to the original author. The author answers the findings and
+posts a revised proposal on the issue. REVISED triggers another review by
+the same peer. APPROVE ends the loop. BLOCKED signals that a decision
+requires human input. Run limits, pause and evidence checks still apply.
+The supervisor never treats an arbitrary issue comment as authorization.
+
+Keep both participants' journals, the dispatch directory and its private
+turn records through the entire discussion. Each record is written only
+after the GitHub comment is verified and the Slack thread is updated.
+A completed review from an earlier pilot can recover its missing verdict
+only from the original guest result matching the verified comment digest.
+No new model run is allowed to reconstruct that decision.

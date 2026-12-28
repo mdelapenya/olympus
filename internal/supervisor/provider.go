@@ -106,6 +106,7 @@ func (s service) slackIdentity(ctx context.Context) error {
 type message struct {
 	User, Text, Ts, Subtype string
 	Thread                  string `json:"thread_ts"`
+	LatestReply             string `json:"latest_reply,omitempty"`
 	Replies                 int    `json:"reply_count"`
 }
 
@@ -197,10 +198,17 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 				}
 			}
 			if r, ok := policy.request(m.User, m.Ts, root, m.Text, time.Now()); ok && (snap.Pulls[r.PR].Author == "" || s.senderFor(snap.Pulls[r.PR].Author) == r.Actor) {
+				if r.Head == "" {
+					r.Head = snap.Pulls[r.PR].Head
+				}
 				snap.Requests[r.ID] = r
 			}
 		}
 		if scan != nil && (scan.recent || scan.satisfied != nil && scan.satisfied()) {
+			return nil
+		}
+		if data.Meta.Cursor == "" && data.More && backlog != nil && scan.singlePage && len(data.Messages) > 0 {
+			backlog.Latest = data.Messages[len(data.Messages)-1].Ts
 			return nil
 		}
 		if data.Meta.Cursor == "" {
@@ -212,7 +220,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			}
 			return nil
 		}
-		if backlog != nil && page == 4 {
+		if backlog != nil && (page == 4 || scan.singlePage) {
 			if len(data.Messages) == 0 {
 				return unavailable
 			}

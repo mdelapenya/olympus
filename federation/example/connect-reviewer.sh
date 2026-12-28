@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copy to the private directory under both names, connect and connect-provider.
+# Copy to the private directory as connect and connect-provider.
+# For direct mentions also install as connect-inbox and connect-wake.
 # Use the operator's verified SSH alias and pre-provisioned host key.
 set -eu
 cd "$(dirname "$0")"
@@ -8,10 +9,14 @@ test "$1" = "$guest"
 id=$(jq -er .SandboxID policy.json)
 sbx ls --json | jq -e --arg g "$guest" --arg id "$id" \
   'any(.[]; .name==$g and .id==$id and .status=="running")' >/dev/null
+channel=$(jq -er .Channel policy.json)
+member=$(jq -er .Handle policy.json)
+case "$member$channel" in *[!A-Za-z0-9._-]*) exit 1;; esac
 case "$0" in
+  *connect-inbox) cmd="automation inbox $member $channel" ;;
+  *connect-wake) cmd="automation wait-inbox $channel" ;;
   *connect-provider)
     repo=$(jq -er .Repo policy.json)
-    channel=$(jq -er .Channel policy.json)
     case "$repo$channel" in *[!A-Za-z0-9._/-]*) exit 1;; esac
     cmd="review-api $repo $channel" ;;
   *) cmd=review-worker ;;

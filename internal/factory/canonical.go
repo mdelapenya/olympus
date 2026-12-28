@@ -33,6 +33,7 @@ const canonicalUsage = `Usage: olympus COMMAND
   manifest github APP-SLUG HTTPS-HOMEPAGE
   manifest slack BOT-NAME
   team context|watch
+  ping [--dry-run] HANDLE MESSAGE
   slack post|listen
   observatory serve|demo|export|probe
 

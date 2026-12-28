@@ -7,7 +7,7 @@ roster and policy outside the factory repository.
 
 ## Components and trust boundaries
 
-With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It re-reads only selected threads. A review request with the exact reference goes to the assignment verifier. A question or handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Only the separate review or author workflow can publish to GitHub.
+With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It revisits older roots, follows reply pagination and saves each thread’s progress with its receipts. Socket events and replay share one message key. A short review request or an explicit revision goes to the assignment verifier. A question or handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Only the separate review or author workflow can publish to GitHub.
 
 ```mermaid
 flowchart LR
@@ -112,6 +112,23 @@ exact diff. A lost worker reply can only recover a matching saved result.
 After a lost publication response the service verifies the remote marker
 and content before closing the review. The author and reviewer journals
 remain independent. See [service setup](SUPERVISION.md#persistent-reviewer-service).
+
+## Discussion and review
+
+The same ownership rules apply to an issue proposal and an implementation.
+The reviewer requests changes, the author responds and the reviewer checks
+the revision. A plan revision is a GitHub issue comment. A code revision is
+a new head or an explicit discussion request on the current head. Only the
+implementation workflow can merge. Plan approval ends discussion without
+authorizing code, deployment or any change to the issue state.
+
+Each issue turn has its own execution, Beads claim and publication marker.
+The supervisor stores the verified link, digest and decision under the
+private handoff directory. Both participants derive the next execution ID
+from that record and the grant. Before model release and publication the
+worker checks all previous comment identities, links, markers and digests.
+It stops on an edit or missing evidence. The first Slack root carries every
+status. No follow-up ping is needed.
 
 ## Failure model
 

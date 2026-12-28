@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,5 +246,43 @@ func TestPlanEvidence(t *testing.T) {
 	next.Digest = "other"
 	if a.validStep(prev, next) {
 		t.Fatal("changed plan accepted")
+	}
+}
+
+func TestReuseProposalKeepsAcceptanceAndReviewer(t *testing.T) {
+	a := assignmentFixture()
+	raw, _ := json.Marshal("Reviewer: peer\n# Original plan\n")
+	old := a.id()
+	a.ProposalSHA256 = fmt.Sprintf("%x", sha256.Sum256(raw))
+	if a.id() == old || !a.valid() {
+		t.Fatal("not a distinct approved execution")
+	}
+	root := t.TempDir()
+	previous := filepath.Join(root, old)
+	if err := os.Mkdir(previous, 0700); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := json.Marshal(handoff{State: DispatchState{ID: old, Phase: "requested", Acceptance: "101.1", Reviewer: "peer"}})
+	for name, b := range map[string][]byte{"checkpoint.json": saved, "answer.json": raw} {
+		if err := os.WriteFile(filepath.Join(previous, name), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OLYMPUS_CHECK", "/usr/bin/true")
+	w := assignedWorker{dispatchCall: dispatchCall{Grant: a, State: DispatchState{ID: a.id()}}, dir: filepath.Join(root, a.id())}
+	w.api = service{a.policy(), "git", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/api/conversations.replies" {
+			t.Fatal("unexpected write")
+		}
+		return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"101.1","thread_ts":"100.1","user":"U2","text":"Accepted [olympus:%s]"}]}`, key(old, "accept"))), nil
+	})}}
+	if err := w.produce(t.Context()); err != nil || w.State.Acceptance != "101.1" || w.State.Reviewer != "peer" || w.State.Phase != "checked" {
+		t.Fatal(err, w.State)
+	}
+	if err := os.WriteFile(filepath.Join(previous, "answer.json"), []byte("modified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.produce(t.Context()); !errors.Is(err, changed) {
+		t.Fatal("modified proposal accepted")
 	}
 }

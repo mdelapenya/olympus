@@ -11,6 +11,7 @@ RUN set -eu; machine="$(od -An -tu1 -j18 -N2 /tmp/olympus-agent | tr -s ' ' | se
 
 FROM scratch
 COPY --from=tools --chmod=0755 /tmp/olympus-agent /usr/share/sandbox/kit/team-context/olympus-agent
+COPY --from=tools --chmod=0755 /tmp/olympus-agent /usr/local/bin/olympus-agent
 COPY --from=tools /usr/bin/gh /usr/local/bin/gh
 COPY --chmod=0755 \
   scripts/pr-approvals.sh \

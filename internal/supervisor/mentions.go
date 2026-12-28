@@ -24,6 +24,7 @@ type mentionConfig struct {
 	Senders []string
 }
 type inbox struct {
+	Revision  string
 	Connected bool
 	Refs      []struct{ Channel, Ts, Thread, User string }
 }
@@ -65,6 +66,7 @@ func (e *engine) mentions(ctx context.Context, s service, dir string) error {
 		box = inbox{}
 	}
 	e.Listener = box.Connected
+	e.InboxRevision = box.Revision
 	return e.receive(ctx, s, cfg, box)
 }
 
@@ -98,37 +100,12 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 			queue(ref.Ts, ref.Thread, ref.User, "Socket Mode", "")
 		}
 	}
-	batch := e.MentionBacklog
-	high := e.MentionHigh
-	observe := func(m message) {
-		high = max(high, m.Ts)
-		if addressed(m, s.Bot) {
-			queue(m.Ts, m.Ts, m.User, "Slack history", key(m.User, m.Text))
-		}
+	err := e.reconcileMentions(ctx, s, cfg.Since, queue)
+	if errors.Is(err, invalid) {
+		return invalid
 	}
-	oldest := max(cfg.Since, e.MentionThrough)
-	if batch.Latest != "" {
-		if err := s.readMessages(ctx, newSnapshot(), "", &messageScan{oldest: oldest, recent: true, observe: func(m message) {
-			if addressed(m, s.Bot) {
-				queue(m.Ts, m.Ts, m.User, "Slack history", key(m.User, m.Text))
-			}
-		}}); err != nil {
-			return err
-		}
-	}
-	err := s.readMessages(ctx, newSnapshot(), "", &messageScan{oldest: oldest, backlog: &batch, observe: observe})
-	if err == nil {
-		batch.Threads = nil
-		e.MentionBacklog = batch
-		e.MentionHigh = high
-		if batch.Latest == "" {
-			e.MentionThrough = high
-		}
-	}
-	if len(e.Mentions) > 0 {
-		if save := e.save(); save != nil {
-			return save
-		}
+	if save := e.save(); save != nil {
+		return save
 	}
 	var pending []string
 	for ts, j := range e.Mentions {
@@ -208,9 +185,11 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 		return e.save()
 	}
 	j.Digest = key(input.User, input.Text)
-	// Exact review pings go directly to the existing assignment verifier.
+	// Review pings go directly to the existing assignment verifier.
 	if r, ok := snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request]; ok && r.Actor == j.Actor && !s.PlansOnly {
-		e.Receipts[r.ID] = r
+		if existing := e.Receipts[r.ID]; existing.Head == "" {
+			e.Receipts[r.ID] = r
+		}
 		j.Phase = "complete"
 		j.Verdict = "REVIEW"
 		return e.save()
@@ -301,4 +280,91 @@ func (e *engine) finishMention(ctx context.Context, j *Mention) error {
 	j.Ended = e.now().UTC()
 	e.record(j.Job, e.Policy.Handle, e.Policy.Runtime, "mention-"+strings.ToLower(j.Verdict), e.now())
 	return e.save()
+}
+
+// ReplyCursor is independent of channel pagination and Socket Mode. Through
+// advances only after a complete read. Latest comes from the root metadata.
+type ReplyCursor struct {
+	Latest, Through string
+	Count, Seen     int
+	Checked         time.Time
+}
+
+// Always inspect the newest roots and rotate through retained history. A
+// reply can arrive on a root older than both enrollment and the last poll.
+func (e *engine) reconcileMentions(ctx context.Context, s service, since string, queue func(string, string, string, string, string)) error {
+	if e.ReplyCursors == nil {
+		e.ReplyCursors = map[string]ReplyCursor{}
+	}
+	observe := func(m message) {
+		root := m.Thread
+		if root == "" {
+			root = m.Ts
+		}
+		if addressed(m, s.Bot) {
+			queue(m.Ts, root, m.User, "Slack history", key(m.User, m.Text))
+		}
+		if root != m.Ts || m.Replies <= 0 || m.LatestReply != "" && (!stamp.MatchString(m.LatestReply) || m.LatestReply <= since) {
+			return
+		}
+		c := e.ReplyCursors[root]
+		c.Count = m.Replies
+		c.Latest = max(c.Latest, m.LatestReply)
+		e.ReplyCursors[root] = c
+	}
+	var err error
+	batch := e.MentionBacklog
+	if batch.Latest != "" {
+		err = s.readMessages(ctx, newSnapshot(), "", &messageScan{oldest: "0", recent: true, observe: observe})
+	}
+	if readErr := s.readMessages(ctx, newSnapshot(), "", &messageScan{oldest: "0", singlePage: true, backlog: &batch, observe: observe}); readErr != nil {
+		err = errors.Join(err, readErr)
+	} else {
+		e.MentionBacklog = SlackBacklog{Latest: batch.Latest}
+	}
+	var pending []string
+	for root, c := range e.ReplyCursors {
+		if !stamp.MatchString(root) || c.Latest != "" && !stamp.MatchString(c.Latest) || c.Through != "" && !stamp.MatchString(c.Through) {
+			return invalid
+		}
+		if c.Latest > max(since, c.Through) || c.Count != c.Seen {
+			pending = append(pending, root)
+		}
+	}
+	slices.SortFunc(pending, func(a, b string) int {
+		x, y := e.ReplyCursors[a], e.ReplyCursors[b]
+		if n := x.Checked.Compare(y.Checked); n != 0 {
+			return n
+		}
+		return strings.Compare(y.Latest, x.Latest)
+	})
+	for _, root := range pending[:min(4, len(pending))] {
+		if e.paused() {
+			break
+		}
+		c := e.ReplyCursors[root]
+		c.Checked = e.now().UTC()
+		high := max(since, c.Through)
+		readErr := s.readMessages(ctx, newSnapshot(), root, &messageScan{oldest: high, observe: func(m message) {
+			if m.Ts == root {
+				return
+			}
+			high = max(high, m.Ts)
+			if addressed(m, s.Bot) {
+				queue(m.Ts, root, m.User, "Slack thread history", key(m.User, m.Text))
+			}
+		}})
+		if readErr != nil {
+			err = errors.Join(err, readErr)
+		} else {
+			c.Through = high
+			c.Seen = c.Count
+		}
+		e.ReplyCursors[root] = c
+		// Commit deduplicated receipts and the cursor in the same journal write.
+		if save := e.save(); save != nil {
+			return save
+		}
+	}
+	return err
 }

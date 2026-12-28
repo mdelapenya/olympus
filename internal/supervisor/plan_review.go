@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mdelapenya/olympus/internal/privatejson"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,8 @@ import (
 
 // PlanReview persists references only. The guest keeps the private answer.
 type PlanReview struct {
+	peer  Candidate
+	turns []planTurn
 	Job
 	Issue                            int
 	Grant, Comment, Digest, Response string
@@ -70,12 +73,21 @@ func (e *engine) plans(ctx context.Context, svc service) error {
 			continue
 		}
 		st := h.State
-		if st.Phase != "requested" || st.Reviewer != p.Handle {
+		if st.Phase != "requested" {
 			continue
 		}
 		var a Assignment
 		raw, err = os.ReadFile(filepath.Join(dir, "assignment.json"))
-		if err != nil || json.Unmarshal(raw, &a) != nil || !a.valid() || h.Grant != key(a) || st.ID != a.id() || a.Head != st.Head || !a.validComment(st.Comment) || !stamp.MatchString(st.Request) || !stamp.MatchString(st.Acceptance) || a.Digest == "" || st.Digest == "" || a.Team != p.Team || a.TeamRoot != p.TeamRoot || a.Repo != p.Repo || a.Workspace != p.Workspace || a.Channel != p.Channel || p.senderFor(a.Login) != a.Bot || a.Reviewers[p.Handle] != (Candidate{p.Reviewer, p.Bot}) {
+		if err != nil || json.Unmarshal(raw, &a) != nil {
+			first = badHandoff
+			continue
+		}
+		if st.Reviewer != p.Handle && a.Handle != p.Handle {
+			continue
+		}
+		peer := a.Reviewers[st.Reviewer]
+		author := a.Handle == p.Handle
+		if !a.valid() || h.Grant != key(a) || st.ID != a.id() || a.Head != st.Head || !a.validComment(st.Comment) || !stamp.MatchString(st.Request) || !stamp.MatchString(st.Acceptance) || a.Digest == "" || st.Digest == "" || a.Team != p.Team || a.TeamRoot != p.TeamRoot || a.Repo != p.Repo || a.Workspace != p.Workspace || a.Channel != p.Channel || peer.Login == "" || !author && (p.senderFor(a.Login) != a.Bot || peer != (Candidate{p.Reviewer, p.Bot})) || author && (p.Reviewer != a.Login || p.Bot != a.Bot || p.Guest != a.Guest || p.SandboxID != a.SandboxID || p.Runtime != a.Runtime || p.senderFor(peer.Login) != peer.Bot) {
 			first = badHandoff
 			continue
 		}
@@ -83,24 +95,41 @@ func (e *engine) plans(ctx context.Context, svc service) error {
 		if sec < p.Since.Unix() {
 			continue
 		}
-		id := key("plan", p.Repo, st.Comment, p.Reviewer)
+		id, turns, err := nextPlanTurn(dir, h, a, peer)
+		if err != nil {
+			first = err
+			continue
+		}
+		if id == "" || author != (len(turns)%2 == 1) {
+			continue
+		}
 		j := e.Plans[id]
 		if j == nil {
-			j = &PlanReview{Job: Job{Pull: Pull{Head: a.Head, Base: a.Head, Author: a.Login}, Execution: id, Thread: st.Request, Request: st.ID, Bead: "review-" + id, Generation: 1, Phase: "waiting"}, Issue: a.Issue, Grant: h.Grant, Comment: st.Comment, Digest: st.Digest}
+			j = &PlanReview{Job: Job{Pull: Pull{Head: a.Head, Base: a.Head, Author: a.Login}, Execution: id, Thread: st.Request, Request: st.ID, Bead: "review-" + id, Generation: len(turns) + 1, Phase: "waiting"}, Issue: a.Issue, Grant: h.Grant, Comment: st.Comment, Digest: st.Digest}
 			e.Plans[id] = j
 			if err = e.save(); err != nil {
 				return err
 			}
 		}
-		if j.Phase == "complete" {
-			continue
-		}
+		j.peer = peer
+		j.turns = turns
 		if j.Grant != h.Grant || j.Request != st.ID || j.Thread != st.Request || j.Digest != st.Digest || j.Comment != st.Comment {
 			first = badHandoff
 			continue
 		}
 		before := e.Runs
-		if err = e.reviewPlan(ctx, svc, a, j); err != nil {
+		if j.Phase != "complete" {
+			err = e.reviewPlan(ctx, svc, a, j)
+		}
+		// Reconcile a successful write now. If the response was lost the
+		// next pass enters publishing and only reads the remote evidence.
+		if err == nil && j.Phase == "publishing" {
+			err = e.reviewPlan(ctx, svc, a, j)
+		}
+		if err == nil && j.Phase == "complete" {
+			err = e.publishTurn(ctx, svc, dir, a, j)
+		}
+		if err != nil {
 			if errors.Is(err, invalid) {
 				return err
 			}
@@ -126,7 +155,7 @@ func (s service) planEvidence(ctx context.Context, a Assignment, j *PlanReview) 
 	if digest != a.Digest {
 		return snap, "", "", changed
 	}
-	expected := fmt.Sprintf("<@%s> Please discuss the proposed plan on GitHub %s [olympus:%s]", s.Bot, j.Comment, key(j.Request, "request"))
+	expected := fmt.Sprintf("<@%s> Please discuss the proposed plan on GitHub %s [olympus:%s]", j.peer.Bot, j.Comment, key(j.Request, "request"))
 	matched := false
 	scan := &messageScan{observe: func(m message) {
 		if m.Ts == j.Thread && m.User == s.Sender && (m.Subtype == "" || m.Subtype == "bot_message") && (m.Text == expected || m.Text == strings.Replace(expected, j.Comment, "<"+j.Comment+">", 1)) {
@@ -165,6 +194,26 @@ func (s service) planEvidence(ctx context.Context, a Assignment, j *PlanReview) 
 		return snap, "", "", changed
 	}
 	discussion := w.source.Title + "\n" + w.source.Body + "\n\n" + plan
+	for i, turn := range j.turns {
+		login := j.peer.Login
+		if i%2 == 1 {
+			login = a.Login
+		}
+		found := false
+		for _, c := range rows {
+			if c.URL != turn.Link {
+				continue
+			}
+			if found || c.User.Login != login || c.URL != a.commentPrefix()+strconv.FormatInt(c.ID, 10) || key(c.Body) != turn.Digest || !strings.HasSuffix(c.Body, "<!-- olympus:"+turn.ID+" -->") {
+				return snap, "", "", changed
+			}
+			found = true
+			discussion += "\n\n" + turn.Verdict + "\n" + c.Body
+		}
+		if !found {
+			return snap, "", "", changed
+		}
+	}
 	if len(discussion) > 120000 {
 		return snap, "", "", changed
 	}
@@ -194,7 +243,7 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 		if err = e.store.close(ctx, j.Job, link); err != nil {
 			return err
 		}
-		if err = e.notify(ctx, snap, &j.Job, "feedback", "Plan feedback posted "+link); err != nil {
+		if err = e.notify(ctx, snap, &j.Job, "feedback", planStatus(j.Verdict)+link); err != nil {
 			return err
 		}
 		j.Phase = "complete"
@@ -241,13 +290,16 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 	}
 	input := j.Job
 	input.plan = true
+	input.reply = len(j.turns)%2 == 1
 	input.discussion = discussion
 	result, err := e.worker.run(work, e.Policy, input, func() error {
 		if err := check(); err != nil {
 			return err
 		}
-		if err := e.notify(work, snap, &j.Job, "accept", "Accepted plan review "+j.Comment); err != nil {
-			return err
+		if len(j.turns) == 0 {
+			if err := e.notify(work, snap, &j.Job, "accept", "Accepted plan review "+j.Comment); err != nil {
+				return err
+			}
 		}
 		if e.paused() {
 			return changed
@@ -258,16 +310,17 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 	if err != nil {
 		return err
 	}
-	if j.Phase != "running" || !result.valid() || strings.Contains(result.Body, "<!-- olympus:") {
+	if j.Phase != "running" || !result.validWorker("", input.reply) || strings.Contains(result.Body, "<!-- olympus:") {
 		return interrupted
 	}
 	if err = check(); err != nil {
 		return err
 	}
-	body := "Plan feedback on " + j.Comment + "\n\n" + result.Body + "\n\n<!-- olympus:" + j.Execution + " -->"
+	j.Verdict = result.Verdict
+	body := planHeader(j) + "\n\n" + result.Body + "\n\n<!-- olympus:" + j.Execution + " -->"
 	j.Response = key(body)
 	j.Phase = "publishing"
-	e.record(j.Job, e.Policy.Handle, e.Policy.Runtime, "plan-reviewed", e.now())
+	e.record(j.Job, e.Policy.Handle, e.Policy.Runtime, "plan-"+strings.ToLower(result.Verdict), e.now())
 	if err = e.save(); err != nil {
 		return err
 	}
@@ -301,4 +354,93 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	return errors.Join(err, e.reviewCycle(ctx, s))
+}
+
+// A turn transfers ownership only after GitHub read-back and the thread
+// receipt. The shared operator directory holds references, never prose.
+type planTurn struct{ ID, Link, Digest, Verdict string }
+
+func nextPlanTurn(dir string, h handoff, a Assignment, peer Candidate) (string, []planTurn, error) {
+	id := key("plan", a.Repo, h.State.Comment, peer.Login)
+	var turns []planTurn
+	for len(turns) < 100 {
+		raw, err := os.ReadFile(filepath.Join(dir, "turn-"+id+".json"))
+		if os.IsNotExist(err) {
+			return id, turns, nil
+		}
+		var t planTurn
+		if err != nil || json.Unmarshal(raw, &t) != nil || t.ID != id || !a.validComment(t.Link) || t.Digest == "" {
+			return "", nil, badHandoff
+		}
+		if len(turns)%2 == 0 {
+			if t.Verdict == "APPROVE" {
+				return "", turns, nil
+			}
+			if t.Verdict != "REQUEST_CHANGES" {
+				return "", nil, badHandoff
+			}
+		} else {
+			if t.Verdict == "BLOCKED" {
+				return "", turns, nil
+			}
+			if t.Verdict != "REVISED" {
+				return "", nil, badHandoff
+			}
+		}
+		turns = append(turns, t)
+		id = key(h.Grant, t)
+	}
+	return "", nil, badHandoff
+}
+func planHeader(j *PlanReview) string {
+	if len(j.turns) == 0 {
+		return "Plan feedback on " + j.Comment
+	}
+	return planStatus(j.Verdict) + j.turns[len(j.turns)-1].Link
+}
+func planStatus(v string) string {
+	switch v {
+	case "APPROVE":
+		return "Plan approved · "
+	case "REQUEST_CHANGES":
+		return "Changes requested · "
+	case "REVISED":
+		return "Plan revised · "
+	case "BLOCKED":
+		return "Decision needed · "
+	}
+	return "Plan feedback posted "
+}
+
+func (e *engine) publishTurn(ctx context.Context, s service, dir string, a Assignment, j *PlanReview) error {
+	if j.Verdict == "" {
+		// Early pilots persisted only the body digest. Recover the verdict from
+		// the guest checkpoint without permission to run a replacement model.
+		if _, ok := e.worker.(bridge); !ok || len(j.turns) != 0 {
+			return interrupted
+		}
+		_, discussion, link, err := s.planEvidence(ctx, a, j)
+		if err != nil {
+			return err
+		}
+		if link != j.Link || e.paused() {
+			return changed
+		}
+		input := j.Job
+		input.plan = true
+		input.Phase = "running"
+		input.discussion = discussion
+		result, err := e.worker.run(ctx, e.Policy, input, func() error { return e.ready(ctx) })
+		if err != nil || !result.valid() || key(planHeader(j)+"\n\n"+result.Body+"\n\n<!-- olympus:"+j.Execution+" -->") != j.Response {
+			return interrupted
+		}
+		j.Verdict = result.Verdict
+		if err = e.save(); err != nil {
+			return err
+		}
+	}
+	if e.paused() {
+		return changed
+	}
+	return privatejson.WriteDurable(filepath.Join(dir, "turn-"+j.Execution+".json"), planTurn{j.Execution, j.Link, j.Response, j.Verdict}, 0600)
 }

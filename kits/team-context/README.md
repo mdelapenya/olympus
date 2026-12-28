@@ -66,3 +66,18 @@ any agent source change or change of target architecture. The kit directory
 is its Docker build context and contains the artifact alongside its Dockerfile.
 
 For a native host installation, see the [federation guide](../../FEDERATION.md).
+
+## Notify a coworker
+
+Use `olympus-agent ping reader review 42` or
+`olympus-agent ping reader "Can you take the next shift?"`. Insert
+`--dry-run` after `ping` to preview without a network call. The sender
+comes from FACTORY_MEMBER, the channel from factory.json and the destination
+from team/agents.json on the read-only team mount. The sending bot must
+match the workspace and sender. For an adopted sandbox without a team mount,
+provide a private ~/.local/state/olympus/ping.json with mode 0600, for example
+
+    {"Workspace":"T1","Channel":"C1","Member":"writer","Users":{"writer":"U1","reader":"U2"}}
+
+A successful send prints the Slack timestamp. Inspect the thread before
+retrying an uncertain send. Automatic handling requires a supervisor.

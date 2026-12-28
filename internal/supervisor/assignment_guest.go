@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -180,6 +181,9 @@ func (w *assignedWorker) releaseMarker() (string, error) {
 
 func (w *assignedWorker) produce(ctx context.Context) error {
 	a := w.Grant
+	if a.ProposalSHA256 != "" {
+		return w.reuseProposal(ctx)
+	}
 	if raw, err := os.ReadFile(filepath.Join(w.dir, "answer.json")); err == nil {
 		var answer string
 		if json.Unmarshal(raw, &answer) != nil {
@@ -494,4 +498,40 @@ func AssignmentGuest(ctx context.Context, in io.Reader, out io.Writer) error {
 		return failed
 	}
 	return json.NewEncoder(out).Encode(w.State)
+}
+
+// An operator can explicitly carry a completed proposal into issue discussion.
+// Preserve the original author, acceptance and reviewer. Never retry inference
+// or modify the previous execution when the supplied evidence is incomplete.
+func (w *assignedWorker) reuseProposal(ctx context.Context) error {
+	a := w.Grant
+	dir := filepath.Join(filepath.Dir(w.dir), a.originalID())
+	var old handoff
+	raw, err := os.ReadFile(filepath.Join(dir, "checkpoint.json"))
+	if err != nil || json.Unmarshal(raw, &old) != nil || old.State.ID != a.originalID() || old.State.Phase != "requested" || old.State.Comment != "" || !stamp.MatchString(old.State.Acceptance) {
+		return changed
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "answer.json"))
+	var answer string
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != a.ProposalSHA256 || json.Unmarshal(raw, &answer) != nil {
+		return changed
+	}
+	reviewer, _, err := a.parseProposal(answer)
+	if err != nil || reviewer != old.State.Reviewer {
+		return changed
+	}
+	publisher := w.api
+	publisher.Sender = a.Bot
+	scan := &messageScan{authorMarker: key(old.State.ID, "accept")}
+	if err = publisher.readMessages(ctx, newSnapshot(), a.Thread, scan); err != nil {
+		return err
+	}
+	if scan.timestamp != old.State.Acceptance {
+		return changed
+	}
+	if err = privatejson.WriteDurable(filepath.Join(w.dir, "answer.json"), answer, 0600); err != nil {
+		return failed
+	}
+	w.State.Acceptance = scan.timestamp
+	return w.stage(ctx, answer)
 }

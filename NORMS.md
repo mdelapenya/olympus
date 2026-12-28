@@ -76,8 +76,9 @@ prefix. Keep feature updates in the feature channel.
 
 - The PR header assigns the reviewer. On the first nonempty head, including
   a draft, the author sends one request per reviewer in the team channel.
-  Include the literal `<@BOT_USER_ID>`, canonical PR URL,
-  full SHA and pending checks. Keep the original thread for every round.
+  Use a single mention and “please review #42” in the configured repository.
+  Olympus resolves the current SHA. A canonical PR URL and full SHA are
+  also accepted. Record checks on GitHub. Keep the thread for every round.
 - Only the designated reviewer session accepts. First verify the sender,
   assignment, live head and both delivery routes. Reply in the thread with
   the observed SHA and active watch. A socket ACK, dispatcher receipt or

@@ -168,3 +168,102 @@ func TestBusyChannelAndFailedMentionsDoNotStarveFreshWork(t *testing.T) {
 		t.Fatal(worker.calls, lookups, f.events)
 	}
 }
+
+func TestThreadRecoveryAfterRestart(t *testing.T) {
+	f := setup()
+	p := policy()
+	worker := &chatRunner{verdict: "ANSWER"}
+	root := message{User: "U1", Ts: "101.1", Text: "handoff", Replies: 2, LatestReply: "301.1"}
+	ping := message{User: "U1", Ts: "301.1", Thread: root.Ts, Text: "<@U2> received?"}
+	other := message{User: "U3", Ts: "102.1", Text: "other", Replies: 1, LatestReply: "302.1"}
+	fail := true
+	otherReads := 0
+	svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		var list []message
+		cursor := ""
+		switch req.URL.Path {
+		case "/api/conversations.history":
+			if q.Get("latest") == "" {
+				list = []message{{Ts: "400.1", User: "U3", Text: "channel noise"}}
+				cursor = "older"
+			} else if q.Get("latest") == "400.1" {
+				list = []message{root, other}
+			} else {
+				t.Fatal(q)
+			}
+		case "/api/conversations.replies":
+			if q.Get("ts") == other.Ts {
+				otherReads++
+				list = []message{other, {User: "U3", Ts: "302.1", Thread: other.Ts, Text: "other"}}
+			} else if q.Get("ts") != root.Ts {
+				t.Fatal(q)
+			} else if q.Get("oldest") == "0" {
+				list = []message{root, ping}
+			} else if q.Get("cursor") == "" {
+				list = []message{root, {User: "U3", Ts: "300.1", Thread: root.Ts, Text: "noise"}}
+				cursor = "next"
+			} else if q.Get("cursor") == "next" {
+				if fail {
+					return nil, unavailable
+				}
+				list = []message{ping}
+			} else {
+				t.Fatal(q)
+			}
+		default:
+			t.Fatal(req.URL)
+		}
+		raw, _ := json.Marshal(map[string]any{"ok": true, "messages": list, "response_metadata": map[string]string{"next_cursor": cursor}})
+		return response(string(raw)), nil
+	})}}
+	for i := range 6 {
+		e := f.restart()
+		e.worker = worker
+		var box inbox
+		if i == 4 {
+			if err := json.Unmarshal([]byte(`{"Refs":[{"channel":"C1","ts":"301.1","thread":"101.1","user":"U1"}]}`), &box); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := e.receive(t.Context(), svc, mentionConfig{Since: "200.0"}, box)
+		if i == 1 {
+			if err == nil || e.ReplyCursors[root.Ts].Through != "" || e.ReplyCursors[other.Ts].Through != "302.1" {
+				t.Fatal("partial page advanced or blocked independent thread")
+			}
+			fail = false
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if i >= 2 && (e.ReplyCursors[root.Ts].Through != ping.Ts || e.Mentions[ping.Ts].Thread != root.Ts || worker.calls != 1 || len(f.Posts) != 1) {
+			t.Fatal(e.ReplyCursors, f.events)
+		}
+	}
+	if otherReads != 1 {
+		t.Fatal("unchanged thread fetched again")
+	}
+}
+
+func TestShortReviewResolvesAssignedHead(t *testing.T) {
+	p := policy()
+	for _, text := range []string{"<@U2> review #42", "<@U2>, please review PR #42?"} {
+		svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"ok": true, "messages": []message{{User: "U1", Ts: "102.1", Thread: "100.1", Text: text}}})
+			return response(string(raw)), nil
+		})}}
+		snap := newSnapshot()
+		snap.Pulls[42] = Pull{Number: 42, Head: head, Author: p.Author, Assigned: true, Open: true}
+		if err := svc.messages(t.Context(), snap, "100.1"); err != nil {
+			t.Fatal(err)
+		}
+		r := snap.Requests["T1/C1/102.1"]
+		if r.PR != 42 || r.Head != head || r.Actor != "U1" || r.Thread != "100.1" {
+			t.Fatal(r)
+		}
+	}
+	for _, text := range []string{"<@U2> don't review #42", "<@U2> review #42 or #43", "<@U2> review #42 deadbeef", "<@U2> review #42 <@U3>", "<@U2> review #0"} {
+		if _, ok := p.request(p.Sender, "101.1", "101.1", text, p.Since); ok {
+			t.Fatal(text)
+		}
+	}
+}

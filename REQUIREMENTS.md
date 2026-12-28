@@ -23,7 +23,7 @@ grants no authority to run a model or publish.
 | Direct Slack mention | Private opt-in, allowed sender, one recipient and a verified message in the team channel | A threaded answer, an owned handoff or a receipt for the review verifier. No PR is needed to wake a worker. |
 | Supervised review | Live assigned PR and an exact addressed request in the configured workspace | Review URL, authenticated reviewer, verdict, exact SHA and thread receipt. |
 | Directed author pilot | Private operator grant, pinned issue and Slack assignment, enrolled author, approved reviewer roster and checker | Author acknowledgment, checked plan, verified GitHub issue comment, author-selected reviewer and Slack request timestamp. |
-| Persistent plan review | Operator-approved handoff directory, matching reviewer policy and guest | One accepted worker, verified feedback comment and Slack receipt, recoverable after a restart. |
+| Persistent plan review | Operator-approved handoff directory, matching reviewer policy and guest | One Slack request, verified issue feedback and a new author revision for each change request until approval or an explicit stop. |
 | Issue lifecycle | Explicit opt-in policy, human issue and label event, enrolled pair, checks, separate publication identities | Verified correction and re-review where needed, exact merge evidence and safe cleanup, or a recorded decision. |
 | Observatory | Optional sanitized report from an operator-controlled path | Read-only status without credentials, private prompts or write access. |
 

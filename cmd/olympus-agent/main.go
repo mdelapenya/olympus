@@ -55,6 +55,8 @@ func run(ctx context.Context, args []string) int {
 			return 0
 		case "automation":
 			return automation.Run(ctx, args[1:])
+		case "ping":
+			return slackpost.Ping(ctx, args[1:], os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 		case "slack-post":
 			return slackpost.Run(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr, slackpost.Dependencies{Token: os.Getenv("SLACK_BOT_TOKEN")})
 		case "slack-listen":

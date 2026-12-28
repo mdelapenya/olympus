@@ -18,6 +18,7 @@ import (
 // Assignment is a private operator grant for exactly one existing request.
 // The worker chooses among enrolled reviewers. Slack cannot change the grant.
 type Assignment struct {
+	ProposalSHA256                                                      string `json:",omitempty"`
 	Team, TeamRoot, Repo, Handle, Guest, SandboxID, Runtime, Login, Bot string
 	Workspace, Channel, Sender, Thread                                  string
 	Issue                                                               int
@@ -44,9 +45,18 @@ func (a Assignment) policy() Policy {
 	return Policy{Team: a.Team, TeamRoot: a.TeamRoot, Repo: a.Repo, Handle: a.Handle, Guest: a.Guest, SandboxID: a.SandboxID, Runtime: a.Runtime, Reviewer: a.Login, Bot: a.Bot, Sender: a.Sender, Workspace: a.Workspace, Channel: a.Channel}
 }
 func (a Assignment) id() string {
+	if a.ProposalSHA256 != "" {
+		return key(a.originalID(), "issue-plan", a.ProposalSHA256)
+	}
+	return a.originalID()
+}
+func (a Assignment) originalID() string {
 	return key(a.Workspace, a.Channel, a.Thread, a.Repo, a.Issue, a.Handle)
 }
 func (a Assignment) valid() bool {
+	if a.ProposalSHA256 != "" && (len(a.ProposalSHA256) != 64 || strings.Trim(a.ProposalSHA256, "0123456789abcdef") != "") {
+		return false
+	}
 	owner, repo, _ := strings.Cut(a.Repo, "/")
 	for _, v := range []string{owner, repo, a.Team, a.Handle, a.Guest, a.SandboxID, a.Bot, a.Workspace, a.Channel, a.Sender, a.Base} {
 		if !name.MatchString(v) {

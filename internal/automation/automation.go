@@ -208,6 +208,9 @@ func Run(ctx context.Context, args []string) int {
 		fmt.Println(probe(socket, "", false))
 		return 0
 	}
+	if len(args) == 2 && args[0] == "wait-inbox" {
+		return waitInbox(ctx, root, args[1], os.Stdin)
+	}
 	if len(args) == 3 && args[0] == "inbox" {
 		return inbox(ctx, root, socket, args[1], args[2])
 	}
@@ -322,10 +325,39 @@ func inbox(ctx context.Context, root, socket, member, channel string) int {
 		refs = append(refs, data)
 	}
 	if json.NewEncoder(os.Stdout).Encode(struct {
+		Revision  string
 		Connected bool
 		Refs      []json.RawMessage
-	}{state == "ready" || state == "github", refs}) != nil {
+	}{revision(files), state == "ready" || state == "github", refs}) != nil {
 		return 1
 	}
 	return 0
+}
+
+func revision(files []string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(files, "\x00"))))
+}
+
+// A changed reference set interrupts host sleep. This is only a wake hint.
+// The timer and reconciliation still run when the transport is unavailable.
+func waitInbox(ctx context.Context, root, channel string, in io.Reader) int {
+	old, err := io.ReadAll(io.LimitReader(in, 65))
+	if err != nil || len(old) != 64 || channel == "" || strings.ContainsAny(channel, "/.*?[]\\") {
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for ctx.Err() == nil {
+		files, err := filepath.Glob(filepath.Join(root, "inbox", "slack-"+channel+"-*.json"))
+		if err != nil {
+			return 1
+		}
+		if revision(files) != string(old) {
+			return 0
+		}
+		if !pause(ctx, time.Second) {
+			break
+		}
+	}
+	return 3
 }

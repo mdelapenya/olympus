@@ -13,6 +13,7 @@ type SlackBacklog struct {
 }
 
 type messageScan struct {
+	singlePage      bool
 	oldest          string
 	observe         func(message)
 	backlog         *SlackBacklog
@@ -76,12 +77,12 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	// Revalidate known matches before searching unrelated threads.
 	for _, r := range state.Receipts {
-		if waiting[r.PR] == r.Head && !threads[r.Thread] && r.Thread != "" {
+		if waiting[r.PR] != "" && (r.Head == "" || waiting[r.PR] == r.Head) && !threads[r.Thread] && r.Thread != "" {
 			if err := s.messages(ctx, snap, r.Thread); err != nil {
 				return err
 			}
 			threads[r.Thread] = true
-			if live, ok := snap.Requests[r.ID]; ok && live.PR == r.PR && live.Head == r.Head {
+			if live, ok := snap.Requests[r.ID]; ok && live.PR == r.PR && live.Head == waiting[r.PR] {
 				delete(waiting, r.PR)
 			}
 		}
