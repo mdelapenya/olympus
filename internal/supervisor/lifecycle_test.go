@@ -309,7 +309,7 @@ func TestManualMergeAfterCoverageRetires(t *testing.T) {
 	link := cfg.url(12) + "#pullrequestreview-1"
 	w := &world{t: t, merged: strings.Repeat("c", 40), branch: "olympus/fixture", base: base, body: "Channel: Slack\nIssue: Closes #7\nReviewers: @reader\n\n<!-- olympus:fixture -->",
 		reviews: []map[string]any{{"submitted_at": "2026-01-02T10:00:00Z", "commit_id": head, "state": "APPROVED", "user": map[string]string{"login": "reader"}, "id": 1, "html_url": link}}}
-	d := &Delivery{ID: "fixture", Issue: 7, PR: 12, Phase: "waiting-for-human", Head: head, Checked: head, Base: base, Branch: w.branch}
+	d := &Delivery{ID: "fixture", Issue: 7, PR: 12, Phase: "review", Head: head, Checked: head, Base: base, Branch: w.branch}
 	f := setup()
 	e := f.restart()
 	e.Policy = cfg
@@ -391,7 +391,7 @@ func TestApprovalSupersedesUnreleasedCorrection(t *testing.T) {
 		t.Fatal(restored, f.events)
 	}
 	// A later approval does not substitute for the independent recorded verdict.
-	if err := c.review(t.Context(), d); err != nil || d.Phase != "waiting-for-human" || w.merges != 0 {
+	if err := c.review(t.Context(), d); err != nil || d.Phase != "review" || d.Reason == "" || w.merges != 0 {
 		t.Fatal(err, d)
 	}
 }

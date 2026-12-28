@@ -97,6 +97,12 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			}
 		}
 	}
+	for _, d := range state.Issues {
+		if d != nil && d.Phase == legacyHumanPhase {
+			d.Phase = "review"
+			d.Reason = ""
+		}
+	}
 	if state.Providers == nil {
 		state.Providers = retryBook{}
 	}

@@ -177,7 +177,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	if cfg.Lifecycle.Enabled && p.Open {
 		d := e.delivery(p.Number)
-		if d == nil || (d.Phase != "review" && d.Phase != "waiting-for-human") || p.Head != d.Head || p.Base != d.Base {
+		if d == nil || d.Phase != "review" || p.Head != d.Head || p.Base != d.Base {
 			return nil
 		}
 	}

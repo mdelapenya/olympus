@@ -211,6 +211,9 @@ type Journal struct {
 	Problem            string
 }
 
+// Read-only compatibility with version 1 journals created before reply finalization.
+const legacyHumanPhase = "waiting-for-human"
+
 func key(parts ...any) string {
 	data, _ := json.Marshal(parts)
 	return fmt.Sprintf("%x", sha256.Sum256(data))[:24]

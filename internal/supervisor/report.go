@@ -170,7 +170,7 @@ func ReadReport(path string) *Report {
 			return nil
 		}
 		switch item.Phase {
-		case "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "waiting-for-human", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
+		case "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
 		default:
 			return nil
 		}

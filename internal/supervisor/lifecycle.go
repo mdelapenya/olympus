@@ -213,7 +213,7 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 	if d.Phase == "cleanup" || d.Phase == "closing" {
 		return c.cleanup(ctx, d)
 	}
-	if d.Phase == "waiting-for-human" && !c.Policy.Lifecycle.AutoMerge {
+	if d.Phase == "review" && !c.Policy.Lifecycle.AutoMerge {
 		// A manual merge may also close the source issue. Reconcile it before
 		// evaluating new authorizations and never call the merge API here.
 		p, err := c.api.pull(ctx, d)
@@ -363,7 +363,7 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 			return err
 		}
 		return c.transition(d, "review")
-	case "review", "waiting-for-human":
+	case "review":
 		return c.review(ctx, d)
 	default:
 		return invalid
@@ -526,6 +526,15 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 	return c.transition(d, "staged")
 }
 
+// Keep reconciling provider evidence without sending a decision notification.
+func (c *coordinator) reviewGate(d *Delivery, reason string) error {
+	if d.Reason == reason {
+		return nil
+	}
+	d.Reason = reason
+	d.Updated = c.now().UTC()
+	return c.save()
+}
 func (c *coordinator) review(ctx context.Context, d *Delivery) error {
 	p, err := c.api.pull(ctx, d)
 	if errors.Is(err, changed) {
@@ -535,7 +544,7 @@ func (c *coordinator) review(ctx context.Context, d *Delivery) error {
 		return err
 	}
 	if p.Base.SHA != d.Base {
-		return c.decision(ctx, d, "waiting-for-human", "Reconcile the changed base and refresh review evidence.")
+		return c.reviewGate(d, "base changed since verification")
 	}
 	if p.Merged || p.State != "open" {
 		return c.decision(ctx, d, "blocked", "Confirm external closure and inspect the owned branch.")
@@ -558,10 +567,10 @@ func (c *coordinator) review(ctx context.Context, d *Delivery) error {
 		return c.transition(d, "implement")
 	}
 	if f.State != "APPROVED" || f.URL != j.Link || j.Verdict != "APPROVED" || j.Base != p.Base.SHA || p.Base.SHA != d.Base {
-		return c.decision(ctx, d, "waiting-for-human", "Review the changed base or missing approval and resolve the merge gate.")
+		return c.reviewGate(d, "current approval does not match verified evidence")
 	}
 	if !c.Policy.Lifecycle.AutoMerge {
-		return c.decision(ctx, d, "waiting-for-human", "Merge this verified head manually or leave it pending.")
+		return c.reviewGate(d, "automatic merge disabled")
 	}
 	ok, err := c.api.gate(ctx, d, p)
 	if err != nil {
