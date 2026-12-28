@@ -175,3 +175,17 @@ func TestSecondaryThreadCannotAdmitSibling(t *testing.T) {
 		}
 	}
 }
+
+func TestReportSeparatesReviewRepositories(t *testing.T) {
+	e := setup().restart()
+	e.Jobs[91] = &Job{Pull: Pull{Number: 91}, Phase: "complete"}
+	e.Repositories = map[string]*RepositoryReviews{"sample/tools": {Jobs: map[int]*Job{91: {Pull: Pull{Number: 91}, Phase: "running", ReviewInterrupted: true}}}}
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := e.report(path, false); err != nil {
+		t.Fatal(err)
+	}
+	r := ReadReport(path)
+	if r == nil || len(r.Work) != 2 || r.Work[0].Repo != e.Policy.Repo || r.Work[1].Repo != "sample/tools" || r.Work[1].Phase != "blocked" {
+		t.Fatal(r)
+	}
+}

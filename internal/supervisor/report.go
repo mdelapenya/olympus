@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/mdelapenya/olympus/internal/privatejson"
@@ -23,6 +24,7 @@ type Report struct {
 	Work      []Summary       `json:"work"`
 }
 type Summary struct {
+	Repo     string `json:"repo,omitempty"`
 	Owner    string `json:"owner"`
 	Phase    string `json:"phase"`
 	Head     string `json:"head,omitempty"`
@@ -39,7 +41,7 @@ func (j *Journal) report(path string, paused bool) error {
 		r.Requests = r.Requests[:100]
 	}
 	for _, d := range j.Issues {
-		r.Work = append(r.Work, Summary{j.Policy.Lifecycle.Writer, d.Phase, d.Head, d.Issue, d.PR, d.Attempts})
+		r.Work = append(r.Work, Summary{Repo: j.Policy.Repo, Owner: j.Policy.Lifecycle.Writer, Phase: d.Phase, Head: d.Head, Issue: d.Issue, PR: d.PR, Attempts: d.Attempts})
 	}
 	for _, m := range j.Mentions {
 		if m != nil && m.Phase != "complete" && m.Phase != "retired" {
@@ -47,15 +49,33 @@ func (j *Journal) report(path string, paused bool) error {
 		}
 	}
 	for _, plan := range j.Plans {
-		r.Work = append(r.Work, Summary{j.Policy.Handle, plan.Phase, plan.Head, plan.Issue, 0, plan.Attempts})
+		r.Work = append(r.Work, Summary{Repo: j.Policy.Repo, Owner: j.Policy.Handle, Phase: plan.Phase, Head: plan.Head, Issue: plan.Issue, Attempts: plan.Attempts})
 	}
-	for _, job := range j.Jobs {
-		r.Work = append(r.Work, Summary{j.Policy.Handle, job.Phase, job.Head, 0, job.Number, job.Attempts})
+	add := func(repo string, jobs map[int]*Job) {
+		for _, job := range jobs {
+			if job == nil {
+				continue
+			}
+			phase := job.Phase
+			if phase == "running" && job.ReviewInterrupted {
+				phase = "blocked"
+			}
+			r.Work = append(r.Work, Summary{Repo: repo, Owner: j.Policy.Handle, Phase: phase, Head: job.Head, PR: job.Number, Attempts: job.Attempts})
+		}
+	}
+	add(j.Policy.Repo, j.Jobs)
+	for repo, st := range j.Repositories {
+		if st != nil {
+			add(repo, st.Jobs)
+		}
 	}
 	sort.Slice(r.Work, func(i, k int) bool {
 		a, b := r.Work[i], r.Work[k]
 		if a.Issue != b.Issue {
 			return a.Issue > b.Issue
+		}
+		if a.PR == b.PR {
+			return a.Repo < b.Repo
 		}
 		return a.PR > b.PR
 	})
@@ -91,13 +111,20 @@ func ReadReport(path string) *Report {
 	if len(r.Requests) > 100 {
 		return nil
 	}
+	validRepo := func(s string) bool {
+		owner, repo, _ := strings.Cut(s, "/")
+		return s == "" || name.MatchString(owner) && name.MatchString(repo) && !strings.Contains(s, "..")
+	}
 	for _, q := range r.Requests {
+		if !validRepo(q.Repo) {
+			return nil
+		}
 		if !name.MatchString(q.Reference) || q.PR <= 0 || actions[q.State] != q.Action || q.Action == "" || q.Execution != "" && !name.MatchString(q.Execution) {
 			return nil
 		}
 	}
 	for _, item := range r.Work {
-		if !name.MatchString(item.Owner) || item.Head != "" && !sha.MatchString(item.Head) || item.Issue < 0 || item.PR < 0 {
+		if !validRepo(item.Repo) || !name.MatchString(item.Owner) || item.Head != "" && !sha.MatchString(item.Head) || item.Issue < 0 || item.PR < 0 {
 			return nil
 		}
 		switch item.Phase {

@@ -77,7 +77,7 @@ function showWork(report) {
   panel.querySelector('summary').textContent = 'Supervisor · ' + status + ' · ' + new Date(report.at).toLocaleTimeString();
   panel.querySelector('ul').replaceChildren(...(report.work || []).map((item) => {
     const row = document.createElement('li');
-    const target = item.issue ? 'Issue #' + item.issue : 'PR #' + item.pr;
+    const target = item.issue ? 'Issue #' + item.issue : item.pr ? (item.repo || 'PR ') + '#' + item.pr : 'Mention';
     row.textContent = [target, item.owner, item.phase, item.head?.slice(0, 10), 'Attempts ' + item.attempts].filter(Boolean).join(' · ');
     return row;
   }));
