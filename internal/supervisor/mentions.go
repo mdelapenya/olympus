@@ -218,10 +218,12 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 	if j.Phase == "verified" {
 		return e.finishMention(work, j)
 	}
+	// Pin the normalized context for both the release and publication checks.
+	originalThread := slices.Clone(thread)
 	payload, _ := json.Marshal(struct {
 		Trigger, Recipient, Message string
 		Thread                      []message
-	}{j.Via, s.Bot, j.Request, thread})
+	}{j.Via, s.Bot, j.Request, originalThread})
 	if len(payload) > 220000 {
 		return changed
 	}
@@ -251,7 +253,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 		if err := read(); err != nil {
 			return err
 		}
-		if input.Ts != j.Request || key(input.User, input.Text) != j.Digest || !addressed(input, s.Bot) || e.paused() {
+		if !slices.Equal(thread, originalThread) || input.Ts != j.Request || key(input.User, input.Text) != j.Digest || !addressed(input, s.Bot) || e.paused() {
 			return changed
 		}
 		return nil

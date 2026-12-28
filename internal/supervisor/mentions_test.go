@@ -321,3 +321,54 @@ func TestMentionRecoversLostSlackResponse(t *testing.T) {
 		t.Fatal(worker.calls, f.events)
 	}
 }
+
+func TestMentionRechecksSuppliedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		changeAt, calls, posts int
+		want                   error
+	}{
+		{"edit before release", 2, 0, 0, changed},
+		{"edit before publication", 3, 1, 0, changed},
+		{"delete earlier reply", 3, 1, 0, changed},
+		{"later unrelated reply", 3, 1, 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup()
+			e := f.restart()
+			p := policy()
+			worker := &chatRunner{verdict: "ANSWER"}
+			e.worker = worker
+			root := message{User: p.Sender, Ts: "101.1", Text: "handoff"}
+			prior := message{User: p.Sender, Ts: "102.1", Thread: root.Ts, Text: "context"}
+			ping := message{User: p.Sender, Ts: "103.1", Thread: root.Ts, Text: "<@U2> question"}
+			reads := 0
+			svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				reads++
+				rows := []message{root, prior, ping}
+				if reads >= tc.changeAt {
+					switch tc.name {
+					case "delete earlier reply":
+						rows = []message{root, ping}
+					case "later unrelated reply":
+						rows[0].LatestReply, rows[0].Replies = "104.1", 3
+						rows = append(rows, message{User: p.Sender, Ts: "104.1", Thread: root.Ts, Text: "later"})
+					default:
+						rows[0].Text = "edited handoff"
+					}
+				}
+				raw, _ := json.Marshal(map[string]any{"ok": true, "messages": rows})
+				return response(string(raw)), nil
+			})}}
+			j := &Mention{Job: Job{Request: ping.Ts, Thread: root.Ts, Execution: "example", Phase: "waiting"}, Actor: ping.User}
+			e.Mentions = map[string]*Mention{ping.Ts: j}
+			if err := e.save(); err != nil {
+				t.Fatal(err)
+			}
+			err := e.answer(t.Context(), svc, j)
+			if !errors.Is(err, tc.want) || worker.calls != tc.calls || len(f.Posts) != tc.posts {
+				t.Fatalf("err=%v calls=%d posts=%d", err, worker.calls, len(f.Posts))
+			}
+		})
+	}
+}
