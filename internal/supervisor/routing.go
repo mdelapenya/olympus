@@ -25,7 +25,7 @@ type messageScan struct {
 	root, timestamp string
 }
 
-func (b SlackBacklog) pending() bool { return b.Latest != "" || len(b.Threads) > 0 }
+func (b SlackBacklog) pending() bool { return b.Latest != "" || len(b.Threads) > 0 || len(b.Retry) > 0 }
 
 // Once accepted, GitHub owns changes to a review. Revalidate only this
 // assignment and its exact thread inside the worker's execution deadline.

@@ -331,3 +331,18 @@ func TestCooldownPrecedesPostIntent(t *testing.T) {
 		t.Fatal(f.Posts)
 	}
 }
+
+func TestNoReminderBeforeRetry(t *testing.T) {
+	f := setup()
+	f.Requests = nil
+	e := f.tick(t)
+	f.now = f.now.Add(48 * time.Hour)
+	e.Backlog.Retry = []string{"11.1"}
+	if err := e.cycle(t.Context()); err != nil || len(f.Posts) > 0 {
+		t.Fatal(err, f.Posts)
+	}
+	e.Backlog.Retry = nil
+	if err := e.cycle(t.Context()); err != nil || len(f.Posts) != 1 {
+		t.Fatal(err, f.Posts)
+	}
+}
