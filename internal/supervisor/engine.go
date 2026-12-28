@@ -290,7 +290,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			}
 		}
 		if j.Thread == "" {
-			if e.Backlog.pending() {
+			if e.Backlog.pending() || e.feed.discoveryPending(e.Mentions) {
 				return nil
 			}
 			if !now.Before(j.Escalate) {

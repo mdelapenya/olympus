@@ -209,3 +209,23 @@ esac
 		t.Fatal(st)
 	}
 }
+
+func TestSharedDiscoveryDefersReminders(t *testing.T) {
+	f := setup()
+	f.Requests = nil
+	e := f.tick(t)
+	f.now = f.now.Add(48 * time.Hour)
+	e.feed = &subscription{path: filepath.Join(t.TempDir(), "channel.json"), config: mentionConfig{Since: "10.1"}}
+	st := channelState{Version: 1, LastScan: f.now, Replies: map[string]ReplyCursor{"11.1": {Latest: "12.1", Count: 1}}}
+	for _, pending := range []bool{true, false} {
+		if !pending {
+			st.Replies["11.1"] = ReplyCursor{Latest: "12.1", Count: 1, Seen: 1, Through: "12.1"}
+		}
+		if err := privatejson.WriteDurable(e.feed.path, st, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.cycle(t.Context()); err != nil || (len(f.Posts) == 0) != pending {
+			t.Fatal(err, f.Posts)
+		}
+	}
+}

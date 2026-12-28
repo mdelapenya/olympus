@@ -28,12 +28,13 @@ func guestClient(dir, guest string) *http.Client {
 // deduplicates replay against its independent execution journal.
 type channelRef struct{ Thread, Actor, Via, Digest string }
 type channelState struct {
-	Version  int
-	LastScan time.Time
-	Reader   string
-	Backlog  SlackBacklog
-	Replies  map[string]ReplyCursor
-	Pending  map[string]map[string]channelRef
+	Incomplete bool `json:",omitempty"`
+	Version    int
+	LastScan   time.Time
+	Reader     string
+	Backlog    SlackBacklog
+	Replies    map[string]ReplyCursor
+	Pending    map[string]map[string]channelRef
 }
 type subscription struct {
 	slackMu   sync.Mutex
@@ -172,6 +173,7 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 		return errors.Join(err, ctx.Err())
 	}
 	st.Backlog, st.Replies = e.MentionBacklog, e.ReplyCursors
+	st.Incomplete = err != nil
 	if err == nil {
 		st.LastScan = time.Now().UTC()
 		st.Reader = s.Handle
@@ -311,4 +313,25 @@ func LAN(ctx context.Context, args []string, out, diag io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func (f *subscription) discoveryPending(mentions map[string]*Mention) bool {
+	if f == nil {
+		return false
+	}
+	var st channelState
+	if readPrivate(f.path, &st) != nil || st.Version != 1 || st.LastScan.IsZero() || st.Incomplete || st.Backlog.pending() {
+		return true
+	}
+	for _, c := range st.Replies {
+		if c.Count != c.Seen || slackTime(c.Latest).After(slackTime(laterStamp(f.config.Since, c.Through))) {
+			return true
+		}
+	}
+	for ts := range st.Pending[f.policy.Bot] {
+		if j := mentions[ts]; j == nil || j.Phase == "waiting" {
+			return true
+		}
+	}
+	return false
 }
