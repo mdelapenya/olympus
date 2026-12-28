@@ -382,6 +382,24 @@ func TestPublisherExclusion(t *testing.T) {
 		t.Fatal("duplicate publisher")
 	}
 }
+func TestDiscussionWhileWaitingForSlack(t *testing.T) {
+	f := setup()
+	requests := f.Requests
+	f.Requests = nil
+	f.tick(t)
+
+	p := f.Pulls[1]
+	p.ReplyID, p.ReplyKey = 123, key("/olympus review "+head+"\nclarification")
+	f.Pulls[1] = p
+	f.Requests = requests
+	f.tick(t)
+	f.tick(t)
+	e := f.tick(t)
+	if j := e.Jobs[1]; j.Phase != "complete" || j.Pull != p || e.Runs != 1 || len(f.Reviews) != 1 {
+		t.Fatal(j, f.events)
+	}
+}
+
 func TestSameHeadDiscussion(t *testing.T) {
 	f := setup()
 	f.tick(t)

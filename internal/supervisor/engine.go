@@ -247,6 +247,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		return err
 	}
 	if !recovering {
+		// The discussion may have changed while waiting for Slack. Persist
+		// the exact snapshot this attempt revalidates before release.
+		j.Pull = p
 		j.Phase = "starting"
 		j.Started = now
 		j.Attempts++
