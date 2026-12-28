@@ -45,6 +45,9 @@ func (f *fixture) post(_ context.Context, id, thread, text string) error {
 	}
 	f.Posts[id] = true
 	f.events = append(f.events, "post:"+thread)
+	if f.failure == "transfer" {
+		f.failure = "owner"
+	}
 	if f.failure == "post" {
 		return uncertain
 	}
@@ -676,5 +679,14 @@ func TestConflictingPublication(t *testing.T) {
 		if !errors.Is(f.restart().cycle(t.Context()), uncertain) || f.restart().Jobs[1].Phase != "publishing" {
 			t.Fatal(field)
 		}
+	}
+}
+
+func TestTransferDuringAcceptance(t *testing.T) {
+	f := setup()
+	f.failure = "transfer"
+	e := f.restart()
+	if err := e.cycle(t.Context()); !errors.Is(err, ownership) || e.Runs != 0 || e.Jobs[1].Phase != "starting" || len(f.Posts) != 1 {
+		t.Fatal(err, f.events)
 	}
 }

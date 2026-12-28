@@ -430,6 +430,9 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 				return err
 			}
 		}
+		if err := e.store.verify(work, *j); err != nil {
+			return err
+		}
 		if e.paused() {
 			return changed
 		}

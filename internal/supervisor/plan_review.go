@@ -300,6 +300,9 @@ func (e *engine) reviewPlan(ctx context.Context, s service, a Assignment, j *Pla
 				return err
 			}
 		}
+		if err := e.store.verify(work, j.Job); err != nil {
+			return err
+		}
 		if e.paused() {
 			return changed
 		}
