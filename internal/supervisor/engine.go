@@ -62,7 +62,7 @@ func (e *engine) cycle(ctx context.Context) error {
 	revoked := false
 	for n, p := range s.Pulls {
 		j := e.Jobs[n]
-		if j != nil && !j.Revoked && j.Phase != "retired" && (!p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "") {
+		if j != nil && !j.Revoked && j.Phase != "retired" && (s.excluded[n] == "reassigned" || !p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "") {
 			j.Revoked = true
 			j.RetiredAt = now
 			revoked = true
