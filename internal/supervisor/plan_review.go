@@ -91,8 +91,7 @@ func (e *engine) plans(ctx context.Context, svc service) error {
 			first = badHandoff
 			continue
 		}
-		sec, _ := strconv.ParseInt(strings.Split(st.Request, ".")[0], 10, 64)
-		if sec < p.Since.Unix() {
+		if !enrolled(st.Request, p.Since) {
 			continue
 		}
 		id, turns, err := nextPlanTurn(dir, h, a, peer)

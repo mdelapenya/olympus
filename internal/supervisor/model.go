@@ -148,16 +148,32 @@ func (j *Job) freshRequest(r Receipt) bool {
 		return false
 	}
 	ts := r.ID[strings.LastIndexByte(r.ID, '/')+1:]
+	return slackTime(ts).After(j.RetiredAt)
+}
+func slackTime(ts string) time.Time {
 	seconds, fraction, _ := strings.Cut(ts, ".")
 	if !stamp.MatchString(ts) || len(fraction) > 9 {
-		return false
+		return time.Time{}
 	}
 	sec, err := strconv.ParseInt(seconds, 10, 64)
-	if err != nil {
-		return false
+	if err != nil || sec > 253402300799 {
+		return time.Time{}
 	}
 	ns, err := strconv.ParseInt(fraction+strings.Repeat("0", 9-len(fraction)), 10, 64)
-	return err == nil && time.Unix(sec, ns).After(j.RetiredAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(sec, ns).UTC()
+}
+func enrolled(ts string, since time.Time) bool {
+	at := slackTime(ts)
+	return !at.IsZero() && !at.Before(since)
+}
+func laterStamp(a, b string) string {
+	if slackTime(a).After(slackTime(b)) {
+		return a
+	}
+	return b
 }
 
 type Journal struct {

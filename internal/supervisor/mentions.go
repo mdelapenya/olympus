@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
+
 	"strings"
 	"time"
 )
@@ -63,7 +63,7 @@ func (e *engine) mentions(ctx context.Context, s service, dir string) error {
 	}
 	raw, err := os.ReadFile(path)
 	var cfg mentionConfig
-	if err != nil || json.Unmarshal(raw, &cfg) != nil || !stamp.MatchString(cfg.Since) || cfg.Since < strconv.FormatInt(s.Since.Unix(), 10)+".000000" {
+	if err != nil || json.Unmarshal(raw, &cfg) != nil || !enrolled(cfg.Since, s.Since) {
 		return invalid
 	}
 	for _, sender := range cfg.Senders {
@@ -92,7 +92,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 	}
 	allowed := func(user string) bool { return cfg.allowed(s.Policy, user) }
 	queue := func(ts, root, user, via, digest string) {
-		if ts <= cfg.Since || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) || e.Mentions[ts] != nil {
+		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) || e.Mentions[ts] != nil {
 			return
 		}
 		id := key("mention", s.Workspace, s.Channel, s.Bot, ts)
@@ -127,7 +127,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if j == nil || ts != j.Request || !stamp.MatchString(ts) || !stamp.MatchString(j.Thread) || j.Execution != key("mention", s.Workspace, s.Channel, s.Bot, ts) {
 			return invalid
 		}
-		if ts > cfg.Since && allowed(j.Actor) && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
+		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
 			pending = append(pending, ts)
 		}
 	}
@@ -329,12 +329,12 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 	observe := func(m message) {
 		root := rootOf(m)
 		visit(m, "Slack history")
-		if root != m.Ts || m.Replies <= 0 || m.LatestReply != "" && (!stamp.MatchString(m.LatestReply) || m.LatestReply <= since) {
+		if root != m.Ts || m.Replies <= 0 || m.LatestReply != "" && (!stamp.MatchString(m.LatestReply) || !slackTime(m.LatestReply).After(slackTime(since))) {
 			return
 		}
 		c := e.ReplyCursors[root]
 		c.Count = m.Replies
-		c.Latest = max(c.Latest, m.LatestReply)
+		c.Latest = laterStamp(c.Latest, m.LatestReply)
 		e.ReplyCursors[root] = c
 	}
 	var err error
@@ -352,7 +352,7 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 		if !stamp.MatchString(root) || c.Latest != "" && !stamp.MatchString(c.Latest) || c.Through != "" && !stamp.MatchString(c.Through) {
 			return invalid
 		}
-		if c.Latest > max(since, c.Through) || c.Count != c.Seen {
+		if slackTime(c.Latest).After(slackTime(laterStamp(since, c.Through))) || c.Count != c.Seen {
 			pending = append(pending, root)
 		}
 	}
@@ -369,12 +369,12 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 		}
 		c := e.ReplyCursors[root]
 		c.Checked = e.now().UTC()
-		high := max(since, c.Through)
+		high := laterStamp(since, c.Through)
 		readErr := s.readMessages(ctx, newSnapshot(), root, &messageScan{oldest: high, observe: func(m message) {
 			if m.Ts == root {
 				return
 			}
-			high = max(high, m.Ts)
+			high = laterStamp(high, m.Ts)
 			m.Thread = root
 			visit(m, "Slack thread history")
 		}})

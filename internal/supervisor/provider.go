@@ -223,8 +223,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			if m.User == s.Bot && match != nil {
 				snap.Posts[match[1]] = true
 			}
-			seconds, _ := strconv.ParseInt(strings.Split(m.Ts, ".")[0], 10, 64)
-			if seconds < s.Since.Unix() || m.Subtype != "" && m.Subtype != "bot_message" {
+			if !enrolled(m.Ts, s.Since) || m.Subtype != "" && m.Subtype != "bot_message" {
 				continue
 			}
 			policy := s.Policy

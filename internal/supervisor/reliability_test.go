@@ -260,3 +260,15 @@ func TestScannerSharesSlackDeadlineAcrossRestart(t *testing.T) {
 		t.Fatal("cooldown lost")
 	}
 }
+
+func TestFractionalSlackEnrollment(t *testing.T) {
+	since := time.Unix(100, 750000000)
+	for ts, want := range map[string]bool{"100.250000": false, "100.750000": true, "100.9": true, "99.9": false, "100.750000001": true, "100.7500000001": false} {
+		if enrolled(ts, since) != want {
+			t.Fatal(ts)
+		}
+	}
+	if laterStamp("99.9", "100.1") != "100.1" || slackTime("100.750").After(since) {
+		t.Fatal("incorrect boundary")
+	}
+}

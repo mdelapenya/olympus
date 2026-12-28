@@ -93,7 +93,7 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 		info, err := os.Lstat(dir)
 		var p Policy
 		var cfg mentionConfig
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || readPrivate(filepath.Join(dir, "policy.json"), &p) != nil || !p.valid() || p.Handle != handle || !p.GuestAPI || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !stamp.MatchString(cfg.Since) || cfg.Since < fmt.Sprint(p.Since.Unix())+".000000" {
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || readPrivate(filepath.Join(dir, "policy.json"), &p) != nil || !p.valid() || p.Handle != handle || !p.GuestAPI || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !enrolled(cfg.Since, p.Since) {
 			return nil, invalid
 		}
 		id := key(p.Workspace, p.Bot)
@@ -107,7 +107,9 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 			g = &channelGroup{since: cfg.Since}
 			groups[k] = g
 		}
-		g.since = min(g.since, cfg.Since)
+		if slackTime(cfg.Since).Before(slackTime(g.since)) {
+			g.since = cfg.Since
+		}
 		g.members = append(g.members, &subscription{policy: p, dir: dir, config: cfg, wake: make(chan struct{}, 1)})
 	}
 	for k, g := range groups {
@@ -152,7 +154,7 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 	err := e.scanMentions(ctx, s, g.since, func(m message, via string) {
 		for _, f := range g.members {
 			bot := f.policy.Bot
-			if m.Ts <= f.config.Since || accepted[bot][m.Ts] != nil || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
+			if !slackTime(m.Ts).After(slackTime(f.config.Since)) || accepted[bot][m.Ts] != nil || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
 				continue
 			}
 			refs := st.Pending[bot]
