@@ -180,17 +180,69 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 		}
 		retryAfter = decision.RetryAfter
 	}
+	graph := beads{filepath.Join(dir, "tasks"), a.Handle}
+	job := Job{Execution: a.id(), Bead: "review-" + a.id(), Generation: 1, Pull: Pull{Head: a.Head}}
 	call := func(action string) (DispatchState, error) {
 		work, cancel := context.WithTimeout(ctx, 6*time.Minute)
 		defer cancel()
 		cmd := process(work, filepath.Join(dir, "connect-author"), a.Guest)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
-		raw, _ := json.Marshal(dispatchCall{a, state, action, retryAfter})
-		cmd.Stdin = strings.NewReader(string(raw))
 		var reply DispatchState
-		var output capped
-		cmd.Stdout = &output
-		if cmd.Run() != nil || json.Unmarshal(output.Bytes(), &reply) != nil || reply.ID != state.ID {
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			return reply, err
+		}
+		defer stdin.Close()
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return reply, err
+		}
+		if err = cmd.Start(); err != nil {
+			return reply, err
+		}
+		defer func() {
+			if cmd.ProcessState == nil {
+				cancel()
+				cmd.Wait()
+			}
+		}()
+		wire := action
+		if action == "claimed" {
+			wire = "claimed-v2"
+		}
+		enc := json.NewEncoder(stdin)
+		if err = enc.Encode(dispatchCall{a, state, wire, retryAfter}); err != nil {
+			return reply, err
+		}
+		if action != "claimed" {
+			stdin.Close()
+		}
+		dec := json.NewDecoder(io.LimitReader(stdout, 512<<10))
+		if err = dec.Decode(&reply); err != nil {
+			return reply, failed
+		}
+		if action == "claimed" && reply.Phase == "release-check" && reply.ID == state.ID && reply.Digest == a.Digest {
+			if err = a.ready(work); err != nil {
+				return reply, err
+			}
+			if err = graph.verify(work, job); err != nil {
+				return reply, err
+			}
+			for _, file := range []string{"paused", "pause-author", "drain"} {
+				if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
+					return reply, changed
+				}
+			}
+			if err = enc.Encode(key(state.ID, a.Digest, "release")); err != nil {
+				return reply, err
+			}
+			stdin.Close()
+			reply = DispatchState{}
+			if err = dec.Decode(&reply); err != nil {
+				return reply, failed
+			}
+		}
+		if cmd.Wait() != nil || reply.ID != state.ID {
 			return reply, fmt.Errorf("%s: check authenticated bridge and guest diagnostics", action)
 		}
 		return reply, nil
@@ -205,8 +257,6 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 	if a.Digest == "" {
 		return invalid
 	}
-	graph := beads{filepath.Join(dir, "tasks"), a.Handle}
-	job := Job{Execution: a.id(), Bead: "review-" + a.id(), Generation: 1, Pull: Pull{Head: a.Head}}
 	for state.Phase != "requested" {
 		for _, file := range []string{"paused", "pause-author", "drain"} {
 			if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {

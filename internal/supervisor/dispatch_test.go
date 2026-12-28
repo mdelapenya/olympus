@@ -286,3 +286,49 @@ func TestReuseProposalKeepsAcceptanceAndReviewer(t *testing.T) {
 		t.Fatal("modified proposal accepted")
 	}
 }
+
+func TestDirectedReleaseRechecks(t *testing.T) {
+	a := assignmentFixture()
+	text := "<@U2> https://github.com/sample/service/issues/42"
+	a.Digest = key(text, "title", "body", a.Head)
+	for _, change := range []string{"issue", "base", "ping", "lease", "none"} {
+		w := assignedWorker{dispatchCall: dispatchCall{Grant: a}, dir: t.TempDir()}
+		w.confirm = func() error {
+			if change == "lease" {
+				return ownership
+			}
+			return nil
+		}
+		w.api = service{a.policy(), "gh", "bot", "bot", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/graphql":
+				return response(`{"data":{"viewer":{"login":"builder[bot]"}}}`), nil
+			case "/api/auth.test":
+				return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
+			case "/api/conversations.replies":
+				m := text
+				if change == "ping" {
+					m += " edited"
+				}
+				return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"100.1","user":"U1","text":%q}]}`, m)), nil
+			case "/repos/sample/service/issues/42":
+				state := "open"
+				if change == "issue" {
+					state = "closed"
+				}
+				return response(fmt.Sprintf(`{"number":42,"state":%q,"title":"title","body":"body","user":{"login":"operator","id":123}}`, state)), nil
+			default:
+				ref := head
+				if change == "base" {
+					ref = base
+				}
+				return response(fmt.Sprintf(`{"object":{"sha":%q}}`, ref)), nil
+			}
+		})}}
+		err := w.authorizeRelease(t.Context(), "released")
+		_, stat := os.Stat(filepath.Join(w.dir, "released"))
+		if (err == nil) != (change == "none") || (stat == nil) != (change == "none") {
+			t.Fatal(change, err, stat)
+		}
+	}
+}

@@ -23,10 +23,11 @@ import (
 
 type assignedWorker struct {
 	dispatchCall
-	api    service
-	dir    string
-	source issue
-	lock   *os.File
+	api     service
+	dir     string
+	source  issue
+	lock    *os.File
+	confirm func() error
 }
 
 func (a Assignment) matchesRequest(m message) bool {
@@ -276,13 +277,16 @@ func (w *assignedWorker) produce(ctx context.Context) error {
 			cmd.Wait()
 		}
 	}()
+	if digest, err := w.inspect(run); err != nil || digest != a.Digest {
+		return changed
+	}
 	w.State.Acceptance, err = w.notice(run, "accept", a.Thread, fmt.Sprintf("Accepted %s as author at %s. Execution %s. I will choose the reviewer.", w.api.issueURL(a.Issue), a.Head, w.State.ID))
 	if err != nil {
 		return err
 	}
 	// An accepted but unreleased worker may reconnect. The intent must
 	// precede the first byte of model input, not process creation.
-	if err = w.once(release); err != nil {
+	if err = w.authorizeRelease(run, release); err != nil {
 		return err
 	}
 	if _, err = io.WriteString(pipe, prompt); err != nil {
@@ -426,8 +430,25 @@ func (w *assignedWorker) advance(ctx context.Context) error {
 // socket listener and only the broker can access the publication credentials.
 func AssignmentGuest(ctx context.Context, in io.Reader, out io.Writer) error {
 	var w assignedWorker
-	if json.NewDecoder(io.LimitReader(in, 128<<10)).Decode(&w.dispatchCall) != nil || !w.Grant.valid() || w.State.ID != w.Grant.id() {
+	dec := json.NewDecoder(io.LimitReader(in, 128<<10))
+	if dec.Decode(&w.dispatchCall) != nil || !w.Grant.valid() || w.State.ID != w.Grant.id() {
 		return invalid
+	}
+	if w.Action == "claimed" {
+		return invalid
+	}
+	if w.Action == "claimed-v2" {
+		w.Action = "claimed"
+		w.confirm = func() error {
+			if err := json.NewEncoder(out).Encode(DispatchState{ID: w.State.ID, Phase: "release-check", Digest: w.Grant.Digest}); err != nil {
+				return err
+			}
+			var ack string
+			if dec.Decode(&ack) != nil || ack != key(w.State.ID, w.Grant.Digest, "release") {
+				return ownership
+			}
+			return nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 350*time.Second)
 	defer cancel()
@@ -533,4 +554,18 @@ func (w *assignedWorker) reuseProposal(ctx context.Context) error {
 	}
 	w.State.Acceptance = scan.timestamp
 	return w.stage(ctx, answer)
+}
+
+func (w *assignedWorker) authorizeRelease(ctx context.Context, marker string) error {
+	digest, err := w.inspect(ctx)
+	if err != nil || digest != w.Grant.Digest {
+		return changed
+	}
+	if w.confirm == nil || w.confirm() != nil {
+		return ownership
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return w.once(marker)
 }

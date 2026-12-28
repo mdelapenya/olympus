@@ -468,7 +468,9 @@ messages with a matching handle prefix are still accepted.
 2. Install a private executable `connect-author` in that directory. It takes
    the guest name as its only argument. Check the immutable sandbox ID and
    running state again in the bridge. Use a pinned, noninteractive transport
-   without a TTY to run `olympus-agent assignment-worker`. Forward stdin
+   without a TTY to run `olympus-agent assignment-worker`. Upgrade both ends
+   together. The claimed-v2 exchange needs live bidirectional pipes for
+   final source, ownership and pause checks. Forward stdin
    and stdout unchanged. Keep stderr private. Never boot a stopped guest.
 3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, read
    access to the base and issue, permission to write issue comments and
