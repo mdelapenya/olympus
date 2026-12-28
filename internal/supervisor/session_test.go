@@ -109,10 +109,11 @@ func TestDetachedSession(t *testing.T) {
 		}
 		return
 	}
-	t.Run("author", func(t *testing.T) { checkDetached(t, false) })
-	t.Run("reviewer", func(t *testing.T) { checkDetached(t, true) })
+	t.Run("author", func(t *testing.T) { checkDetached(t, "author") })
+	t.Run("reviewer", func(t *testing.T) { checkDetached(t, "reviewer") })
+	t.Run("thread", func(t *testing.T) { checkDetached(t, "thread") })
 }
-func checkDetached(t *testing.T, review bool) {
+func checkDetached(t *testing.T, role string) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -126,12 +127,20 @@ func checkDetached(t *testing.T, review bool) {
 	}
 	write("policy.json", p)
 	ticket := sessionTicket{Event: "ping", Thread: "102.1"}
-	if review {
+	if role != "author" {
 		c := reviewEnrollment{Member: p.Handle, Repo: p.Repo, Root: "/review", TeamDir: "/team", Since: "9.0"}
+		if role == "thread" {
+			c.EventsSince = "10.0"
+			write("mentions.json", mentionConfig{Since: "10.0"})
+			ticket.EventActor = p.Sender
+			ticket.Event = "105.2"
+			g = c.eventGrant(p, ticket.Thread)
+		} else {
+			g = c.grant(p, 42, head, p.Sender, "102.1")
+			ticket.Review = &g
+			ticket.Event = head
+		}
 		write("review-sessions.json", c)
-		g = c.grant(p, 42, head, p.Sender, "102.1")
-		ticket.Review = &g
-		ticket.Event = head
 	} else {
 		write("session.json", g)
 	}

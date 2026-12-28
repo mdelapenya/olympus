@@ -82,14 +82,3 @@ func (e *engine) routeLoop(ctx context.Context, s service, m *Mention, msg messa
 	m.Phase, m.Verdict = "complete", "REVIEW"
 	return true, e.save()
 }
-
-func currentDecision(rows []feedback, reviewer, head string) string {
-	var id int64
-	var decision string
-	for _, r := range rows {
-		if r.User.Login == reviewer && r.Commit == head && (r.State == "APPROVED" || r.State == "CHANGES_REQUESTED") && r.ID >= id {
-			id, decision = r.ID, r.State
-		}
-	}
-	return decision
-}

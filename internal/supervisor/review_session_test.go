@@ -12,7 +12,7 @@ import (
 )
 
 func TestDirectedReviewEnrollment(t *testing.T) {
-	for _, test := range []string{"older PR", "prior ping", "edited", "wrong sender", "stale pin", "reassigned", "reviewed", "duplicate", "closed"} {
+	for _, test := range []string{"older PR", "prior ping", "edited", "wrong sender", "stale pin", "reassigned", "duplicate", "closed"} {
 		t.Run(test, func(t *testing.T) {
 			p, _ := sessionFixture()
 			p.NewPRsOnly = true
@@ -59,11 +59,6 @@ func TestDirectedReviewEnrollment(t *testing.T) {
 					return response(pr), nil
 				case "/api/conversations.replies":
 					return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"11.2","user":"U1","text":%q}]}`, text)), nil
-				case "/repos/sample/service/pulls/1/reviews":
-					if test != "reviewed" {
-						t.Fatal("unexpected release")
-					}
-					return response(fmt.Sprintf(`[{"user":{"login":"reader"},"commit_id":%q,"state":"APPROVED"}]`, head)), nil
 				}
 				t.Fatal(req.URL.Path)
 				return nil, nil
@@ -99,7 +94,7 @@ func TestDirectedReviewEnrollment(t *testing.T) {
 			if err = e.cycle(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if (test == "reviewed" || test == "duplicate") != (j.ReviewSessions[1].Status.State == "complete") {
+			if (test == "duplicate") != (j.ReviewSessions[1].Status.State == "complete") {
 				t.Fatal(j.ReviewSessions)
 			}
 		})

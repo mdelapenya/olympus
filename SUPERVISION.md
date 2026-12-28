@@ -203,8 +203,7 @@ Each pass can release one new chat worker. This is separate from the PR
 run allowance. Only a verified single mention is eligible. The host claims a
 task before releasing the model and checks the message again before replying.
 The worker sees the root and up to eleven messages ending at the request.
-A question closes on reply. Handoffs and requests missing review evidence
-leave an owned Beads task for follow-up. The chat turn grants no code changes,
+Every chat task closes on reply. An unmatched handoff retains a routing reason. The chat turn grants no code changes,
 merge, or deployment. Use status to inspect Listener, Mentions and Attempts.
 ### Read-only engineering investigations
 
@@ -241,9 +240,8 @@ in its first four lines with `Operator: @lead-app`, assign this reviewer and
 belong to an enrolled author. Conversation permission alone grants no review.
 
 Send `@reader resume review #42` in the team channel. The supervisor verifies
-Slack and GitHub before dispatch. An existing changes request triggers
-author follow-up once, without a second verdict. A new revision gets an
-independent review. To recover one acknowledged operator ping, set
+Slack and GitHub before dispatch. The agent checks prior work and decides how to respond under team rules.
+A new revision delivers another event. To recover one acknowledged operator ping, set
 RecoverMention to its exact Slack timestamp after the enrollment cutoff.
 Ordinary handoffs and other repositories are unaffected.
 
@@ -761,6 +759,37 @@ only recover the same released execution. Inspect `Implementations` in
 supervisor status and the private `implementations/<execution>.json` file
 for the tree and patch. This mode stops before publication. Keep the grant
 until the job completes, then remove it. Never delete a journal to retry.
+
+## Native thread delivery
+
+Olympus owns identity checks, event delivery, the member lock and recovery.
+The engineer owns the assignment. The engineer reads the original Slack
+thread, repository instructions and the team’s NORMS.md and LOOPS.md to
+decide which loop applies and what action is due. Workflow changes belong
+in those files. Native dispatch does not select a response from a verdict.
+
+To enable ordinary addressed messages, set `EventsSince` to a fresh Slack
+timestamp in an engineer’s private review-sessions.json. Existing author
+grants and targeted review requests retain their checks. Other direct
+mentions from the chief, enrolled peers or the enrolled operator start
+a native thread session. Extra conversation senders do not get this access.
+An exact `RecoverEvent` timestamp can deliver one previously answered
+mention inside the policy and mentions cutoffs. Remove it after delivery.
+
+The worker starts with a private Git workspace and the enrolled origin.
+It receives identifiers, never Slack prose in the process arguments.
+Each thread retains its workspace and native session ID. An event stays
+queued until its turn is recorded. Later replies resume that session.
+Pause either engineering role to stop new thread work. Inspect ThreadSessions
+and Mentions with the supervisor status command. Sandbox credentials and
+network policy must enforce the team’s actual permissions.
+
+An agent can end with `OLYMPUS WAITING #42` to subscribe to current-head
+reviews of its own open PR in the primary repository. The supervisor
+checks the author, reviewer, revision, request and last delivered ID.
+The review wakes the agent without prescribing its response. A plain
+`OLYMPUS WAITING` subscribes to further addressed thread events. An
+unrecognized final line or failed process is never treated as success.
 
 ## Native engineer sessions
 

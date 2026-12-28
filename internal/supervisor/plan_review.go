@@ -365,6 +365,12 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	if e.Policy.GuestAPI {
+		if ctx.Err() == nil {
+			err = errors.Join(err, e.dispatchEvents(ctx, s, dir))
+			if errors.Is(err, invalid) {
+				return err
+			}
+		}
 		if e.session != nil {
 			err = errors.Join(err, e.dispatchSession(ctx, s, dir))
 		} else {

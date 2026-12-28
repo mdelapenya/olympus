@@ -92,6 +92,16 @@ func (j *Journal) report(path string, paused bool) error {
 		}
 	}
 	addSessions(j.Policy.Repo, j.ReviewSessions)
+	for _, st := range j.ThreadSessions {
+		phase := st.State
+		if phase == "" {
+			phase = "starting"
+		}
+		if phase == "interrupted" || phase == "launch-failed" {
+			phase = "blocked"
+		}
+		r.Work = append(r.Work, Summary{Owner: j.Policy.Handle, Repo: j.Policy.Repo, Phase: phase, Attempts: st.Turns})
+	}
 	for n, job := range j.Implementations {
 		if n == sessionIssue {
 			continue
@@ -170,7 +180,7 @@ func ReadReport(path string) *Report {
 			return nil
 		}
 		switch item.Phase {
-		case "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
+		case "event", "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
 		default:
 			return nil
 		}

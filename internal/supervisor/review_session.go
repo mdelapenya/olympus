@@ -20,6 +20,7 @@ import (
 type reviewEnrollment struct {
 	Operator                           Candidate
 	RecoverMention                     string
+	EventsSince, RecoverEvent          string
 	Member, Repo, Root, TeamDir, Since string
 	Repositories                       map[string]string
 	Replace                            map[int]string
@@ -48,6 +49,9 @@ func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
 		return nil, badHandoff
 	}
 	if c.RecoverMention != "" && (c.Operator.Bot == "" || !stamp.MatchString(c.RecoverMention) || !slackTime(c.RecoverMention).After(slackTime(c.Since))) {
+		return nil, badHandoff
+	}
+	if c.EventsSince != "" && !enrolled(c.EventsSince, p.Since) || c.RecoverEvent != "" && (c.EventsSince == "" || !enrolled(c.RecoverEvent, p.Since)) {
 		return nil, badHandoff
 	}
 	c.dir = dir
@@ -175,6 +179,12 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	return problems
 }
 func (j *Journal) refreshReviews(dir string) {
+	for thread, st := range j.ThreadSessions {
+		var live SessionStatus
+		if name.MatchString(st.Assignment) && readPrivate(filepath.Join(dir, "sessions", st.Assignment+".json"), &live) == nil && live.Assignment == st.Assignment {
+			j.ThreadSessions[thread] = live
+		}
+	}
 	for _, st := range j.Repositories {
 		if st != nil {
 			child := Journal{ReviewSessions: st.ReviewSessions}
@@ -240,17 +250,6 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 			return interrupted
 		}
 	}
-	rows, err := pages[feedback](ctx, s, fmt.Sprintf("%s/%d/reviews", s.pulls(), p.Number))
-	if err != nil {
-		return err
-	}
-	decision := currentDecision(rows, s.Reviewer, p.Head)
-	follow := m.Operator != "" && decision == "CHANGES_REQUESTED"
-	if decision != "" && !follow {
-		record.Status.State = "complete"
-		e.ReviewSessions[p.Number] = record
-		return nil
-	}
 	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
 		if err = e.transferReview(ctx, s.Policy, r, j); err != nil {
 			return err
@@ -261,7 +260,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err = e.save(); err != nil {
 		return err
 	}
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator, FollowUp: follow}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator}
 	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
 		return invalid
 	}
@@ -275,6 +274,9 @@ func interruptedReview(j *Job, r Receipt) bool {
 }
 
 func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
+	if t.EventActor != "" {
+		return eventGrant(dir, p, t)
+	}
 	if t.Review == nil {
 		return sessionConfig(dir, p)
 	}
@@ -291,10 +293,13 @@ func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 			return nil, badHandoff
 		}
 	}
+	if t.Operator == "" && t.Author != "" && p.senderFor(t.Author) != g.Sender {
+		return nil, badHandoff
+	}
 	if err != nil || c == nil || g.PR <= 0 || t.Event != g.Head || !sha.MatchString(g.Head) || !slackTime(g.Request).After(slackTime(c.Since)) || *g != c.grant(p, g.PR, g.Head, g.Sender, g.Request) {
 		return nil, badHandoff
 	}
-	if t.Operator != "" && (c.Operator != (Candidate{Login: t.Operator, Bot: g.Sender}) || p.senderFor(t.Author) == "") || t.FollowUp && t.Operator == "" {
+	if t.Operator != "" && (c.Operator != (Candidate{Login: t.Operator, Bot: g.Sender}) || p.senderFor(t.Author) == "") {
 		return nil, badHandoff
 	}
 	return g, nil

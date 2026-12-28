@@ -156,7 +156,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "retired" && (j.Phase != "complete" || e.native.replay(j)) {
+		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "retired" && j.Phase != "event" && (j.Phase != "complete" || e.native.replay(j) || e.native.recoverEvent(s.Policy, j)) {
 			pending = append(pending, ts)
 		}
 	}
@@ -314,6 +314,11 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		}
 		j.Phase = "complete"
 		j.Verdict = "REVIEW"
+		return e.save()
+	}
+	if (j.Phase == "waiting" || e.native.recoverEvent(s.Policy, j) && e.Writes[replyID] == "sent") && e.native.accepts(s.Policy, j.Actor, j.Request) {
+		j.Phase = "event"
+		j.Routing = ""
 		return e.save()
 	}
 	if ctx.Value(routingOnly{}) == true {

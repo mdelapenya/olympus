@@ -1,0 +1,100 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/mdelapenya/olympus/internal/privatejson"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNativeThreadEvents(t *testing.T) {
+	p, _ := sessionFixture()
+	cfg := mentionConfig{Since: "5.0", Senders: []string{"U9"}}
+	c := reviewEnrollment{Member: p.Handle, Repo: p.Repo, Root: "/review", TeamDir: "/team", Since: "9.0", EventsSince: "100.0", RecoverEvent: "90.7"}
+	if c.accepts(p, "U9", "101.0") || c.accepts(p, p.Bot, "101.0") || c.accepts(p, p.Sender, "100.0") || !c.accepts(p, p.Sender, "90.7") || !c.accepts(p, p.Chief, "102.0") {
+		t.Fatal("roster or time boundary")
+	}
+	root := message{User: p.Chief, Ts: "87.1", Text: "context"}
+	ping := message{User: p.Sender, Ts: "90.7", Thread: root.Ts, Text: "<@U2> the remaining work is in the thread"}
+	reply := message{User: p.Sender, Ts: "105.1", Thread: root.Ts, Text: "<@U2> any news?"}
+	svc := service{Policy: p, reader: "guest", bot: "guest", github: "guest", client: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		var messages []message
+		switch req.URL.Path {
+		case "/api/conversations.history":
+			messages = []message{root}
+		case "/api/conversations.replies":
+			messages = []message{root, ping, reply}
+		default:
+			t.Fatal(req.URL.Path)
+		}
+		b, _ := json.Marshal(map[string]any{"ok": true, "messages": messages})
+		return response(string(b)), nil
+	})}}
+	f := setup()
+	e := f.restart()
+	e.Policy = p
+	e.native = &c
+	id := key("mention", p.Workspace, p.Channel, p.Bot, ping.Ts)
+	m := &Mention{Job: Job{Request: ping.Ts, Thread: root.Ts, Execution: id, Phase: "complete", Verdict: "ANSWER"}, Digest: key(ping.User, ping.Text), Actor: ping.User}
+	e.Mentions = map[string]*Mention{ping.Ts: m}
+	e.Writes[key(id, "reply")] = "sent"
+	var box inbox
+	if err := json.Unmarshal([]byte(`{"Refs":[{"Channel":"C1","Ts":"105.1","User":"U1","Thread":"87.1"}]}`), &box); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.receive(t.Context(), svc, cfg, box); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(e.Mentions) != 2 || m.Phase != "event" || e.Mentions[reply.Ts].Phase != "event" || len(f.events) > 0 || strings.Contains(string(f.disk), "remaining work") {
+		t.Fatal(e.Mentions, f.events)
+	}
+	dir := t.TempDir()
+	write := func(name string, v any) {
+		t.Helper()
+		if err := privatejson.Write(filepath.Join(dir, name), v, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mentions.json", cfg)
+	write("review-sessions.json", c)
+	ticket := sessionTicket{EventActor: ping.User, Event: ping.Ts, Thread: root.Ts}
+	g, err := eventGrant(dir, p, ticket)
+	if err != nil || g.id(p) == c.eventGrant(p, "88.1").id(p) {
+		t.Fatal(err)
+	}
+	st := SessionStatus{Session: nativeID, Assignment: g.id(p), State: "waiting", Event: reply.Ts}
+	write("sessions/"+st.Assignment+".json", st)
+	if !ticket.due(st, *g, "") {
+		t.Fatal("delayed reply lost")
+	}
+	ping.Text += " edited"
+	if err = e.dispatchEvents(t.Context(), svc, dir); err != nil || m.Phase != "retired" || e.Mentions[reply.Ts].Phase != "dispatched" {
+		t.Fatal(err, m, e.Mentions[reply.Ts])
+	}
+	c.EventsSince = ""
+	c.RecoverEvent = ""
+	write("review-sessions.json", c)
+	if _, err = eventGrant(dir, p, ticket); err == nil {
+		t.Fatal("revoked")
+	}
+}
+func TestNativeMarkers(t *testing.T) {
+	for _, test := range []struct {
+		line, state string
+		pr          int
+	}{{"**OLYMPUS WAITING**", "waiting", 0}, {"OLYMPUS WAITING #42", "waiting", 42}, {"OLYMPUS WAITING #0", "", 0}, {"said OLYMPUS COMPLETE", "", 0}, {"__OLYMPUS COMPLETE__", "complete", 0}} {
+		st := SessionStatus{Session: nativeID, Updated: time.Now()}
+		stream := fmt.Sprintf(`{"type":"item.completed","item":{"type":"agent_message","text":%q}}`, test.line)
+		var summary string
+		got, err := sessionEvents(strings.NewReader(stream), "codex", &st, func() error { return nil }, &summary)
+		if got != test.state || st.PR != test.pr || (err == nil) != (test.state != "") {
+			t.Fatal(test, got, err)
+		}
+	}
+}

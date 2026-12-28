@@ -33,3 +33,13 @@ For another enrolled repository use the full PR link. For example, run
 `olympus-agent ping reader review https://github.com/example/tools/pull/42`.
 Append the full SHA to pin a revision. A number alone always uses the
 reviewer's primary repository.
+
+## Event delivery
+
+When Olympus wakes you, read the exact addressed event and the thread.
+Use the team's current NORMS.md and LOOPS.md to choose and run the applicable
+workflow. Check live assignment, prior actions and evidence before acting.
+Use your existing permissions. A notification grants no new authority.
+Report the outcome with a final line of `OLYMPUS COMPLETE`, `OLYMPUS BLOCKED`
+or `OLYMPUS WAITING`. In a native thread, use `OLYMPUS WAITING #42` to
+resume on new reviews for your own PR #42.

@@ -84,21 +84,3 @@ func TestOperatorLoop(t *testing.T) {
 		})
 	}
 }
-func TestFollowUpDecision(t *testing.T) {
-	rows := make([]feedback, 3)
-	for i := range rows {
-		rows[i].User.Login = "reader"
-		rows[i].ID = int64(i + 1)
-		rows[i].Commit = head
-		rows[i].State = "APPROVED"
-	}
-	rows[1].State = "CHANGES_REQUESTED"
-	rows[2].Commit = base
-	if currentDecision(rows, "reader", head) != "CHANGES_REQUESTED" || currentDecision(rows, "someone", head) != "" {
-		t.Fatal(rows)
-	}
-	rows[2].Commit = head
-	if currentDecision(rows, "reader", head) != "APPROVED" {
-		t.Fatal(rows)
-	}
-}

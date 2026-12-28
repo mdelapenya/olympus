@@ -145,6 +145,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			session = &st
 		}
 		return json.NewEncoder(out).Encode(struct {
+			ThreadSessions               map[string]SessionStatus
 			ReviewSessions               map[int]ReviewSession
 			Session                      *SessionStatus
 			Running, Paused, Draining    bool
@@ -164,7 +165,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Requests                     []RequestStatus
 			PendingThreads               int
 			MoreHistory                  bool
-		}{state.ReviewSessions, session, held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{state.ThreadSessions, state.ReviewSessions, session, held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if _, err := reviewConfig(dir, cfg); err != nil {

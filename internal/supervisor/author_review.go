@@ -60,6 +60,9 @@ func (s service) latestReview(pr remotePR, rows []feedback) int64 {
 }
 
 func (t sessionTicket) due(st SessionStatus, g SessionGrant, boot string) bool {
+	if t.EventActor != "" && g.Role == "engineer" && st.Session != "" && (st.State == "waiting" || st.State == "complete" || st.State == "blocked") {
+		return t.Event != st.Event || st.State == "waiting" && st.PR > 0 && t.Feedback > st.Feedback
+	}
 	if (st.State == "complete" || st.State == "waiting") && st.Session != "" && g.Role == "author" && g.Scope == "team" && t.AuthorPR > 0 && t.Feedback > st.Feedback && g.Resume >= st.Resume {
 		return true
 	}
