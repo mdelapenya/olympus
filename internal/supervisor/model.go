@@ -110,6 +110,7 @@ type Job struct {
 	Pull
 	Thread, Request, Bead, Execution, Phase, Link, Verdict string
 	Started, Deadline, Escalate, Ended                     time.Time
+	Revoked                                                bool      `json:",omitempty"`
 	RetiredAt                                              time.Time `json:",omitzero"`
 	Preparations                                           int       `json:",omitempty"`
 	PreparationFailure                                     string    `json:",omitempty"`

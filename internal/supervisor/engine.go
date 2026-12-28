@@ -142,6 +142,14 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		cfg.Sender = sender
 		cfg.Author = p.Author
 	}
+	// Preserve revocation while reconciling an already submitted write.
+	if j != nil && !active && (j.Phase == "publishing" || j.Phase == "verified" || j.Phase == "superseded") && !j.Revoked {
+		j.Revoked = true
+		j.RetiredAt = now
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
 	if j != nil && j.Phase == "publishing" {
 		r, ok := s.Reviews[j.Execution]
 		if !ok || r.Head != j.Head || r.Link == "" {
@@ -160,11 +168,18 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return err
 		}
 		j.Phase = "complete"
+		if j.Revoked {
+			j.Phase = "retired"
+		}
 		return e.save()
 	}
 	if j != nil && j.Phase == "superseded" {
 		if err := e.store.close(ctx, *j, "head changed after worker exit"); err != nil {
 			return err
+		}
+		if j.Revoked {
+			j.Phase = "retired"
+			return e.save()
 		}
 		j.Phase = "covered"
 		if err := e.save(); err != nil {
@@ -394,6 +409,10 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	latest, err := check()
 	if err != nil {
 		if errors.Is(err, changed) && latest.Pulls[p.Number] != p {
+			if observed, ok := latest.Pulls[p.Number]; ok && (!observed.Open || !observed.Assigned || observed.Author != p.Author) {
+				j.Revoked = true
+				j.RetiredAt = e.now().UTC()
+			}
 			j.Phase = "superseded"
 			j.Ended = e.now().UTC()
 			if saveErr := e.save(); saveErr != nil {

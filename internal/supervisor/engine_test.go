@@ -89,6 +89,11 @@ func (f *fixture) run(_ context.Context, _ Policy, j Job, accept func() error) (
 	if f.failure == "worker" {
 		return result{}, interrupted
 	}
+	if f.failure == "revoke" {
+		p := f.Pulls[1]
+		p.Assigned = false
+		f.Pulls[1] = p
+	}
 	if f.failure == "move" {
 		p := f.Pulls[1]
 		p.Head = strings.Repeat("c", 40)
@@ -627,6 +632,32 @@ echo '{"Verdict":"REQUEST_CHANGES","Body":"Verified the end of the patch"}'`,
 		c := capped{limit: limit}
 		if _, err := c.Write(make([]byte, max(limit, 512<<10)+1)); err == nil || c.Len() != 0 {
 			t.Fatal("oversized input accepted")
+		}
+	}
+}
+
+func TestRevokeAcrossReviewCompletion(t *testing.T) {
+	for _, stage := range []string{"revoke", "publish"} {
+		f := setup()
+		f.failure = stage
+		if f.restart().cycle(t.Context()) == nil {
+			t.Fatal("expected interruption")
+		}
+		f.failure = ""
+		if stage == "publish" {
+			p := f.Pulls[1]
+			p.Assigned = false
+			f.Pulls[1] = p
+			f.tick(t)
+		}
+		p := f.Pulls[1]
+		p.Assigned = true
+		p.Head = base
+		f.Pulls[1] = p
+		f.tick(t)
+		e := f.tick(t)
+		if e.Jobs[1].Phase != "retired" || e.Runs != 1 {
+			t.Fatal(stage, e.Jobs[1])
 		}
 	}
 }
