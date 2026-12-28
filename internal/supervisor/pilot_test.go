@@ -127,6 +127,27 @@ fi
 			if json.Unmarshal(f.disk, &journal) != nil || strings.Contains(string(f.disk), "private-fixture") || strings.Contains(string(f.disk), "Fix answer") {
 				t.Fatal("journal")
 			}
+			for i, tc := range []struct{ script, reason string }{{"echo 'private-fixture not logged in' >&2; exit 1", "not logged in"}, {"echo private-fixture", "invalid reply"}} {
+				write(filepath.Join(dir, runtime), "#!/bin/sh\ncat >/dev/null\n"+tc.script+"\n")
+				job := Job{Pull: p, Execution: fmt.Sprintf("failure%d", i)}
+				cfg := policy()
+				cfg.Runtime = runtime
+				b := bridge{filepath.Join(dir, "connect")}
+				released := false
+				if _, err := b.run(t.Context(), cfg, job, func() error { released = true; return nil }); err == nil || !released {
+					t.Fatal(err, released)
+				}
+				req := request{Repo: cfg.Repo, Head: p.Head, Base: p.Base, Runtime: runtime, Execution: job.Execution, Seconds: cfg.TimeoutSeconds}
+				data, err := os.ReadFile(filepath.Join(dir, ".local", "state", "olympus", "executions", key(req)+".json.failure"))
+				var reason string
+				if err != nil || json.Unmarshal(data, &reason) != nil || reason != tc.reason {
+					t.Fatal(err, reason)
+				}
+				job.Phase = "running"
+				if _, err := b.run(t.Context(), cfg, job, func() error { t.Fatal("second release"); return nil }); err == nil {
+					t.Fatal("failure used as verdict")
+				}
+			}
 			t.Logf("runtime=%s reviews=%d merged=%s cleanup=verified", runtime, len(f.Reviews), p.Head)
 		})
 	}

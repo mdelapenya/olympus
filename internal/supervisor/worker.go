@@ -294,7 +294,7 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 	}
 	cmd.Stdin = io.MultiReader(strings.NewReader(prompt), bytes.NewReader(patch.Bytes()))
 	var answer, diagnostic capped
-	if req.Mention != "" {
+	if !author {
 		cmd.Stderr = &diagnostic
 	}
 	cmd.Stdout = &answer
@@ -308,13 +308,16 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 	cmd.ExtraFiles = []*os.File{lock}
 	keep = author
 	if cmd.Run() != nil {
-		if req.Mention != "" {
+		if !author {
 			reason := "runtime exit"
 			for _, hint := range []string{"401", "403", "429", "limit reached", "invalid schema", "connection refused", "not logged in", "timed out", "stream disconnected", "unexpected status", "invalid argument", "unsupported", "sandbox error"} {
 				if strings.Contains(strings.ToLower(string(diagnostic.Bytes())), hint) {
 					reason = hint
 					break
 				}
+			}
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				reason = "timed out"
 			}
 			_ = privatejson.WriteDurable(checkpoint+".failure", reason, 0600)
 		}
@@ -340,17 +343,13 @@ func guest(ctx context.Context, in io.Reader, out io.Writer, author bool) error 
 		raw = raw[8 : len(raw)-4]
 	}
 	if json.Unmarshal(raw, &r) != nil || !r.validWorker(req.Mention, req.Reply) || investigating && (r.Verdict == "REVIEW" || r.Verdict == "ANSWER" && !citedSource(r.Body, lines)) {
-		if req.Mention != "" {
-			_ = privatejson.WriteDurable(checkpoint+".failure", "invalid reply", 0600)
-		}
+		_ = privatejson.WriteDurable(checkpoint+".failure", "invalid reply", 0600)
 		return failed
 	}
 	if privatejson.WriteDurable(checkpoint, r, 0600) != nil {
 		return failed
 	}
-	if req.Mention != "" {
-		_ = os.Remove(checkpoint + ".failure")
-	}
+	_ = os.Remove(checkpoint + ".failure")
 	return json.NewEncoder(out).Encode(r)
 }
 
