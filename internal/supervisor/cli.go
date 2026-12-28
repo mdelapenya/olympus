@@ -215,6 +215,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			return e.mentions(pass, svc, dir)
 		}})
 	}
+	var schedule retrySchedule
 	delay := time.Minute
 	for ctx.Err() == nil && !exists(drain) {
 		if !paused() {
@@ -233,12 +234,11 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			state.Problem = ""
 			if err != nil {
 				state.Problem = err.Error()
-				delay = min(15*time.Minute, delay*2)
-				if state.Mentions != nil {
-					delay = time.Minute
-				}
-			} else {
-				delay = time.Minute
+			}
+			delay = schedule.next(time.Minute, err)
+			// A failed job must not slow delivery for another Slack conversation.
+			if state.Mentions != nil {
+				delay = min(delay, time.Minute)
 			}
 			state.NextScan = time.Now().UTC().Add(delay)
 			if err = e.save(); err != nil {

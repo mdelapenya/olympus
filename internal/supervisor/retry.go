@@ -53,8 +53,7 @@ func (b retryBook) fail(provider, reason, header string, identity bool, operatio
 	h.Reason = reason
 	h.Identity = identity
 	h.Failures = min(8, h.Failures+1)
-	delay := min(15*time.Minute, time.Minute<<(h.Failures-1))
-	h.RetryAt = now.Add(delay + time.Duration(rand.Int64N(int64(delay/4))))
+	h.RetryAt = now.Add(retryDelay(time.Minute, h.Failures))
 	if at := retryAfter(header, now); at.After(h.RetryAt) {
 		h.RetryAt = at.UTC()
 	}
@@ -115,4 +114,25 @@ func (f *subscription) slackCall(ctx context.Context, call func() error) error {
 		}
 	}
 	return err
+}
+
+// Healthy reconciliation keeps a fixed cadence. Failed operations spread
+// probes across the interval, without shortening an external Retry-After.
+func retryDelay(base time.Duration, failures int) time.Duration {
+	if failures <= 0 {
+		return base
+	}
+	delay := min(15*time.Minute, base<<min(8, failures-1))
+	return delay + time.Duration(rand.Int64N(max(1, int64(delay/4))))
+}
+
+type retrySchedule struct{ failures int }
+
+func (s *retrySchedule) next(base time.Duration, err error) time.Duration {
+	if err == nil {
+		s.failures = 0
+	} else {
+		s.failures = min(9, s.failures+1)
+	}
+	return retryDelay(base, s.failures)
 }

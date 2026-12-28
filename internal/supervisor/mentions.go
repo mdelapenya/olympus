@@ -17,6 +17,14 @@ type Mention struct {
 	Job
 	Actor, Digest, Via string
 	Checked            time.Time
+	ReadFailures       int       `json:",omitempty"`
+	RetryAt            time.Time `json:",omitzero"`
+}
+
+// Allow one reconciliation retry before isolating an unreadable thread
+// from channel-wide reminders. Keep its references for eventual delivery.
+func (j *Mention) awaitingDiscovery() bool {
+	return j.Phase == "waiting" && j.ReadFailures < 2
 }
 
 type mentionConfig struct {
@@ -129,7 +137,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if j == nil || ts != j.Request || !stamp.MatchString(ts) || !stamp.MatchString(j.Thread) || j.Execution != key("mention", s.Workspace, s.Channel, s.Bot, ts) {
 			return invalid
 		}
-		if onlyRoute && j.Phase != "waiting" {
+		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
 		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
@@ -153,6 +161,13 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		problem := e.answer(ctx, s, j, cfg.SourceBranch)
 		if errors.Is(problem, invalid) {
 			return problem
+		}
+		if problem != nil && j.Phase == "waiting" && ctx.Err() == nil && retries(ctx).gate("slack") == nil {
+			j.ReadFailures = min(8, j.ReadFailures+1)
+			j.RetryAt = e.now().UTC().Add(retryDelay(time.Minute, j.ReadFailures))
+		} else if problem == nil || j.Phase != "waiting" {
+			j.ReadFailures = 0
+			j.RetryAt = time.Time{}
 		}
 		err = errors.Join(err, problem)
 		if j.Attempts != before {

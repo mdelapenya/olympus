@@ -250,8 +250,10 @@ func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
 	var logMu sync.Mutex
 	run := func(label string, interval time.Duration, fn func() error) {
 		wg.Go(func() {
+			var schedule retrySchedule
 			for ctx.Err() == nil {
-				if err := fn(); err != nil && ctx.Err() == nil {
+				err := fn()
+				if err != nil && ctx.Err() == nil {
 					logMu.Lock()
 					fmt.Fprintln(diag, label, err)
 					logMu.Unlock()
@@ -259,7 +261,7 @@ func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(interval):
+				case <-time.After(min(75*time.Second, schedule.next(interval, err))):
 				}
 			}
 		})
@@ -330,12 +332,12 @@ func (f *subscription) discoveryPending(mentions map[string]*Mention) bool {
 	}
 	// The scanner can prune a reference as soon as the journal owns it.
 	for ts, j := range mentions {
-		if j != nil && j.Phase == "waiting" && slackTime(ts).After(slackTime(f.config.Since)) && f.config.allowed(f.policy, j.Actor) {
+		if j != nil && j.awaitingDiscovery() && slackTime(ts).After(slackTime(f.config.Since)) && f.config.allowed(f.policy, j.Actor) {
 			return true
 		}
 	}
 	for ts := range st.Pending[f.policy.Bot] {
-		if j := mentions[ts]; j == nil || j.Phase == "waiting" {
+		if j := mentions[ts]; j == nil || j.awaitingDiscovery() {
 			return true
 		}
 	}

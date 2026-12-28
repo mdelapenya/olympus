@@ -167,7 +167,20 @@ func TestBusyChannelAndFailedMentionsDoNotStarveFreshWork(t *testing.T) {
 			t.Fatal("unrelated traffic enqueued")
 		}
 	}
-	if worker.calls != 1 || lookups != 7 || len(f.Posts) != 1 {
+	e := f.restart()
+	e.worker = worker
+	_ = e.receive(t.Context(), svc, mentionConfig{Since: "100.0"}, inbox{})
+	if lookups != 7 || !e.Mentions["101.1"].RetryAt.After(f.now) {
+		t.Fatal("retried before deadline", lookups)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	e = f.restart()
+	e.worker = worker
+	_ = e.receive(t.Context(), svc, mentionConfig{Since: "100.0"}, inbox{})
+	if e.Mentions["101.1"].awaitingDiscovery() {
+		t.Fatal("failed item blocked discovery")
+	}
+	if worker.calls != 1 || lookups != 11 || len(f.Posts) != 1 {
 		t.Fatal(worker.calls, lookups, f.events)
 	}
 }

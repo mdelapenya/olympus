@@ -224,7 +224,7 @@ func TestSharedDiscoveryDefersReminders(t *testing.T) {
 			e.Mentions = map[string]*Mention{"12.1": {Job: Job{Phase: "waiting"}, Actor: e.Policy.Sender}}
 		}
 		if pass == 2 {
-			e.Mentions["12.1"].Phase = "complete"
+			e.Mentions["12.1"].ReadFailures = 2
 		}
 		if pass > 0 {
 			st.Replies["11.1"] = ReplyCursor{Latest: "12.1", Count: 1, Seen: 1, Through: "12.1"}

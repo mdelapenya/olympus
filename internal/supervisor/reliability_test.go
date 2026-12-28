@@ -416,3 +416,17 @@ func TestRemovedDuringConfirm(t *testing.T) {
 		}
 	}
 }
+
+func TestRetryScheduleBoundsAndReset(t *testing.T) {
+	var s retrySchedule
+	for i := range 20 {
+		d := s.next(time.Minute, unavailable)
+		want := min(15*time.Minute, time.Minute<<i)
+		if d < want || d >= want+want/4 {
+			t.Fatal(i, d)
+		}
+	}
+	if s.next(time.Minute, nil) != time.Minute || s.next(time.Minute, unavailable) >= 2*time.Minute {
+		t.Fatal("failed to reset")
+	}
+}
