@@ -14,7 +14,9 @@ import (
 
 // Mention retains the reference and digest, never the Slack conversation.
 type Mention struct {
-	Implementation int `json:",omitempty"`
+	Routing        string `json:",omitempty"`
+	Operator       string `json:",omitempty"`
+	Implementation int    `json:",omitempty"`
 	Job
 	Actor, Digest, Via string
 	Checked            time.Time
@@ -138,10 +140,23 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if j == nil || ts != j.Request || !stamp.MatchString(ts) || !stamp.MatchString(j.Thread) || j.Execution != key("mention", s.Workspace, s.Channel, s.Bot, ts) {
 			return invalid
 		}
+		if j.Phase == legacyHumanPhase {
+			if j.Bead != "review-"+j.Execution || e.Writes[key(j.Execution, "reply")] != "sent" {
+				return invalid
+			}
+			if closeErr := e.store.close(ctx, j.Job, "answered in Slack thread "+j.Thread); closeErr != nil {
+				err = errors.Join(err, closeErr)
+				continue
+			}
+			j.finishReply()
+			if err := e.save(); err != nil {
+				return err
+			}
+		}
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
+		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "retired" && (j.Phase != "complete" || e.native.replay(j)) {
 			pending = append(pending, ts)
 		}
 	}
@@ -250,6 +265,14 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		return e.save()
 	}
 	j.Digest = key(input.User, input.Text)
+	if (j.Phase == "waiting" || e.native.replay(j)) && enrolled(input.Ts, s.Since) {
+		if routed, err := e.routeLoop(work, s, j, input); err != nil || routed {
+			return err
+		}
+	}
+	if e.native.replay(j) {
+		return changed
+	}
 	if j.Phase == "waiting" && enrolled(input.Ts, s.Since) {
 		if g := e.session; g != nil && g.Sender == j.Actor {
 			id := g.id(s.Policy)
@@ -387,18 +410,22 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	return e.finishMention(work, j)
 }
 func (e *engine) finishMention(ctx context.Context, j *Mention) error {
-	if j.Verdict != "HANDOFF" && j.Verdict != "REVIEW" {
-		if err := e.store.close(ctx, j.Job, "answered in Slack thread "+j.Thread); err != nil {
-			return err
-		}
+	if err := e.store.close(ctx, j.Job, "answered in Slack thread "+j.Thread); err != nil {
+		return err
 	}
-	j.Phase = "complete"
-	if j.Verdict == "HANDOFF" || j.Verdict == "REVIEW" {
-		j.Phase = "waiting-for-human"
-	}
+	j.finishReply()
 	j.Ended = e.now().UTC()
 	e.record(j.Job, e.Policy.Handle, e.Policy.Runtime, "mention-"+strings.ToLower(j.Verdict), e.now())
 	return e.save()
+}
+
+// A conversational reply owns only its Slack task. Model output never
+// grants work or opens a decision. A later exact grant can use the receipt.
+func (j *Mention) finishReply() {
+	j.Phase = "complete"
+	if j.Verdict == "HANDOFF" || j.Verdict == "REVIEW" {
+		j.Routing = "no matching assignment"
+	}
 }
 
 // ReplyCursor is independent of channel pagination and Socket Mode. Through

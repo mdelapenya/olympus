@@ -43,14 +43,14 @@ func (e *engine) handoff(ctx context.Context, s service, dir string, author brid
 		}
 	}
 	m := e.Mentions[request]
-	if m == nil || m.Phase == "complete" {
+	if m == nil || m.Phase == "complete" && m.Routing == "" {
 		return nil
 	}
 	if m.Actor != grant.Sender || m.Request != request || m.Execution != key("mention", s.Workspace, s.Channel, s.Bot, m.Request) || m.Digest == "" {
 		return badHandoff
 	}
 	direct := grant.Request == "" && m.Implementation == grant.Issue && m.Phase == "queued"
-	if !direct && (grant.Request == "" || m.Phase != "waiting-for-human" || m.Verdict != "HANDOFF" || e.Writes[key(m.Execution, "reply")] != "sent") {
+	if !direct && (grant.Request == "" || m.Phase != "complete" || m.Verdict != "HANDOFF" || e.Writes[key(m.Execution, "reply")] != "sent") {
 		return nil
 	}
 	stopped := func() bool {
@@ -84,11 +84,7 @@ func (e *engine) handoff(ctx context.Context, s service, dir string, author brid
 		if err := e.store.close(ctx, *j, "checked local implementation "+j.PublicationDigest); err != nil {
 			return err
 		}
-		if !direct {
-			if err := e.store.close(ctx, m.Job, "implemented locally "+id); err != nil {
-				return err
-			}
-		}
+		m.Routing = ""
 		j.Phase = "complete"
 		m.Phase = "complete"
 		return e.save()

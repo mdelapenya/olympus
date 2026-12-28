@@ -83,7 +83,7 @@ func TestDirectedReviewEnrollment(t *testing.T) {
 				t.Fatal("no route")
 			}
 			if test == "older PR" {
-				got, err := s.reviewEvidence(t.Context(), r, m)
+				got, err := s.reviewEvidence(t.Context(), r, m, c)
 				if err != nil || got.Head != head {
 					t.Fatal(got, err)
 				}

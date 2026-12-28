@@ -60,7 +60,7 @@ func TestImplementationHandoff(t *testing.T) {
 			}
 		} else {
 			id := key("mention", p.Workspace, p.Channel, p.Bot, ping.Ts)
-			e.Mentions = map[string]*Mention{ping.Ts: {Job: Job{Request: ping.Ts, Thread: ping.Ts, Execution: id, Phase: "waiting-for-human", Verdict: "HANDOFF"}, Actor: ping.User, Digest: key(ping.User, ping.Text)}}
+			e.Mentions = map[string]*Mention{ping.Ts: {Job: Job{Request: ping.Ts, Thread: ping.Ts, Execution: id, Phase: "complete", Verdict: "HANDOFF"}, Routing: "no matching assignment", Actor: ping.User, Digest: key(ping.User, ping.Text)}}
 			e.Writes[key(id, "reply")] = "sent"
 			if err := e.save(); err != nil {
 				t.Fatal(err)

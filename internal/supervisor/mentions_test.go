@@ -64,9 +64,9 @@ func TestMentionRoutesWithoutGitHub(t *testing.T) {
 				if err := e.receive(t.Context(), svc, mentionConfig{Since: "100.0"}, box); err != nil {
 					t.Fatal(err)
 				}
-				want := "waiting-for-human"
-				if verdict == "ANSWER" {
-					want = "complete"
+				want := "complete"
+				if (e.Mentions[ping.Ts].Routing != "") != (verdict != "ANSWER") {
+					t.Fatal(e.Mentions[ping.Ts])
 				}
 				if len(e.Mentions) != 1 || e.Mentions[ping.Ts].Phase != want || len(e.Jobs) != 0 || len(f.Posts) != 1 || worker.calls != 1 || strings.Contains(string(f.disk), "please take over") {
 					t.Fatal(e.Mentions, f.events)

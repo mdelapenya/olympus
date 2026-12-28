@@ -227,7 +227,25 @@ repository. An answer must cite a path and line in the snapshot. This
 checks the location, not the interpretation. The broker rechecks the thread,
 comment, branch and claim before release and reply. A concrete blocker can
 still require a human. No code change or GitHub publication is authorized.
-Existing completed or waiting handoffs are never replayed on upgrade.
+A reply closes its Slack task and Beads claim. Unmatched handoffs retain
+the reason in Routing. A reply is never proof of implementation. On upgrade
+the supervisor reconciles previously acknowledged claims against the sent
+receipt without sending a second message. Exact assignment grants remain usable.
+
+### Operator review follow-up
+
+For the primary repository, add an optional Operator object to
+review-sessions.json, for example `{"Login":"lead-app[bot]","Bot":"U123"}`.
+Allow that Slack ID in mentions.json. The PR must name the same operator
+in its first four lines with `Operator: @lead-app`, assign this reviewer and
+belong to an enrolled author. Conversation permission alone grants no review.
+
+Send `@reader resume review #42` in the team channel. The supervisor verifies
+Slack and GitHub before dispatch. An existing changes request triggers
+author follow-up once, without a second verdict. A new revision gets an
+independent review. To recover one acknowledged operator ping, set
+RecoverMention to its exact Slack timestamp after the enrollment cutoff.
+Ordinary handoffs and other repositories are unaffected.
 
 For rollback drain the host service, remove mentions.json and resume the
 service. Keep the delivery receiver and private journal intact.
@@ -313,7 +331,9 @@ and interactive sessions must not share publication credentials.
    approval and a clean, mergeable PR. Configure branch protection without
    bypass permissions. CheckName and CheckAppID optionally require one
    additional successful check from a pinned app. The merge request includes
-   the expected SHA. Otherwise the operator gets a manual decision.
+   the expected SHA. Missing approval or a changed base keeps review active
+   with a recorded reason. If AutoMerge is off, the supervisor reconciles
+   external merges without invoking the merge API.
 5. The host verifies the closed PR and merge commit before deleting the
    owned branch with a lease. An unexpected ref is preserved. The host
    closes dependent merge, cleanup and parent beads, posts the result and

@@ -18,6 +18,8 @@ import (
 // An additional repository requires both a reviewer policy and an explicit
 // native enrollment timestamp. Each repository has its own receipt namespace.
 type reviewEnrollment struct {
+	Operator                           Candidate
+	RecoverMention                     string
 	Member, Repo, Root, TeamDir, Since string
 	Repositories                       map[string]string
 	Replace                            map[int]string
@@ -42,6 +44,12 @@ func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
 			return nil, badHandoff
 		}
 	}
+	if c.Operator != (Candidate{}) && (!name.MatchString(c.Operator.Bot) || !login.MatchString(c.Operator.Login) || c.Operator.Bot == p.Bot || c.Operator.Login == p.Reviewer) {
+		return nil, badHandoff
+	}
+	if c.RecoverMention != "" && (c.Operator.Bot == "" || !stamp.MatchString(c.RecoverMention) || !slackTime(c.RecoverMention).After(slackTime(c.Since))) {
+		return nil, badHandoff
+	}
 	c.dir = dir
 	return &c, nil
 }
@@ -63,6 +71,9 @@ func (j *Journal) nativeRequest(r Receipt) *Mention {
 	if !ok || m == nil || m.Execution != key("mention", j.Policy.Workspace, j.Policy.Channel, j.Policy.Bot, ts) || m.Request != ts || m.Thread != r.Thread || m.Actor != r.Actor || m.Verdict != "REVIEW" || m.Phase != "complete" || m.Digest == "" || !slackTime(ts).After(slackTime(j.native.Since)) {
 		return nil
 	}
+	if m.Operator != "" && (j.native.Operator != Candidate{Login: m.Operator, Bot: m.Actor}) {
+		return nil
+	}
 	if prior := j.Jobs[r.PR]; prior != nil && prior.Phase == "retired" && !prior.freshRequest(r) && j.ReviewSessions[r.PR].Request != r.ID {
 		return nil
 	}
@@ -82,7 +93,7 @@ func (j *Journal) nativePR(n int) bool {
 
 // A short ping follows GitHub's current head. An explicit SHA never floats.
 // Re-read both sources, including the original Slack digest, before release.
-func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention) (Pull, error) {
+func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *reviewEnrollment) (Pull, error) {
 	var pr remotePR
 	if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), r.PR), nil, &pr); err != nil {
 		return Pull{}, err
@@ -91,7 +102,11 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention) (Pul
 	if err != nil || p.Number != r.PR || pr.ChangedFiles == nil {
 		return Pull{}, unavailable
 	}
-	if !p.Open || !p.Assigned || p.Empty || s.senderFor(p.Author) != r.Actor {
+	operator := m.Operator != ""
+	if operator && (c == nil || c.Operator != (Candidate{Login: m.Operator, Bot: r.Actor}) || !operatorHeader(pr.Body, m.Operator)) {
+		return Pull{}, nil
+	}
+	if !p.Open || !p.Assigned || p.Empty || s.senderFor(p.Author) == "" || !operator && s.senderFor(p.Author) != r.Actor {
 		return Pull{}, nil
 	}
 	matched := false
@@ -99,14 +114,14 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention) (Pul
 	snap.Pulls[p.Number] = p
 	err = s.readMessages(ctx, snap, r.Thread, &messageScan{oldest: "0", observe: func(msg message) {
 		if msg.Ts == m.Request && msg.User == m.Actor && addressed(msg, s.Bot) && key(msg.User, msg.Text) == m.Digest {
-			matched = true
+			matched = !operator || c.operatorPing(s.Policy, msg) == r.PR
 		}
 	}})
 	if err != nil {
 		return Pull{}, err
 	}
 	live := snap.Requests[r.ID]
-	if !matched || live.PR != r.PR || live.Head != p.Head || live.Actor != m.Actor {
+	if !matched || !operator && (live.PR != r.PR || live.Head != p.Head || live.Actor != m.Actor) {
 		return Pull{}, nil
 	}
 	return p, nil
@@ -119,9 +134,9 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	e.refreshReviews(c.dir)
 	var ids []string
 	for id, r := range e.Receipts {
-		if e.nativeRequest(r) != nil {
+		if req := e.nativeRequest(r); req != nil {
 			p := snap.Pulls[r.PR]
-			if !p.Open || !p.Assigned || s.senderFor(p.Author) != r.Actor {
+			if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" || req.Operator == "" && s.senderFor(p.Author) != r.Actor {
 				continue
 			}
 			if v, ok := e.ReviewSessions[r.PR]; ok && (v.Status.State == "complete" || v.Status.State == "waiting" || v.Status.State == "blocked") && snap.Pulls[r.PR].Head == v.Head {
@@ -185,7 +200,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return invalid
 	}
 	defer lock.Close()
-	p, err := s.reviewEvidence(ctx, r, m)
+	p, err := s.reviewEvidence(ctx, r, m, c)
 	if err != nil {
 		return err
 	}
@@ -229,12 +244,12 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		if row.User.Login == s.Reviewer && row.Commit == p.Head && (row.State == "APPROVED" || row.State == "CHANGES_REQUESTED") {
-			record.Status.State = "complete"
-			e.ReviewSessions[p.Number] = record
-			return nil
-		}
+	decision := currentDecision(rows, s.Reviewer, p.Head)
+	follow := m.Operator != "" && decision == "CHANGES_REQUESTED"
+	if decision != "" && !follow {
+		record.Status.State = "complete"
+		e.ReviewSessions[p.Number] = record
+		return nil
 	}
 	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
 		if err = e.transferReview(ctx, s.Policy, r, j); err != nil {
@@ -246,7 +261,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err = e.save(); err != nil {
 		return err
 	}
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator, FollowUp: follow}
 	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
 		return invalid
 	}
@@ -277,6 +292,9 @@ func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 		}
 	}
 	if err != nil || c == nil || g.PR <= 0 || t.Event != g.Head || !sha.MatchString(g.Head) || !slackTime(g.Request).After(slackTime(c.Since)) || *g != c.grant(p, g.PR, g.Head, g.Sender, g.Request) {
+		return nil, badHandoff
+	}
+	if t.Operator != "" && (c.Operator != (Candidate{Login: t.Operator, Bot: g.Sender}) || p.senderFor(t.Author) == "") || t.FollowUp && t.Operator == "" {
 		return nil, badHandoff
 	}
 	return g, nil
