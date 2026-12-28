@@ -34,6 +34,7 @@ const canonicalUsage = `Usage: olympus COMMAND
   manifest slack BOT-NAME
   team context|watch
   daemon /absolute/private/directory
+  lan verify|install|status|endpoints|remove /absolute/private/directory
   ping [--dry-run] HANDLE MESSAGE
   slack post|listen
   observatory serve|demo|export|probe

@@ -15,6 +15,7 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/privatejson"
 	"github.com/mdelapenya/olympus/internal/slackwire"
+	"github.com/mdelapenya/olympus/internal/teamlan"
 	"golang.org/x/sys/unix"
 )
 
@@ -239,6 +240,7 @@ func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
 		return err
 	}
 	var wg sync.WaitGroup
+	wg.Go(func() { teamlan.Run(ctx, root, lanMembers(groups)) })
 	var logMu sync.Mutex
 	run := func(label string, interval time.Duration, fn func() error) {
 		wg.Go(func() {
@@ -269,4 +271,40 @@ func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
 	}
 	wg.Wait()
 	return nil
+}
+
+func lanMembers(groups map[string]*channelGroup) map[string]teamlan.Member {
+	members := map[string]teamlan.Member{}
+	for _, g := range groups {
+		for _, f := range g.members {
+			p := f.policy
+			members[p.Handle] = teamlan.Member{Guest: p.Guest, SandboxID: p.SandboxID, Ready: p.ready}
+		}
+	}
+	return members
+}
+
+func LAN(ctx context.Context, args []string, out, diag io.Writer) int {
+	if len(args) != 2 || !filepath.IsAbs(args[1]) {
+		fmt.Fprintln(diag, "usage: olympus lan verify|install|status|endpoints|remove /absolute/private/directory")
+		return 2
+	}
+	root := args[1]
+	info, err := os.Lstat(root)
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return 1
+	}
+	var groups map[string]*channelGroup
+	if args[0] != "remove" {
+		groups, err = loadGroups(root)
+		if err != nil {
+			fmt.Fprintln(diag, err)
+			return 1
+		}
+	}
+	if err := teamlan.Control(ctx, args[0], root, lanMembers(groups), out); err != nil {
+		fmt.Fprintln(diag, "lan:", err)
+		return 1
+	}
+	return 0
 }

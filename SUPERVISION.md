@@ -601,3 +601,7 @@ after the GitHub comment is verified and the Slack thread is updated.
 A completed review from an earlier pilot can recover its missing verdict
 only from the original guest result matching the verified comment digest.
 No new model run is allowed to reconstruct that decision.
+
+## Mobile access
+
+See [optional T3 access on a private LAN](TEAM_LAN.md) for network restrictions, identity checks, migration and removal.

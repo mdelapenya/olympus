@@ -12,6 +12,7 @@ import (
 	"github.com/mdelapenya/olympus/internal/slackpost"
 	"github.com/mdelapenya/olympus/internal/supervisor"
 	"github.com/mdelapenya/olympus/internal/teamcontext"
+	"github.com/mdelapenya/olympus/internal/teamlan"
 	"github.com/mdelapenya/olympus/internal/teamwatch"
 )
 
@@ -24,6 +25,11 @@ func main() {
 func run(ctx context.Context, args []string) int {
 	if len(args) > 0 {
 		switch args[0] {
+		case "t3-stream":
+			if len(args) != 2 || teamlan.Stream(ctx, args[1], os.Stdin, os.Stdout) != nil {
+				return 1
+			}
+			return 0
 		case "review-api":
 			if len(args) != 3 || supervisor.ReviewAPI(ctx, args[1], args[2], os.Getenv("GH_TOKEN"), os.Getenv("SLACK_BOT_TOKEN"), os.Stdin, os.Stdout) != nil {
 				return 1
