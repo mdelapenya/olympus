@@ -238,6 +238,13 @@ and interactive sessions must not share publication credentials.
    line. Ordinary comments cannot release work. The latest decisive review
    or fix command wins by submission or edit time. If the time is missing
    or two decisions tie, Olympus holds the merge for reconciliation.
+   If the selected feedback changes before a correction is claimed,
+   Olympus returns to review without spending a correction round. After
+   claim intent is recorded it checks the feedback, assignment, head and
+   base before releasing the author, accepting the result and pushing it.
+   A mismatch puts the work on hold for inspection. Preserve any staged
+   edits. Older in-flight corrections without a feedback digest also need
+   inspection.
 4. Automatic squash merge requires AutoMerge, current authorization,
    an unchanged base, the exact checked head, the independently published
    approval and a clean, mergeable PR. Configure branch protection without

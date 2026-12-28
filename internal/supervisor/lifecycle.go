@@ -59,7 +59,8 @@ type Delivery struct {
 	ID, Branch, Phase, Reason                                           string
 	Issue, PR, Round, Attempts                                          int
 	Authorization                                                       int64
-	ContextKey                                                          string
+	ContextKey, FeedbackKey                                             string
+	CorrectionClaim                                                     bool
 	Requested, Updated                                                  time.Time
 	Base, Input, Head, Tree, Checked, Previous, Merge, Feedback, Thread string
 }
@@ -301,6 +302,14 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 			if err = c.graph.claim(ctx, d.task("author")); err != nil {
 				return err
 			}
+			if d.PR != 0 {
+				if _, err = c.correction(ctx, *d); err != nil {
+					return c.correctionError(ctx, d, err)
+				}
+				if err = c.graph.verify(ctx, d.task("author")); err != nil {
+					return err
+				}
+			}
 			if c.stopped() {
 				return changed
 			}
@@ -364,25 +373,47 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 	}
 }
 
+var supersededCorrection = errors.New("correction evidence changed")
+
+// A staged result has a new local head. Until the push succeeds, GitHub
+// must still show the reviewed input and the exact feedback that authorized it.
+func (c *coordinator) correction(ctx context.Context, d Delivery) (feedback, error) {
+	if d.Phase == "staged" {
+		d.Head = d.Input
+	}
+	p, err := c.api.pull(ctx, &d)
+	if err != nil {
+		return feedback{}, err
+	}
+	if p.State != "open" || p.Merged || p.Base.SHA != d.Base {
+		return feedback{}, changed
+	}
+	f, err := c.api.feedback(ctx, &d)
+	if err != nil {
+		return feedback{}, err
+	}
+	if f.URL != d.Feedback || f.State != "CHANGES_REQUESTED" || key(f) != d.FeedbackKey {
+		return feedback{}, supersededCorrection
+	}
+	return f, nil
+}
+
+func (c *coordinator) correctionError(ctx context.Context, d *Delivery, err error) error {
+	if errors.Is(err, supersededCorrection) || errors.Is(err, changed) {
+		return c.decision(ctx, d, "blocked", "Correction feedback, assignment, head or base changed. Inspect the author task and preserve any guest or staged work before resuming.")
+	}
+	return err
+}
+
 func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error {
 	l := c.Policy.Lifecycle
 	recovering := d.Phase == "author-running"
 	prompt := fmt.Sprintf("Issue %d. Only edit files below %s/.\n%s\n%s", d.Issue, l.Scope, i.Title, i.Body)
 	if d.PR != 0 {
-		p, err := c.api.pull(ctx, d)
+		f, err := c.correction(ctx, *d)
 		if err != nil {
-			return err
-		}
-		if p.State != "open" || p.Merged {
-			return c.transition(d, "cancelled")
-		}
-		f, err := c.api.feedback(ctx, d)
-		if err != nil {
-			return err
-		}
-		if f.URL != d.Feedback || f.State != "CHANGES_REQUESTED" {
-			if recovering {
-				return changed
+			if recovering || d.CorrectionClaim || d.FeedbackKey == "" || !errors.Is(err, supersededCorrection) {
+				return c.correctionError(ctx, d, err)
 			}
 			// A correction reserves the next round and depends on the review.
 			// Undo only that reservation. The previous author task remains
@@ -392,7 +423,7 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 			}
 			d.Round--
 			d.Previous = d.task("author").Bead
-			d.Feedback = ""
+			d.Feedback, d.FeedbackKey = "", ""
 			return c.transition(d, "review")
 		}
 		prompt += "\nReview feedback:\n" + f.Body
@@ -413,6 +444,11 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 	job := d.task("author")
 	if d.PR != 0 && !recovering {
 		job.Head = d.Head
+		// Journal intent before the graph write. A restart cannot treat a claimed task as unstarted.
+		d.CorrectionClaim = true
+		if err := c.save(); err != nil {
+			return err
+		}
 	}
 	if recovering {
 		job.Phase = "running"
@@ -437,6 +473,17 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		if event != d.Authorization || !latest.Updated.Equal(i.Updated) {
 			return changed
 		}
+		if d.PR != 0 {
+			if _, err := c.correction(work, *d); err != nil {
+				if errors.Is(err, changed) {
+					return supersededCorrection
+				}
+				return err
+			}
+		}
+		if c.stopped() {
+			return changed
+		}
 		return c.graph.verify(work, job)
 	}
 	r, err := c.author.exchange(work, c.Policy.writer(), job, prompt, func() error {
@@ -453,6 +500,9 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		if errors.Is(err, invalid) {
 			return err
 		}
+		if errors.Is(err, supersededCorrection) {
+			return c.correctionError(ctx, d, err)
+		}
 		if d.Phase == "author-running" && recovering {
 			c.record(job, l.Writer, l.Runtime, "failed", c.now())
 			return c.decision(ctx, d, "failed", "Inspect the author worker and its check output in the guest. Preserve any edits.")
@@ -460,6 +510,9 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		return err
 	}
 	if err = verify(); err != nil {
+		if errors.Is(err, supersededCorrection) {
+			return c.correctionError(ctx, d, err)
+		}
 		return err
 	}
 	d.Head, err = c.git.commit(ctx, d, r, l.Scope)
@@ -497,6 +550,8 @@ func (c *coordinator) review(ctx context.Context, d *Delivery) error {
 	if f.State == "CHANGES_REQUESTED" {
 		d.Round++
 		d.Feedback = f.URL
+		d.FeedbackKey = key(f)
+		d.CorrectionClaim = false
 		d.Previous = j.Bead
 		return c.transition(d, "implement")
 	}

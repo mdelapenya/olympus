@@ -380,7 +380,7 @@ func TestApprovalSupersedesUnreleasedCorrection(t *testing.T) {
 	w.reviews = append(w.reviews, map[string]any{"submitted_at": "2026-01-02T11:00:00Z", "commit_id": head, "state": "APPROVED", "user": map[string]string{"login": "reader"}, "id": 2, "html_url": cfg.url(12) + "#pullrequestreview-2"})
 	released := *d
 	released.Phase = "author-running"
-	if err := c.implement(t.Context(), &released, issue{}); err != changed || released.Phase != "author-running" {
+	if err := c.implement(t.Context(), &released, issue{}); err != nil || released.Phase != "blocked" {
 		t.Fatal(err, released)
 	}
 	if err := c.implement(t.Context(), d, issue{}); err != nil {
@@ -393,5 +393,82 @@ func TestApprovalSupersedesUnreleasedCorrection(t *testing.T) {
 	// A later approval does not substitute for the independent recorded verdict.
 	if err := c.review(t.Context(), d); err != nil || d.Phase != "waiting-for-human" || w.merges != 0 {
 		t.Fatal(err, d)
+	}
+}
+
+func TestCorrectionFences(t *testing.T) {
+	for _, stage := range []string{"before release", "after inference", "before push", "already pushed", "claimed restart"} {
+		t.Run(stage, func(t *testing.T) {
+			root := t.TempDir()
+			cfg := policy()
+			cfg.Lifecycle = Lifecycle{Base: "main", Requester: "operator", RequesterID: 43, Label: "ship", MaxRuns: 3, MaxRounds: 3}
+			w := &world{t: t, root: root, repo: root, actor: 43, branch: "olympus/fixture", base: base, body: "Reviewers: @reader\n\n<!-- olympus:fixture -->"}
+			w.git("init", "-q", "-b", w.branch)
+			w.git("-c", "user.name=Operator", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial", "--allow-empty")
+			remote := w.git("rev-parse", "HEAD")
+			link := cfg.url(12) + "#pullrequestreview-1"
+			w.reviews = []map[string]any{{"submitted_at": "2026-01-02T10:00:00Z", "commit_id": remote, "state": "CHANGES_REQUESTED", "body": "original", "user": map[string]string{"login": "reader"}, "id": 1, "html_url": link}}
+			d := &Delivery{ID: "fixture", Issue: 7, PR: 12, Phase: "review", Round: 1, Attempts: 1, Base: base, Input: base, Head: remote, Checked: remote, Branch: w.branch, Authorization: 413, ContextKey: key("Write the answer", "Use src/answer")}
+			f := setup()
+			e := f.restart()
+			e.Policy = cfg
+			e.Issues = map[int]*Delivery{7: d}
+			e.Jobs[12] = &Job{Pull: Pull{Number: 12, Head: remote, Base: base}, Bead: "review-1", Phase: "complete", Verdict: "CHANGES_REQUESTED", Link: link}
+			api := service{cfg, "writer", "U1", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, "/pulls/12") {
+					switch {
+					case stage == "before release" && d.CorrectionClaim:
+						w.reviews[0]["body"] = "edited in place"
+					case stage == "after inference" && d.Phase == "author-running":
+						w.base = head
+					case stage == "before push" && d.Phase == "staged":
+						w.body = strings.Replace(w.body, "@reader", "@other", 1)
+					case stage == "already pushed" && d.Phase == "staged":
+						t.Fatal("already published result rechecked as pending")
+					}
+				}
+				return w.RoundTrip(req)
+			})}}
+			path := filepath.Join(root, "author")
+			c := coordinator{engine: e, api: api, graph: f, git: repository{filepath.Join(root, "objects"), root, "", "writer"}, author: bridge{path}, available: func(context.Context) error { return nil }, stopped: func() bool { return false }}
+			if err := c.review(t.Context(), d); err != nil || d.Phase != "implement" {
+				t.Fatal(err, d)
+			}
+			script := fmt.Sprintf(`#!/bin/sh
+read -r request
+echo '"%s"'
+read -r release || exit 1
+echo '{"Verdict":"%s","Body":"unused"}'
+`, d.task("author").Execution, head)
+			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			want := "blocked"
+			switch stage {
+			case "already pushed", "before push":
+				d.Phase, d.Input, d.Head = "staged", remote, head
+				if stage == "already pushed" {
+					d.Head, d.Input = remote, head
+					want = "pushed"
+				}
+			case "claimed restart":
+				d.CorrectionClaim = true
+				w.reviews[0]["body"] = "edited after claim"
+			}
+			if err := c.advance(t.Context(), d); err != nil {
+				t.Fatal(err, d)
+			}
+			saved := f.restart().Issues[7]
+			if saved.Phase != want || want == "blocked" && saved.Reason == "" || w.git("rev-parse", "HEAD") != remote {
+				t.Fatal(saved)
+			}
+			attempts := 1
+			if stage == "after inference" {
+				attempts++
+			}
+			if saved.Attempts != attempts {
+				t.Fatal(saved)
+			}
+		})
 	}
 }
