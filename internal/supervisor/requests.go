@@ -18,7 +18,7 @@ var actions = map[string]string{
 	"pending":         "Await assignment and live request verification",
 	"policy-excluded": "Check enrollment cutoff and allowed author",
 	"reassigned":      "Check current reviewer assignment",
-	"blocked":         "Check provider health and review evidence",
+	"blocked":         "Check provider health, claim and worker checkpoint before retrying",
 	"accepted":        "Follow the linked execution",
 	"confirmed":       "Review and notification verified",
 	"preparing":       "Await worker readiness",
@@ -81,6 +81,9 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 				}
 			case "running", "publishing", "verified":
 				q.State = "accepted"
+				if job.Phase == "running" && job.ReviewInterrupted {
+					q.State = "blocked"
+				}
 			}
 		}
 		q.Action = actions[q.State]

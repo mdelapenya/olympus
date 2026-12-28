@@ -108,6 +108,12 @@ func (e *engine) cycle(ctx context.Context) error {
 		}
 		runs := e.Runs
 		if err := e.step(ctx, s, s.Pulls[n], now); err != nil {
+			if j := e.Jobs[n]; j != nil && j.Phase == "running" && !j.ReviewInterrupted && !errors.Is(err, invalid) {
+				j.ReviewInterrupted = true
+				if saveErr := e.save(); saveErr != nil {
+					return errors.Join(err, saveErr)
+				}
+			}
 			// A broken journal stops the whole pass. Interrupted workers and
 			// uncertain writes stay fenced by their own PR checkpoints.
 			if errors.Is(err, invalid) {

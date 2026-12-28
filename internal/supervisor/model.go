@@ -132,6 +132,7 @@ type Job struct {
 	RetiredAt                                              time.Time `json:",omitzero"`
 	Preparations                                           int       `json:",omitempty"`
 	PreparationFailure                                     string    `json:",omitempty"`
+	ReviewInterrupted                                      bool      `json:",omitempty"`
 	Generation, Attempts                                   int
 	Inherited                                              bool
 }

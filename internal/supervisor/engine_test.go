@@ -708,3 +708,18 @@ func TestReleasedReviewCannotReclaim(t *testing.T) {
 		t.Fatal(err, f.events, e.Runs)
 	}
 }
+
+func TestInterruptedRequestStatusSurvivesRestart(t *testing.T) {
+	f := setup()
+	f.failure = "worker"
+	for range 3 {
+		if err := f.restart().cycle(t.Context()); !errors.Is(err, interrupted) {
+			t.Fatal(err)
+		}
+		e := f.restart()
+		q := e.requests(f.now)
+		if len(q) != 1 || q[0].State != "blocked" || e.Runs != 1 || e.Jobs[1].Attempts != 1 || len(f.Reviews) != 0 || strings.Join(f.events, ",") != "claim,start,post:9.1" {
+			t.Fatal(q, e.Runs, f.events)
+		}
+	}
+}
