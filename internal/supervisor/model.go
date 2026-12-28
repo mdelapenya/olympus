@@ -110,6 +110,7 @@ func reviewBody(j Job, r result) string {
 func reviewDigest(body string) string { return key(strings.ReplaceAll(body, "\r\n", "\n")) }
 
 type Snapshot struct {
+	authorPR      int
 	excluded      map[int]string
 	blocked       map[int]error // Incomplete evidence for individual PRs in this pass.
 	Requests      map[string]Receipt
@@ -179,6 +180,8 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
+	AuthorAssignment   string `json:",omitempty"`
+	AuthorPR           int    `json:",omitempty"`
 	native             *reviewEnrollment
 	ReviewSessions     map[int]ReviewSession `json:",omitempty"`
 	SessionRequests    map[string]string     `json:",omitempty"`

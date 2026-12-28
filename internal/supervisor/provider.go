@@ -411,6 +411,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			return snap, unavailable
 		}
 		for _, pr := range prs {
+			snap.observeAuthor(state.session, s.Policy, pr)
 			p, err := s.convert(pr)
 			if err != nil {
 				return snap, err

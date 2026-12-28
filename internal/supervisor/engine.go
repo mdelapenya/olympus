@@ -77,6 +77,10 @@ func (e *engine) cycle(ctx context.Context) error {
 		}
 		return err
 	}
+	if e.session != nil && e.session.Role == "author" && e.session.Scope == "team" {
+		e.AuthorAssignment = e.session.id(e.Policy)
+		e.AuthorPR = s.authorPR
+	}
 	for id, r := range s.Requests {
 		if old, ok := e.Receipts[id]; !ok || old.Head != r.Head || old.PR != r.PR {
 			if ok {

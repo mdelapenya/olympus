@@ -135,6 +135,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			if err != nil {
 				return err
 			}
+			st.PR = state.linkedPR(*g)
 			session = &st
 		}
 		return json.NewEncoder(out).Encode(struct {

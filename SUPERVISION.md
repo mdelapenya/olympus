@@ -857,3 +857,16 @@ The timestamp applies to direct requests for that repository. Use a full PR
 URL in the mention. The guest checkout, review records and authorization
 are separate per repository. Inspect Repositories in member status for
 the corresponding ReviewSessions. All repositories share the member lock.
+
+### Returning a review to an author
+
+An issue-only team author session follows a unique open pull request under
+its own enrolled GitHub identity. Put `Issue: Closes sample/service#42` or
+`Issue: Closes #42` in the first three lines of the PR description. Check
+Session.PR in member status. Ambiguous matches do not establish a link.
+The supervisor keeps the original session ID and rechecks ownership, the
+request and the current PR before resuming it. A new review from an enrolled
+reviewer named in the header can wake a waiting or completed author on the
+current revision. The saved review ID prevents duplicate wakeups. A running
+author retains the checkout until the turn ends. Local-only work and blocked
+decisions remain separate.

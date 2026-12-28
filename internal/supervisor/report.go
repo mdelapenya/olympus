@@ -52,7 +52,7 @@ func (j *Journal) report(path string, paused bool) error {
 				phase = "blocked"
 			}
 			sessionIssue = g.Issue
-			r.Work = append(r.Work, Summary{Repo: g.Repo, Owner: g.Member, Phase: phase, Issue: g.Issue, PR: g.PR, Attempts: st.Turns})
+			r.Work = append(r.Work, Summary{Repo: g.Repo, Owner: g.Member, Phase: phase, Issue: g.Issue, PR: j.linkedPR(*g), Attempts: st.Turns})
 		}
 	}
 	for _, d := range j.Issues {
