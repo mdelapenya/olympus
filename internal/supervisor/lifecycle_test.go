@@ -352,3 +352,46 @@ func TestLifecycleCreationCutoff(t *testing.T) {
 		})
 	}
 }
+
+func TestApprovalSupersedesUnreleasedCorrection(t *testing.T) {
+	cfg := policy()
+	cfg.Lifecycle = Lifecycle{Base: "main", MaxRuns: 1, MaxRounds: 1, AutoMerge: true}
+	d := &Delivery{ID: "fixture", Issue: 7, PR: 12, Phase: "review", Round: 1, Attempts: 1, Base: base, Input: base, Head: head, Checked: head, Branch: "olympus/fixture"}
+	d.Previous = d.task("author").Bead
+	previous := d.Previous
+	link := cfg.url(12) + "#pullrequestreview-1"
+	w := &world{t: t, branch: d.Branch, base: base, body: "Reviewers: @reader\n\n<!-- olympus:fixture -->",
+		reviews: []map[string]any{{"submitted_at": "2026-01-02T10:00:00Z", "commit_id": head, "state": "CHANGES_REQUESTED", "user": map[string]string{"login": "reader"}, "id": 1, "html_url": link}}}
+	f := setup()
+	e := f.restart()
+	e.Policy = cfg
+	e.Issues = map[int]*Delivery{7: d}
+	e.Jobs[12] = &Job{Pull: Pull{Number: 12, Head: head, Base: base}, Bead: "review-1", Phase: "complete", Verdict: "CHANGES_REQUESTED", Link: link}
+	api := service{cfg, "writer", "U1", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/pulls/12") {
+			return response(fmt.Sprintf(`{"number":12,"state":"open","body":"Reviewers: @reader\n\n<!-- olympus:fixture -->","user":{"login":"writer"},"head":{"sha":"%s","ref":"olympus/fixture","repo":{"full_name":"sample/service"}},"base":{"sha":"%s","ref":"main","repo":{"full_name":"sample/service"}}}`, head, base)), nil
+		}
+		return w.RoundTrip(req)
+	})}}
+	c := coordinator{engine: e, api: api, graph: f, stopped: func() bool { return false }}
+	if err := c.review(t.Context(), d); err != nil || d.Phase != "implement" {
+		t.Fatal(err, d)
+	}
+	w.reviews = append(w.reviews, map[string]any{"submitted_at": "2026-01-02T11:00:00Z", "commit_id": head, "state": "APPROVED", "user": map[string]string{"login": "reader"}, "id": 2, "html_url": cfg.url(12) + "#pullrequestreview-2"})
+	released := *d
+	released.Phase = "author-running"
+	if err := c.implement(t.Context(), &released, issue{}); err != changed || released.Phase != "author-running" {
+		t.Fatal(err, released)
+	}
+	if err := c.implement(t.Context(), d, issue{}); err != nil {
+		t.Fatal(err)
+	}
+	restored := f.restart().Issues[7]
+	if restored.Phase != "review" || restored.Round != 1 || restored.Attempts != 1 || restored.Previous != previous || restored.Input != base || restored.Feedback != "" || len(f.events) != 0 {
+		t.Fatal(restored, f.events)
+	}
+	// A later approval does not substitute for the independent recorded verdict.
+	if err := c.review(t.Context(), d); err != nil || d.Phase != "waiting-for-human" || w.merges != 0 {
+		t.Fatal(err, d)
+	}
+}

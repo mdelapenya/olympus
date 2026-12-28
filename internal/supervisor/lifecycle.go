@@ -367,16 +367,6 @@ func (c *coordinator) advance(ctx context.Context, d *Delivery) error {
 func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error {
 	l := c.Policy.Lifecycle
 	recovering := d.Phase == "author-running"
-	total := 0
-	for _, v := range c.Issues {
-		total += v.Attempts
-	}
-	if !recovering && (total >= l.MaxRuns || d.Round > l.MaxRounds) {
-		return c.decision(ctx, d, "blocked", "Author limit reached. Review the remaining work and take over.")
-	}
-	if err := c.available(ctx); err != nil {
-		return err
-	}
 	prompt := fmt.Sprintf("Issue %d. Only edit files below %s/.\n%s\n%s", d.Issue, l.Scope, i.Title, i.Body)
 	if d.PR != 0 {
 		p, err := c.api.pull(ctx, d)
@@ -391,14 +381,39 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 			return err
 		}
 		if f.URL != d.Feedback || f.State != "CHANGES_REQUESTED" {
-			return changed
+			if recovering {
+				return changed
+			}
+			// A correction reserves the next round and depends on the review.
+			// Undo only that reservation. The previous author task remains
+			// the dependency for re-review, including on the same head.
+			if d.Round < 2 {
+				return invalid
+			}
+			d.Round--
+			d.Previous = d.task("author").Bead
+			d.Feedback = ""
+			return c.transition(d, "review")
 		}
 		prompt += "\nReview feedback:\n" + f.Body
+	}
+	total := 0
+	for _, v := range c.Issues {
+		total += v.Attempts
+	}
+	if !recovering && (total >= l.MaxRuns || d.Round > l.MaxRounds) {
+		return c.decision(ctx, d, "blocked", "Author limit reached. Review the remaining work and take over.")
+	}
+	if err := c.available(ctx); err != nil {
+		return err
 	}
 	if len(prompt) > 100000 {
 		return c.decision(ctx, d, "blocked", "Reduce the issue or review context and take over.")
 	}
 	job := d.task("author")
+	if d.PR != 0 && !recovering {
+		job.Head = d.Head
+	}
 	if recovering {
 		job.Phase = "running"
 	}
@@ -429,6 +444,7 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 			return err
 		}
 		if !recovering {
+			d.Input = job.Head
 			d.Attempts++
 		}
 		return c.transition(d, "author-running")
@@ -480,7 +496,6 @@ func (c *coordinator) review(ctx context.Context, d *Delivery) error {
 	}
 	if f.State == "CHANGES_REQUESTED" {
 		d.Round++
-		d.Input = d.Head
 		d.Feedback = f.URL
 		d.Previous = j.Bead
 		return c.transition(d, "implement")
