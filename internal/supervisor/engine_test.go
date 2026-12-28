@@ -443,11 +443,20 @@ func TestMergeGateRejectsStaleEvidence(t *testing.T) {
 }
 
 func TestRuntimeDiagnostics(t *testing.T) {
+	t.Setenv("GH_TOKEN", "synthetic-github")
+	t.Setenv("SLACK_BOT_TOKEN", "synthetic-slack")
+	t.Setenv("OPENAI_API_KEY", "synthetic-openai")
+	t.Setenv("ANTHROPIC_API_KEY", "synthetic-anthropic")
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	for _, runtime := range []string{"claude", "codex"} {
 		if err := os.WriteFile(filepath.Join(dir, runtime), []byte(`#!/bin/sh
 echo sensitive
+[ -z "$GH_TOKEN$SLACK_BOT_TOKEN" ] || exit 1
+case "$0" in
+  */claude) [ "$ANTHROPIC_API_KEY:$OPENAI_API_KEY" = "synthetic-anthropic:" ] || exit 1;;
+  */codex) [ "$OPENAI_API_KEY:$ANTHROPIC_API_KEY" = "synthetic-openai:" ] || exit 1;;
+esac
 case "$*" in "--version"|"login status"|"auth status") exit 0;; *) exit 1;; esac
 `), 0700); err != nil {
 			t.Fatal(err)
@@ -497,5 +506,32 @@ func TestReviewRecoveryDoesNotStarveOtherPRs(t *testing.T) {
 				t.Fatal(e.Jobs)
 			}
 		})
+	}
+}
+
+func TestAssignmentGitEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("GIT_ASKPASS", filepath.Join(dir, "read-helper"))
+	t.Setenv("GIT_SSL_CAINFO", "synthetic-ca")
+	t.Setenv("HTTPS_PROXY", "synthetic-proxy")
+	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN", "SLACK_APP_TOKEN", "SLACK_BOT_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GIT_CONFIG_COUNT"} {
+		t.Setenv(k, "synthetic")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "checkout"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
+[ -z "$GH_TOKEN$GITHUB_TOKEN$SLACK_APP_TOKEN$SLACK_BOT_TOKEN$ANTHROPIC_API_KEY$OPENAI_API_KEY$GIT_CONFIG_COUNT" ] || exit 1
+[ "$GIT_SSL_CAINFO:$HTTPS_PROXY:$GIT_TERMINAL_PROMPT" = "synthetic-ca:synthetic-proxy:0" ] || exit 1
+[ "$GIT_ASKPASS" = "$HOME/read-helper" ] || exit 1
+echo ok
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := assignedWorker{dir: dir}
+	if got, err := w.git(t.Context(), "fetch"); err != nil || got != "ok" {
+		t.Fatal(got, err)
 	}
 }

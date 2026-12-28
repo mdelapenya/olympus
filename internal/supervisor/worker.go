@@ -349,8 +349,13 @@ func RuntimeStatus(ctx context.Context, runtime string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	installed := process(ctx, runtime, "--version").Run() == nil
-	authenticated := installed && process(ctx, runtime, status...).Run() == nil
+	diagnose := func(args ...string) bool {
+		cmd := process(ctx, runtime, args...)
+		cmd.Env = runtimeEnvironment(runtime)
+		return cmd.Run() == nil
+	}
+	installed := diagnose("--version")
+	authenticated := installed && diagnose(status...)
 	if err := json.NewEncoder(out).Encode(map[string]any{"runtime": runtime, "installed": installed, "authenticated": authenticated, "checker": authorReady() == nil}); err != nil {
 		return err
 	}
@@ -363,13 +368,16 @@ func RuntimeStatus(ctx context.Context, runtime string, out io.Writer) error {
 // Preserve the enrolled network path and CA trust in isolated model processes.
 // Never forward an unrelated model's credentials or the publication tokens.
 func runtimeEnvironment(runtime string) []string {
-	keys := []string{"PATH", "HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"}
 	if runtime == "claude" {
-		keys = append(keys, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
-	} else {
-		keys = append(keys, "CODEX_HOME", "OPENAI_API_KEY")
+		return networkEnvironment("NODE_EXTRA_CA_CERTS", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 	}
-	var env []string
+	return networkEnvironment("NODE_EXTRA_CA_CERTS", "CODEX_HOME", "OPENAI_API_KEY")
+}
+
+func networkEnvironment(extra ...string) []string {
+	keys := append([]string{"PATH", "HOME", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy"}, extra...)
+	// A nil Env would cause exec to inherit the entire broker environment.
+	env := make([]string, 0, len(keys))
 	for _, k := range keys {
 		if v, ok := os.LookupEnv(k); ok {
 			env = append(env, k+"="+v)

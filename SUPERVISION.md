@@ -445,7 +445,9 @@ messages with a matching handle prefix are still accepted.
 3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, read
    access to the base and issue, permission to write issue comments and
    access to read and post in the specified Slack channel. The broker only
-   needs read access to Git contents. Set `OLYMPUS_CHECK` to an absolute,
+   needs read access to Git contents. Configure a separate read-only Git
+   credential helper for private fetches. Git and runtime diagnostics do
+   not inherit the broker’s publication tokens. Set `OLYMPUS_CHECK` to an absolute,
    trusted executable outside the repository. It receives the proposed
    Markdown on stdin in an empty directory and must exit zero to accept it.
    Protect the model account from unrelated secrets,
