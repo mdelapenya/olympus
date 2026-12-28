@@ -17,12 +17,13 @@ import (
 // PR numbers, receipts and write intents belong to a repository. The member
 // still has one inbox, publisher lock, run allowance and durable journal.
 type RepositoryReviews struct {
-	Grant    string
-	Receipts map[string]Receipt
-	Jobs     map[int]*Job
-	Writes   map[string]string
-	LastScan time.Time
-	Problem  string
+	ReviewSessions map[int]ReviewSession `json:",omitempty"`
+	Grant          string
+	Receipts       map[string]Receipt
+	Jobs           map[int]*Job
+	Writes         map[string]string
+	LastScan       time.Time
+	Problem        string
 }
 
 func reviewPolicies(dir string, primary Policy) (map[string]Policy, error) {
@@ -146,8 +147,9 @@ func (e *engine) repositoryCycle(ctx context.Context, state *RepositoryReviews, 
 	child := *e
 	child.source = svc
 	child.ready = ready
-	child.Journal = &Journal{Policy: svc.Policy, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, History: e.History, Runs: e.Runs, Providers: e.Providers}
+	child.Journal = &Journal{native: e.native.secondary(svc.Policy), Mentions: e.Mentions, ReviewSessions: state.ReviewSessions, Policy: svc.Policy, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, History: e.History, Runs: e.Runs, Providers: e.Providers}
 	child.save = func() error {
+		state.ReviewSessions = child.ReviewSessions
 		state.LastScan = child.LastScan
 		e.History, e.Runs = child.History, child.Runs
 		return e.save()

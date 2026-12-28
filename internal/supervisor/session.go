@@ -34,6 +34,7 @@ type SessionStatus struct {
 	Started, Updated                        time.Time
 }
 type sessionTicket struct {
+	Author                    string        `json:",omitempty"`
 	Review                    *SessionGrant `json:",omitempty"`
 	Assignment, Event, Thread string
 	Resume                    int

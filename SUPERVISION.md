@@ -838,3 +838,22 @@ Only then add a Replace object mapping the PR number to the exact failed
 execution ID in the enrollment file. The supervisor checks the request and
 job state and closes its owned claim before transfer. Remove the entry after
 transfer. This exception never authorizes replacing a live or publishing job.
+
+### Expired claims and additional repositories
+
+For automatic recovery, an interrupted review must have an expired claim
+owned by the same reviewer and execution. Olympus checks the original ping,
+live assignment and remote reviews, rejects pending publication, then checks
+that it can acquire the guest worker lock and that the result file is absent.
+It closes only the observed Beads revision. A heartbeat, reassignment, missing
+lease, busy guest, saved result or unavailable provider stops the transfer.
+A lost close response is recoverable by matching the recorded transfer reason.
+No manual Replace entry is needed for this path.
+
+To enroll a second repository, keep its approved authors in
+`review-repositories.json` and add a Repositories map to
+`review-sessions.json`, for example `{"sample/tools":"1700000000.000001"}`.
+The timestamp applies to direct requests for that repository. Use a full PR
+URL in the mention. The guest checkout, review records and authorization
+are separate per repository. Inspect Repositories in member status for
+the corresponding ReviewSessions. All repositories share the member lock.

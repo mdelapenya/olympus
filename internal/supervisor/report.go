@@ -79,16 +79,19 @@ func (j *Journal) report(path string, paused bool) error {
 		}
 	}
 	add(j.Policy.Repo, j.Jobs)
-	for n, v := range j.ReviewSessions {
-		phase := v.Status.State
-		switch phase {
-		case "":
-			phase = "starting"
-		case "interrupted", "launch-failed":
-			phase = "blocked"
+	addSessions := func(repo string, sessions map[int]ReviewSession) {
+		for n, v := range sessions {
+			phase := v.Status.State
+			switch phase {
+			case "":
+				phase = "starting"
+			case "interrupted", "launch-failed":
+				phase = "blocked"
+			}
+			r.Work = append(r.Work, Summary{Owner: j.Policy.Handle, Repo: repo, PR: n, Head: v.Head, Phase: phase, Attempts: v.Status.Turns})
 		}
-		r.Work = append(r.Work, Summary{Owner: j.Policy.Handle, Repo: j.Policy.Repo, PR: n, Head: v.Head, Phase: phase, Attempts: v.Status.Turns})
 	}
+	addSessions(j.Policy.Repo, j.ReviewSessions)
 	for n, job := range j.Implementations {
 		if n == sessionIssue {
 			continue
@@ -105,6 +108,7 @@ func (j *Journal) report(path string, paused bool) error {
 	for repo, st := range j.Repositories {
 		if st != nil {
 			add(repo, st.Jobs)
+			addSessions(repo, st.ReviewSessions)
 		}
 	}
 	sort.Slice(r.Work, func(i, k int) bool {

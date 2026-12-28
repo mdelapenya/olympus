@@ -372,7 +372,24 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		seen := map[int]bool{}
 		for _, r := range state.Receipts {
 			n := r.PR
-			if jobs[n] != nil || seen[n] {
+			if seen[n] {
+				continue
+			}
+			if state.native != nil && state.nativePR(n) {
+				seen[n] = true
+				var pr remotePR
+				err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr)
+				if err != nil {
+					return snap, err
+				}
+				p, err := s.convert(pr)
+				if err != nil || p.Number != n {
+					return snap, unavailable
+				}
+				snap.Pulls[n] = p
+				continue
+			}
+			if jobs[n] != nil {
 				continue
 			}
 			seen[n] = true

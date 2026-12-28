@@ -54,7 +54,7 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 		if st == nil {
 			continue
 		}
-		child := Journal{Receipts: st.Receipts, Jobs: st.Jobs}
+		child := Journal{Receipts: st.Receipts, Jobs: st.Jobs, ReviewSessions: st.ReviewSessions}
 		for _, r := range child.requests(now) {
 			r.Repo = repo
 			list = append(list, r)

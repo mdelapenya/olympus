@@ -34,6 +34,8 @@ type beads struct{ dir, actor string }
 var ownership = errors.New("check Beads server, task owner and lease")
 
 type bead struct {
+	Description                    string
+	CloseReason                    string `json:"close_reason"`
 	ID, Status, Assignee, Revision string
 	Lease                          time.Time `json:"lease_expires_at"`
 }

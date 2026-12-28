@@ -15,10 +15,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Review enrollment authorizes only fresh, directed requests for the primary
-// repository. Replacement of an interrupted worker requires its exact ID.
+// An additional repository requires both a reviewer policy and an explicit
+// native enrollment timestamp. Each repository has its own receipt namespace.
 type reviewEnrollment struct {
 	Member, Repo, Root, TeamDir, Since string
+	Repositories                       map[string]string
 	Replace                            map[int]string
 	dir                                string
 }
@@ -43,6 +44,12 @@ func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
 	}
 	c.dir = dir
 	return &c, nil
+}
+func (c *reviewEnrollment) secondary(p Policy) *reviewEnrollment {
+	if c == nil || !p.secondary || !enrolled(c.Repositories[p.Repo], p.Since) {
+		return nil
+	}
+	return &reviewEnrollment{Member: p.Handle, Repo: p.Repo, Root: filepath.Join(c.Root, p.Repo), TeamDir: c.TeamDir, Since: c.Repositories[p.Repo], dir: c.dir}
 }
 func (c *reviewEnrollment) grant(p Policy, n int, head, actor, ts string) SessionGrant {
 	return SessionGrant{Repo: p.Repo, Member: p.Handle, Role: "reviewer", Phase: "implementation", Scope: "team", PR: n, Head: head, Sender: actor, Request: ts, TeamDir: c.TeamDir, Workdir: filepath.Join(c.Root, fmt.Sprintf("pr-%d-%s", n, head))}
@@ -153,6 +160,12 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	return problems
 }
 func (j *Journal) refreshReviews(dir string) {
+	for _, st := range j.Repositories {
+		if st != nil {
+			child := Journal{ReviewSessions: st.ReviewSessions}
+			child.refreshReviews(dir)
+		}
+	}
 	for n, v := range j.ReviewSessions {
 		var st SessionStatus
 		id := v.Status.Assignment
@@ -224,10 +237,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		}
 	}
 	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
-		if !c.canReplace(j, r) {
-			return interrupted
-		}
-		if err = e.store.close(ctx, *j, "interrupted review transferred to native session"); err != nil {
+		if err = e.transferReview(ctx, s.Policy, r, j); err != nil {
 			return err
 		}
 		j.Phase = "retired"
@@ -236,14 +246,17 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err = e.save(); err != nil {
 		return err
 	}
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author}
 	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
 		return invalid
 	}
 	return launchSession(c.dir, lock)
 }
 func (c *reviewEnrollment) canReplace(j *Job, r Receipt) bool {
-	return !j.Revoked && j.Phase == "running" && j.ReviewInterrupted && j.Execution != "" && j.Execution == c.Replace[r.PR] && j.Request == r.ID && j.Verdict == "" && j.ReplyID == 0
+	return interruptedReview(j, r) && j.Execution == c.Replace[r.PR]
+}
+func interruptedReview(j *Job, r Receipt) bool {
+	return !j.Revoked && j.Phase == "running" && j.ReviewInterrupted && j.Execution != "" && j.Request == r.ID && j.Verdict == "" && j.ReplyID == 0
 }
 
 func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
@@ -252,6 +265,17 @@ func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 	}
 	c, err := reviewConfig(dir, p)
 	g := t.Review
+	if err == nil && c != nil && g.Repo != p.Repo {
+		routes, routeErr := reviewPolicies(dir, p)
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		p = routes[g.Repo]
+		c = c.secondary(p)
+		if c == nil || p.senderFor(t.Author) != g.Sender || g.Sender == "" {
+			return nil, badHandoff
+		}
+	}
 	if err != nil || c == nil || g.PR <= 0 || t.Event != g.Head || !sha.MatchString(g.Head) || !slackTime(g.Request).After(slackTime(c.Since)) || *g != c.grant(p, g.PR, g.Head, g.Sender, g.Request) {
 		return nil, badHandoff
 	}
