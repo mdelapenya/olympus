@@ -372,3 +372,26 @@ func TestMentionRechecksSuppliedContext(t *testing.T) {
 		})
 	}
 }
+
+func TestMentionClaimCrashBeforeEdit(t *testing.T) {
+	f := setup()
+	e := f.restart()
+	e.store = crashClaim{f}
+	ping := message{User: "U1", Ts: "110.1", Text: "<@U2> handoff"}
+	svc := service{policy(), "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		raw, _ := json.Marshal(map[string]any{"ok": true, "messages": []message{ping}})
+		return response(string(raw)), nil
+	})}}
+	cfg := mentionConfig{Since: "100.0"}
+	if err := e.receive(t.Context(), svc, cfg, inbox{}); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	e = f.restart()
+	if e.Mentions[ping.Ts].Phase != "starting" {
+		t.Fatal("missing claim intent")
+	}
+	ping.Text = "withdrawn"
+	if err := e.receive(t.Context(), svc, cfg, inbox{}); err != nil || e.Mentions[ping.Ts].Phase != "retired" || strings.Join(f.events, ",") != "claim,close" {
+		t.Fatal(err, f.events)
+	}
+}

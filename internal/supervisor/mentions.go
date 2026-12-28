@@ -199,7 +199,11 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 		return unavailable
 	}
 	if input.User != j.Actor || !addressed(input, s.Bot) || sensitive.MatchString(input.Text) || len(input.Text) > 8000 || j.Digest != "" && j.Digest != key(input.User, input.Text) {
-		if j.Phase != "waiting" {
+		if j.Phase == "starting" {
+			if err := e.store.close(work, j.Job, "mention withdrawn before release"); err != nil {
+				return err
+			}
+		} else if j.Phase != "waiting" {
 			return changed
 		}
 		j.Phase = "retired"
@@ -227,13 +231,15 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention) error {
 	if len(payload) > 220000 {
 		return changed
 	}
-	if j.Phase == "waiting" || j.Phase == "starting" {
-		if err := e.store.claim(work, j.Job); err != nil {
-			return err
-		}
+	if j.Phase == "waiting" {
 		j.Phase = "starting"
 		j.Started = e.now().UTC()
 		if err := e.save(); err != nil {
+			return err
+		}
+	}
+	if j.Phase == "starting" {
+		if err := e.store.claim(work, j.Job); err != nil {
 			return err
 		}
 	}
