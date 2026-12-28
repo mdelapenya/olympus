@@ -338,7 +338,8 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 				if jobs[p.Number] == nil {
 					// Match confirm's evidence before spending the first review attempt.
 					if err := s.detail(ctx, p.Number, snap); err != nil {
-						return snap, err
+						snap.blocked[p.Number] = err
+						snap.Pulls[p.Number] = p
 					}
 					continue
 				}
@@ -354,12 +355,14 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			continue
 		}
 		if err := s.detail(ctx, n, snap); err != nil {
-			return snap, err
+			snap.blocked[n] = err
+			snap.Pulls[n] = j.Pull
+			continue
 		}
 		p := snap.Pulls[n]
 		if j.Phase == "publishing" {
 			if err := s.reviews(ctx, p, snap); err != nil {
-				return snap, err
+				snap.blocked[n] = err
 			}
 		}
 	}

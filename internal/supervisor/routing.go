@@ -66,6 +66,9 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 		}
 	}
 	for n, p := range snap.Pulls {
+		if snap.blocked[n] != nil {
+			continue
+		}
 		j := state.Jobs[n]
 		if j != nil && j.Phase == "retired" {
 			if s.Lifecycle.Enabled || j.RetiredAt.IsZero() {

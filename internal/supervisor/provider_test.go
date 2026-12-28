@@ -313,11 +313,13 @@ func TestFeedbackChronology(t *testing.T) {
 }
 
 func TestKnownThreadFailureIsolatesReview(t *testing.T) {
-	for _, source := range []string{"running", "receipt"} {
+	for _, source := range []string{"running", "receipt", "detail", "discussion", "verdict"} {
 		t.Run(source, func(t *testing.T) {
 			f := setup()
 			e := f.restart()
-			if source == "running" {
+			if source == "verdict" {
+				e.Jobs[1] = &Job{Pull: f.Pulls[1], Phase: "publishing", Thread: "10.1"}
+			} else if source == "running" {
 				e.Jobs[1] = &Job{Pull: f.Pulls[1], Phase: "running", Thread: "10.1"}
 			} else {
 				e.Receipts["T1/C1/10.1"] = Receipt{ID: "T1/C1/10.1", Thread: "10.1", PR: 1, Actor: "U1", Head: head}
@@ -336,11 +338,19 @@ func TestKnownThreadFailureIsolatesReview(t *testing.T) {
 					return response(`{"ok":true,"team_id":"T1","user_id":"U2"}`), nil
 				case "/repos/sample/service/pulls":
 					return response("[" + pr(1) + "," + pr(2) + "]"), nil
+				case "/repos/sample/service/pulls/1/reviews":
+					return nil, unavailable
 				case "/repos/sample/service/pulls/1":
+					if source == "detail" {
+						return nil, unavailable
+					}
 					return response(pr(1)), nil
 				case "/repos/sample/service/pulls/2":
 					return response(pr(2)), nil
 				case "/repos/sample/service/issues/1/comments", "/repos/sample/service/issues/2/comments":
+					if source == "discussion" && strings.Contains(req.URL.Path, "/1/") {
+						return nil, unavailable
+					}
 					return response("[]"), nil
 				case "/api/conversations.replies":
 					if req.URL.Query().Get("ts") == "10.1" {
@@ -371,6 +381,9 @@ func TestKnownThreadFailureIsolatesReview(t *testing.T) {
 			}
 			if j := e.Jobs[1]; source == "running" && (j == nil || j.Phase != "running") || source == "receipt" && j != nil {
 				t.Fatal("failed PR advanced", j)
+			}
+			if source == "verdict" && e.Jobs[1].Phase != "publishing" {
+				t.Fatal("lost publication fence")
 			}
 			if _, ok := e.Receipts["T1/C1/10.2"]; ok {
 				t.Fatal("partial evidence persisted")
