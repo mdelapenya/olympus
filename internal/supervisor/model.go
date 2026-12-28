@@ -179,6 +179,8 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
+	authorGrant        *implementationGrant
+	Implementations    map[int]*Job `json:",omitempty"`
 	routes             map[string]Policy
 	Repositories       map[string]*RepositoryReviews `json:",omitempty"`
 	Providers          retryBook                     `json:",omitempty"`

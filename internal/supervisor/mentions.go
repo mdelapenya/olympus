@@ -14,6 +14,7 @@ import (
 
 // Mention retains the reference and digest, never the Slack conversation.
 type Mention struct {
+	Implementation int `json:",omitempty"`
 	Job
 	Actor, Digest, Via string
 	Checked            time.Time
@@ -140,7 +141,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
+		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "queued" && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
 			pending = append(pending, ts)
 		}
 	}
@@ -250,6 +251,11 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	}
 	j.Digest = key(input.User, input.Text)
 	if j.Phase == "waiting" && enrolled(input.Ts, s.Since) {
+		if e.authorGrant != nil && e.authorGrant.matches(s.Policy, input) {
+			j.Phase = "queued"
+			j.Implementation = e.authorGrant.Issue
+			return e.save()
+		}
 		routed, err := e.routeReview(input, j.Thread, e.now().UTC())
 		if err != nil {
 			return err

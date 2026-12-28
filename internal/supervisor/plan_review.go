@@ -344,9 +344,20 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	e.routes = routes
+	e.authorGrant = nil
+	var grant implementationGrant
+	if readPrivate(filepath.Join(dir, "author-handoff.json"), &grant) == nil {
+		e.authorGrant = &grant
+	}
 	err = e.mentions(ctx, s, dir)
 	if errors.Is(err, invalid) {
 		return err
+	}
+	if e.Policy.GuestAPI {
+		err = errors.Join(err, e.handoff(ctx, s, dir, bridge{filepath.Join(dir, "connect-author")}))
+		if errors.Is(err, invalid) {
+			return err
+		}
 	}
 	extra := e.reviewRepositories(ctx, dir)
 	if errors.Is(extra, invalid) {

@@ -713,3 +713,31 @@ The regular wake loop can collect Slack requests during a GitHub outage.
 A channel scanner can also switch to a different enrolled Slack reader.
 After correcting credentials, allow the next eligible probe to verify
 identity. Never clear a pending publication to force a retry.
+
+## Local implementation after a Slack handoff
+
+For an engineer with guest API access, install the reviewer transport example
+as `connect-author` beside `connect`. Install an operator-controlled executable
+checker at `~/.local/state/olympus/reviewer/check` in the guest. The checker
+runs on a clean export of the changed tree. Select a non-production source
+branch in `mentions.json` and grant one issue in a private, mode 0600
+`author-handoff.json` beside the member policy.
+
+```json
+{"Repo":"sample/service","Author":"reader","Sender":"U1","Branch":"main","Issue":42,"Since":"1700000000.000000"}
+```
+
+The enrolled sender can now write `@reader implement https://github.com/sample/service/issues/42`
+using a real Slack mention. For an existing acknowledged HANDOFF, replace
+`Since` with `Request` containing the exact Slack message timestamp. An
+operator must select the intended issue when a conversation mentions several.
+An ordinary acknowledgment cannot grant write access.
+
+The issue must be open with exactly one owner label matching `owner:reader`.
+Olympus rechecks Slack, identity, ownership, the issue discussion, branch
+head, grant, pause flags and task lease before model release and before
+accepting the checked patch. The member's run limit applies. A restart can
+only recover the same released execution. Inspect `Implementations` in
+supervisor status and the private `implementations/<execution>.json` file
+for the tree and patch. This mode stops before publication. Keep the grant
+until the job completes, then remove it. Never delete a journal to retry.

@@ -129,7 +129,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Owner                        string
 			Problem                      string
 			Runs                         int
-			Jobs                         map[int]*Job
+			Jobs, Implementations        map[int]*Job
 			Issues                       map[int]*Delivery
 			Author                       string
 			AuthorPaused, ReviewerPaused bool
@@ -141,7 +141,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Requests                     []RequestStatus
 			PendingThreads               int
 			MoreHistory                  bool
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if _, err := reviewPolicies(dir, cfg); err != nil {

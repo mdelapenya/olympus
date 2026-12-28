@@ -65,6 +65,16 @@ func (j *Journal) report(path string, paused bool) error {
 		}
 	}
 	add(j.Policy.Repo, j.Jobs)
+	for n, job := range j.Implementations {
+		if job == nil {
+			continue
+		}
+		phase := job.Phase
+		if phase == "running" && job.ReviewInterrupted {
+			phase = "blocked"
+		}
+		r.Work = append(r.Work, Summary{Repo: j.Policy.Repo, Owner: j.Policy.Handle, Issue: n, Phase: phase, Head: job.Head, Attempts: job.Attempts})
+	}
 	for repo, st := range j.Repositories {
 		if st != nil {
 			add(repo, st.Jobs)
