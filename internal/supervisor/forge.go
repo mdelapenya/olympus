@@ -96,6 +96,10 @@ func (s service) eligible(i issue) bool {
 // A human must both originate and opt in the issue. Re-reading the latest
 // label event prevents a collaborator from reusing a revoked authorization.
 func (s service) authorize(ctx context.Context, n int) (issue, int64, error) {
+	return s.authorization(ctx, n, nil)
+}
+
+func (s service) authorization(ctx context.Context, n int, listed *issue) (issue, int64, error) {
 	var i issue
 	path := s.repoURL() + "/issues/" + strconv.Itoa(n)
 	if err := s.api(ctx, s.github, path, nil, &i); err != nil {
@@ -130,7 +134,25 @@ func (s service) authorize(ctx context.Context, n int) (issue, int64, error) {
 	if last.Event != "labeled" || last.Actor.Login != s.Lifecycle.Requester || last.Actor.ID != s.Lifecycle.RequesterID || last.At.Before(i.Created) {
 		return i, 0, nil
 	}
+	// Only initial enrollment lacks a pinned title and body. Reject a
+	// newer update and re-read after pagination to catch concurrent edits.
+	if listed != nil {
+		if i.Updated.After(last.At) || !i.sameSnapshot(*listed) {
+			return i, 0, nil
+		}
+		var current issue
+		if err := s.api(ctx, s.github, path, nil, &current); err != nil {
+			return i, 0, err
+		}
+		if !s.eligible(current) || !i.sameSnapshot(current) {
+			return i, 0, nil
+		}
+	}
 	return i, last.ID, nil
+}
+
+func (i issue) sameSnapshot(other issue) bool {
+	return i.Number == other.Number && i.Created.Equal(other.Created) && i.Updated.Equal(other.Updated) && i.Title == other.Title && i.Body == other.Body
 }
 
 func (s service) matches(d *Delivery, p pullState) bool {

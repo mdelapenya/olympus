@@ -487,3 +487,61 @@ echo '{"Verdict":"%s","Body":"unused"}'
 		})
 	}
 }
+
+func TestInitialIssueSnapshot(t *testing.T) {
+	cfg := policy()
+	cfg.Lifecycle = Lifecycle{Enabled: true, Requester: "operator", RequesterID: 43, Label: "ship"}
+	for _, tc := range []struct {
+		name             string
+		editAt           int
+		relabel, tracked bool
+		want             int64
+	}{
+		{"stable label", 0, false, false, 413},
+		{"updated before discovery", 1, false, false, 0},
+		{"updated between list and detail", 2, false, false, 0},
+		{"edited during event pagination", 3, false, false, 0},
+		{"human reapplied label", 1, true, false, 414},
+		{"tracked metadata update", 1, false, true, 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			s := service{Policy: cfg, github: "writer", client: &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.Path, "/events") {
+					events := []map[string]any{{"id": 413, "event": "labeled", "actor": map[string]any{"login": "operator", "id": 43}, "label": map[string]string{"name": "ship"}, "created_at": "2026-01-01T10:00:00Z"}}
+					if tc.relabel {
+						events = append(events, map[string]any{"id": 414, "event": "labeled", "actor": map[string]any{"login": "operator", "id": 43}, "label": map[string]string{"name": "ship"}, "created_at": "2026-01-01T11:00:00Z"})
+					}
+					raw, _ := json.Marshal(events)
+					return response(string(raw)), nil
+				}
+				reads++
+				item := map[string]any{"number": 7, "state": "open", "user": map[string]any{"login": "operator", "id": 43}, "labels": []any{map[string]string{"name": "ship"}}, "created_at": "2026-01-01T09:00:00Z", "updated_at": "2026-01-01T10:00:00Z", "body": "original"}
+				if tc.editAt > 0 && reads >= tc.editAt {
+					if !tc.tracked {
+						item["body"] = "new scope"
+					}
+					if tc.editAt == 1 {
+						item["updated_at"] = "2026-01-01T11:00:00Z"
+					}
+				}
+				raw, _ := json.Marshal(item)
+				return response(string(raw)), nil
+			})}}
+			var id int64
+			var err error
+			if tc.tracked {
+				_, id, err = s.authorize(t.Context(), 7)
+			} else {
+				var listed issue
+				if err := s.api(t.Context(), s.github, s.repoURL()+"/issues/7", nil, &listed); err != nil {
+					t.Fatal(err)
+				}
+				_, id, err = s.authorization(t.Context(), 7, &listed)
+			}
+			if err != nil || id != tc.want {
+				t.Fatal(id, err)
+			}
+		})
+	}
+}

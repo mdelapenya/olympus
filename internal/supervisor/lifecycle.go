@@ -168,7 +168,7 @@ func (c *coordinator) cycle(ctx context.Context) error {
 		if !c.api.eligible(i) || c.Issues[i.Number] != nil {
 			continue
 		}
-		current, event, err := c.api.authorize(ctx, i.Number)
+		current, event, err := c.api.authorization(ctx, i.Number, &i)
 		if err != nil {
 			return err
 		}

@@ -220,7 +220,16 @@ and interactive sessions must not share publication credentials.
 
 1. The configured human creates an issue and applies the configured label
    after Since. Both the login and numeric user ID must match on the issue
-   and latest label event. Removing the label cancels outstanding work.
+   and latest label event. Before the first enrollment, Olympus compares
+   the issue listing with detail reads before and after the label history.
+   It skips inconsistent snapshots and any issue whose updated_at is later
+   than the approved label event. Even a comment can advance updated_at.
+   Review the current issue and remove and reapply the label to authorize
+   the new snapshot. Equal timestamps are accepted because labeling updates
+   the issue itself. Provider timestamps cannot distinguish edits within
+   the same second before the first read. After enrollment the saved title
+   and body digest governs scope, so a timestamp change alone does not
+   cancel work. Removing the label cancels outstanding work.
    Changes to the title or body require a human decision. Issue text cannot
    choose a bridge, branch, checker, identity or budget.
 2. The supervisor journals the authorization and claims a parent bead.
