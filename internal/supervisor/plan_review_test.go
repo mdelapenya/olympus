@@ -212,7 +212,7 @@ func TestReviewProviderScope(t *testing.T) {
 		{"GET", "https://api.github.com@other.invalid/repos/sample/service/pulls", "", false},
 	} {
 		r := providerRequest{test.method, test.url, json.RawMessage(test.body)}
-		if r.allowed("sample/service", "C1") != test.ok {
+		if _, err := r.authorizedRequest(t.Context(), "sample/service", "C1", "fixture-github", "fixture-slack"); (err == nil) != test.ok {
 			t.Fatal(test.url)
 		}
 	}
@@ -259,6 +259,28 @@ func TestReviewerPeerBindings(t *testing.T) {
 		p.AdditionalAuthors[1] = peer
 		if p.valid() {
 			t.Fatal("duplicate identity accepted", peer)
+		}
+	}
+}
+
+func TestReviewProviderCredentials(t *testing.T) {
+	const gh, bot = "fixture-github", "fixture-slack"
+	const pulls = github + "/repos/sample/service/pulls"
+	for _, tc := range []struct {
+		url, githubToken, slackToken, want string
+		wantErr                            error
+	}{
+		{pulls, gh, bot, gh, nil},
+		{slack + "auth.test", gh, bot, bot, nil},
+		{slack + "auth.test", gh, "", "", unavailable},
+		{pulls, "", bot, "", unavailable},
+		{"HTTPS://slack.com/api/auth.test", gh, bot, "", invalid},
+		{"https://other.invalid/api/auth.test", gh, bot, "", invalid},
+	} {
+		r := providerRequest{Method: "GET", URL: tc.url}
+		req, err := r.authorizedRequest(t.Context(), "sample/service", "C1", tc.githubToken, tc.slackToken)
+		if err != tc.wantErr || (err != nil && req != nil) || (err == nil && req.Header.Get("Authorization") != "Bearer "+tc.want) {
+			t.Errorf("incorrect credential routing for %s: %v", tc.url, err)
 		}
 	}
 }

@@ -60,9 +60,8 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 var reviewRead = regexp.MustCompile(`^/(pulls(/[0-9]+(/reviews)?)?|issues/[0-9]+(/comments)?|git/ref/heads/[a-zA-Z0-9_.-]+)$`)
 var reviewWrite = regexp.MustCompile(`^/(pulls/[0-9]+/reviews|issues/[0-9]+/comments)$`)
 
-func (r providerRequest) allowed(repo, channel string) bool {
-	u, err := url.Parse(r.URL)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
+func (r providerRequest) allowed(u *url.URL, repo, channel string) bool {
+	if u.String() != r.URL || u.Scheme != "https" || u.User != nil || u.Fragment != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
 		return false
 	}
 	if r.Method == "GET" && len(r.Body) != 0 {
@@ -99,22 +98,10 @@ func ReviewAPI(ctx context.Context, repo, channel, githubToken, bot string, in i
 	if r.Method == "GET" && string(r.Body) == "null" {
 		r.Body = nil
 	}
-	if !r.allowed(repo, channel) {
-		return invalid
-	}
-	token := githubToken
-	if strings.HasPrefix(r.URL, slack) {
-		token = bot
-	}
-	if token == "" {
-		return unavailable
-	}
-	req, err := http.NewRequestWithContext(ctx, r.Method, r.URL, bytes.NewReader(r.Body))
+	req, err := r.authorizedRequest(ctx, repo, channel, githubToken, bot)
 	if err != nil {
-		return invalid
+		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
 	resp, err := slackwire.Client(&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		return unavailable
@@ -125,4 +112,27 @@ func ReviewAPI(ctx context.Context, repo, channel, githubToken, bot string, in i
 		return unavailable
 	}
 	return json.NewEncoder(out).Encode(providerResponse{resp.StatusCode, data})
+}
+
+// Validate and authenticate the exact request that will be sent.
+func (r providerRequest) authorizedRequest(ctx context.Context, repo, channel, githubToken, bot string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, r.Method, r.URL, bytes.NewReader(r.Body))
+	if err != nil || !r.allowed(req.URL, repo, channel) {
+		return nil, invalid
+	}
+	var token string
+	switch req.URL.Host {
+	case "slack.com":
+		token = bot
+	case "api.github.com":
+		token = githubToken
+	default:
+		return nil, invalid
+	}
+	if token == "" {
+		return nil, unavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	return req, nil
 }
