@@ -65,7 +65,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		return nil
 	case "inspect", "dispatch":
 		return dispatch(ctx, dir, out, op == "inspect")
-	case "verify", "status", "tasks", "logs", "start":
+	case "verify", "status", "tasks", "logs", "start", "session-run":
 	default:
 		return invalid
 	}
@@ -82,6 +82,9 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	data, err := os.ReadFile(filepath.Join(dir, "policy.json"))
 	if err != nil || json.Unmarshal(data, &cfg) != nil || !cfg.valid() {
 		return invalid
+	}
+	if op == "session-run" {
+		return runSession(ctx, dir, cfg)
 	}
 	state := Journal{Version: 1, Policy: cfg, Jobs: map[int]*Job{}, Receipts: map[string]Receipt{}, Writes: map[string]string{}}
 	if data, err = os.ReadFile(path); !os.IsNotExist(err) {
@@ -123,7 +126,18 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		return json.NewEncoder(out).Encode(state.History)
 	}
 	if op == "status" || op == "tasks" {
+		var session *SessionStatus
+		if g, err := sessionConfig(dir, cfg); err != nil {
+			return err
+		} else if g != nil {
+			st, err := readSession(dir, cfg, *g)
+			if err != nil {
+				return err
+			}
+			session = &st
+		}
 		return json.NewEncoder(out).Encode(struct {
+			Session                      *SessionStatus
 			Running, Paused, Draining    bool
 			LastScan, NextScan           time.Time
 			Owner                        string
@@ -141,7 +155,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 			Requests                     []RequestStatus
 			PendingThreads               int
 			MoreHistory                  bool
-		}{held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
+		}{session, held, paused(), exists(drain), state.LastScan, state.NextScan, cfg.Handle, state.Problem, state.Runs, state.Jobs, state.Implementations, state.Issues, cfg.Lifecycle.Writer, authorPaused(), reviewerPaused(), state.Plans, state.Mentions, state.Listener, state.Providers, state.Repositories, state.requests(time.Now()), len(state.Backlog.Threads), state.Backlog.Latest != ""})
 	}
 	if op == "verify" {
 		if _, err := reviewPolicies(dir, cfg); err != nil {

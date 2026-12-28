@@ -41,11 +41,24 @@ func (j *Journal) report(path string, paused bool) error {
 	if len(r.Requests) > 100 {
 		r.Requests = r.Requests[:100]
 	}
+	sessionIssue := 0
+	dir := filepath.Dir(path)
+	if g, err := sessionConfig(dir, j.Policy); err == nil && g != nil {
+		st, err := readSession(dir, j.Policy, *g)
+		if err == nil && st.State != "" {
+			phase := st.State
+			if phase == "interrupted" || phase == "launch-failed" {
+				phase = "blocked"
+			}
+			sessionIssue = g.Issue
+			r.Work = append(r.Work, Summary{Repo: g.Repo, Owner: g.Member, Phase: phase, Issue: g.Issue, PR: g.PR, Attempts: st.Turns})
+		}
+	}
 	for _, d := range j.Issues {
 		r.Work = append(r.Work, Summary{Repo: j.Policy.Repo, Owner: j.Policy.Lifecycle.Writer, Phase: d.Phase, Head: d.Head, Issue: d.Issue, PR: d.PR, Attempts: d.Attempts})
 	}
 	for _, m := range j.Mentions {
-		if m != nil && m.Phase != "complete" && m.Phase != "retired" {
+		if m != nil && m.Phase != "complete" && m.Phase != "retired" && m.Phase != "dispatched" {
 			r.Work = append(r.Work, Summary{Owner: j.Policy.Handle, Phase: m.Phase, Attempts: m.Attempts})
 		}
 	}
@@ -66,6 +79,9 @@ func (j *Journal) report(path string, paused bool) error {
 	}
 	add(j.Policy.Repo, j.Jobs)
 	for n, job := range j.Implementations {
+		if n == sessionIssue {
+			continue
+		}
 		if job == nil {
 			continue
 		}
@@ -139,7 +155,7 @@ func ReadReport(path string) *Report {
 			return nil
 		}
 		switch item.Phase {
-		case "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "waiting-for-human", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
+		case "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "waiting-for-human", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
 		default:
 			return nil
 		}

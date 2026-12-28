@@ -7,10 +7,13 @@ roster and policy outside the factory repository.
 
 ## Components and trust boundaries
 
-With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It revisits older roots, follows reply pagination and saves each thread’s progress with its receipts. Socket events and replay share one message key. A short review request or an explicit revision goes to the assignment verifier. A question or handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Only the separate review or author workflow can publish to GitHub.
+With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It revisits older roots, follows reply pagination and saves each thread’s progress with its receipts. Socket events and replay share one message key. A short review request or an explicit revision goes to the assignment verifier. An explicitly enrolled assignment can instead transfer ownership to a native [engineer session](SUPERVISION.md#native-engineer-sessions). A question or other handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Publication requires a separate authorized review or author workflow or a team-scoped session.
 
 ```mermaid
 flowchart LR
+  H -->|Verified assignment and durable ticket| D[Detached host runner]
+  D -->|sbx run| N[Native agent in isolated checkout]
+  N -->|Session ID and turn status| D
   S[Slack] -->|Socket Mode| R[Single guest receiver]
   R --> I[Private inbox and cursor]
   G[GitHub] -->|PR discovery| W[Team watcher]

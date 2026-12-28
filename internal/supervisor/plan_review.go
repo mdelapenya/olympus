@@ -85,6 +85,9 @@ func (e *engine) plans(ctx context.Context, svc service) error {
 		if st.Reviewer != p.Handle && a.Handle != p.Handle {
 			continue
 		}
+		if e.session != nil && e.session.Issue == a.Issue && e.session.Repo == a.Repo {
+			continue
+		}
 		peer := a.Reviewers[st.Reviewer]
 		author := a.Handle == p.Handle
 		if !a.valid() || h.Grant != key(a) || st.ID != a.id() || a.Head != st.Head || !a.validComment(st.Comment) || !stamp.MatchString(st.Request) || !stamp.MatchString(st.Acceptance) || a.Digest == "" || st.Digest == "" || a.Team != p.Team || a.TeamRoot != p.TeamRoot || a.Repo != p.Repo || a.Workspace != p.Workspace || a.Channel != p.Channel || peer.Login == "" || !author && (p.senderFor(a.Login) != a.Bot || peer != (Candidate{p.Reviewer, p.Bot})) || author && (p.Reviewer != a.Login || p.Bot != a.Bot || p.Guest != a.Guest || p.SandboxID != a.SandboxID || p.Runtime != a.Runtime || p.senderFor(peer.Login) != peer.Bot) {
@@ -344,6 +347,10 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	e.routes = routes
+	e.session, err = sessionConfig(dir, e.Policy)
+	if err != nil {
+		return err
+	}
 	e.authorGrant = nil
 	var grant implementationGrant
 	if readPrivate(filepath.Join(dir, "author-handoff.json"), &grant) == nil {
@@ -354,7 +361,11 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 		return err
 	}
 	if e.Policy.GuestAPI {
-		err = errors.Join(err, e.handoff(ctx, s, dir, bridge{filepath.Join(dir, "connect-author")}))
+		if e.session != nil {
+			err = errors.Join(err, e.dispatchSession(ctx, s, dir))
+		} else {
+			err = errors.Join(err, e.handoff(ctx, s, dir, bridge{filepath.Join(dir, "connect-author")}))
+		}
 		if errors.Is(err, invalid) {
 			return err
 		}

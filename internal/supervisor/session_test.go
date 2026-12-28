@@ -1,0 +1,169 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+)
+
+const nativeID = "11111111-2222-4333-8444-555555555555"
+
+func sessionFixture() (Policy, SessionGrant) {
+	p := policy()
+	p.Role = "engineer"
+	p.GuestAPI = true
+	return p, SessionGrant{Member: p.Handle, Repo: p.Repo, Issue: 42, Scope: "local", Workdir: "/work/private", TeamDir: "/work/team", Sender: p.Sender, Since: "101.1", Role: "author", Phase: "implementation", Head: head}
+}
+func TestSessionRoles(t *testing.T) {
+	for _, test := range []struct {
+		role, phase, text string
+		pr                int
+	}{
+		{"author", "plan", "plan https://github.com/sample/service/issues/42", 0},
+		{"reviewer", "plan", "review plan https://github.com/sample/service/issues/42", 0},
+		{"author", "implementation", "implement https://github.com/sample/service/issues/42", 0},
+		{"reviewer", "implementation", "review https://github.com/sample/service/pull/12", 12},
+	} {
+		p, g := sessionFixture()
+		g.Role, g.Phase, g.PR = test.role, test.phase, test.pr
+		m := message{User: p.Sender, Ts: "102.1", Text: "<@U2> " + test.text}
+		if !g.valid(p) || !g.matches(p, m) || !strings.Contains(g.prompt(), "No commits") {
+			t.Fatal(g)
+		}
+		m.User = "wrong"
+		if g.matches(p, m) {
+			t.Fatal("wrong actor")
+		}
+		m.User = p.Sender
+		m.Text += " unexpected"
+		if g.matches(p, m) {
+			t.Fatal("ambiguous request")
+		}
+		g.Workdir = "/a/../b"
+		if g.valid(p) {
+			t.Fatal("invalid workdir")
+		}
+	}
+}
+func TestSessionResumption(t *testing.T) {
+	p, g := sessionFixture()
+	st := SessionStatus{State: "waiting", Session: nativeID, Event: "old", Boot: "first"}
+	if sessionDue(st, g, "old", "first") || !sessionDue(st, g, "new", "first") {
+		t.Fatal("delivery deduplication")
+	}
+	st.State = "running"
+	if sessionDue(st, g, "new", "first") || !sessionDue(st, g, "old", "second") {
+		t.Fatal("boot fence")
+	}
+	st.State = "blocked"
+	if sessionDue(st, g, "new", "first") {
+		t.Fatal("automatic replacement")
+	}
+	id := g.id(p)
+	g.Resume++
+	if !sessionDue(st, g, "new", "first") || g.id(p) != id {
+		t.Fatal("operator resume")
+	}
+	st.Session = ""
+	if sessionDue(st, g, "new", "first") {
+		t.Fatal("missing session id")
+	}
+	for _, rt := range []string{"codex", "claude"} {
+		p.Runtime = rt
+		args := strings.Join(g.args(p, nativeID), " ")
+		if !strings.Contains(args, "--name test --workdir /work/private -- ") || !strings.Contains(args, "resume") || !strings.Contains(args, nativeID) || strings.Contains(args, "dangerously") {
+			t.Fatal(args)
+		}
+	}
+}
+func TestSessionStream(t *testing.T) {
+	for _, rt := range []string{"codex", "claude"} {
+		st := SessionStatus{Updated: time.Now()}
+		stream := fmt.Sprintf("{\"type\":\"thread.started\",\"thread_id\":%q}\n", nativeID) + `{"type":"item.completed","item":{"type":"agent_message","text":"done\nOLYMPUS COMPLETE"}}`
+		if rt == "claude" {
+			stream = fmt.Sprintf("{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":%q}\n", nativeID) + `{"type":"result","subtype":"success","result":"done\nOLYMPUS COMPLETE"}`
+		}
+		var summary string
+		saved := 0
+		phase, err := sessionEvents(strings.NewReader("sbx starting\n"+stream), rt, &st, func() error { saved++; return nil }, &summary)
+		if err != nil || phase != "complete" || st.Session != nativeID || saved != 1 || summary == "" {
+			t.Fatal(err, st, phase)
+		}
+		if _, err = sessionEvents(strings.NewReader("truncated"), rt, &st, func() error { return nil }, &summary); err == nil {
+			t.Fatal("assumed successful exit")
+		}
+	}
+}
+func TestDetachedSession(t *testing.T) {
+	if os.Args[len(os.Args)-1] == "session-fixture" {
+		dir := os.Getenv("HOME")
+		if err := command(t.Context(), "session-run", dir, os.Stdout); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, g := sessionFixture()
+	p.TeamRoot = dir
+	write := func(path string, data any) {
+		if err := privatejson.Write(filepath.Join(dir, path), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("policy.json", p)
+	write("session.json", g)
+	write("session-ticket.json", sessionTicket{g.id(p), "ping", "102.1", 0})
+	write("team/agents.json", map[string]any{"reader": map[string]string{"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2"}})
+	script := `#!/bin/sh
+case "$1" in
+ls) echo '[{"name":"test","id":"fixture","status":"running"}]' ;;
+exec) echo 11111111-2222-4333-8444-555555555555 ;;
+--no-input)
+ echo ran >> "$HOME/calls"
+ echo '{"type":"thread.started","thread_id":"11111111-2222-4333-8444-555555555555"}'
+ echo '{"type":"item.completed","item":{"type":"agent_message","text":"OLYMPUS WAITING"}}' ;;
+*) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		lock, err := sessionLock(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, err := sessionLock(dir); err == nil {
+			other.Close()
+			t.Fatal("competing runner")
+		}
+		cmd := exec.CommandContext(t.Context(), bin, "-test.run=^TestDetachedSession$", "--", "session-fixture")
+		cmd.Env = []string{"PATH=" + dir, "HOME=" + dir}
+		cmd.ExtraFiles = []*os.File{lock}
+		out, err := cmd.CombinedOutput()
+		lock.Close()
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	st, err := readSession(dir, p, g)
+	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil || st.Turns != 1 || st.State != "waiting" || string(calls) != "ran\n" {
+		b, _ := json.Marshal(st)
+		t.Fatal(string(b), err, string(calls))
+	}
+}

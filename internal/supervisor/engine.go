@@ -57,6 +57,9 @@ func (e *engine) cycle(ctx context.Context) error {
 		return nil
 	}
 	s, err := e.source.scan(ctx, e.Journal)
+	if e.session != nil && e.session.PR > 0 {
+		delete(s.Pulls, e.session.PR)
+	}
 	now := e.now().UTC()
 	// Record GitHub evidence even if Slack fails or a different PR runs first.
 	revoked := false

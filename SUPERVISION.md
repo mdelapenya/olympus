@@ -741,3 +741,59 @@ only recover the same released execution. Inspect `Implementations` in
 supervisor status and the private `implementations/<execution>.json` file
 for the tree and patch. This mode stops before publication. Keep the grant
 until the job completes, then remove it. Never delete a journal to retry.
+
+## Native engineer sessions
+
+For an engineer with GuestAPI and direct mentions enabled, prepare a dedicated
+guest checkout at the assigned revision and a separate team directory containing
+NORMS.md and LOOPS.md. Verify the origin and sandbox permissions first. Disable
+the lifecycle writer and remove any competing author-handoff.json grant after
+its worker stops. Install one private `session.json` (0600) in the member
+directory. For example, adapt this grant to your enrollment.
+
+```json
+{
+  "Repo": "sample/service", "Member": "reader", "Issue": 42,
+  "Role": "author", "Phase": "implementation", "Scope": "local",
+  "Sender": "U123456", "Since": "1700000000.000001",
+  "Workdir": "/home/agent/workspace/task-42",
+  "TeamDir": "/home/agent/workspace/team",
+  "Head": "0123456789abcdef0123456789abcdef01234567"
+}
+```
+
+With Since, send a direct mention from the specified allowed sender after
+that timestamp. Use exactly one verb and URL following the mention.
+
+| Role | Phase | Message after the mention |
+| --- | --- | --- |
+| author | plan | plan https://github.com/sample/service/issues/42 |
+| reviewer | plan | review plan https://github.com/sample/service/issues/42 |
+| author | implementation | implement https://github.com/sample/service/issues/42 |
+| reviewer | implementation | review https://github.com/sample/service/pull/12 |
+
+Set PR to the pull number for code review. To take over an existing journaled
+handoff, replace Since with Request set to its exact Slack timestamp. Confirm
+the intended issue yourself before binding an existing message. Olympus checks
+the sender and message digest, open issue and exclusive owner label for authors,
+or reviewer assignment for reviews. The configured issue controls the target.
+
+The host hands off a durable ticket under a per-member lock and goes back to
+listening. A detached runner checks enrollment and checkout ancestry, then runs
+`sbx run` with native agent arguments after `--`. The sandbox supplies permission
+settings. There is no Olympus inference timeout or turn budget on this path.
+Local scope instructs the agent to leave changes uncommitted and avoid external
+writes. This is a prompt restriction. Enforce hard boundaries through sandbox
+credentials and network policy. Team scope allows the enrolled agent to follow
+normal publication rules. The model owns phase progression and verification.
+
+Inspect Session in `olympus team supervise status DIR` and the private
+`sessions/` records. A final marker reports complete, waiting or blocked.
+Completion is self-reported. Verify the evidence before accepting it. Waiting
+resumes the same native ID on new addressed sender replies, eligible issue
+comments or changes to a configured PR head or review. A changed guest boot
+allows interrupted work with a saved ID to resume. For a blocked or interrupted
+turn on the same boot, verify the worker has exited before increasing Resume
+in the grant. Missing IDs and ambiguous running records require manual
+reconciliation. Pause, drain and grant removal prevent future dispatches.
+They do not cancel an active agent. Retire the grant after checking the result.

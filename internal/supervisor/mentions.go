@@ -141,7 +141,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "queued" && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
+		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "complete" && j.Phase != "retired" && j.Phase != "waiting-for-human" {
 			pending = append(pending, ts)
 		}
 	}
@@ -251,6 +251,24 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	}
 	j.Digest = key(input.User, input.Text)
 	if j.Phase == "waiting" && enrolled(input.Ts, s.Since) {
+		if g := e.session; g != nil && g.Sender == j.Actor {
+			id := g.id(s.Policy)
+			request := g.Request
+			if request == "" {
+				request = e.SessionRequests[id]
+			}
+			original := e.Mentions[request]
+			if g.matches(s.Policy, input) || original != nil && original.Thread == j.Thread {
+				if request == "" {
+					if e.SessionRequests == nil {
+						e.SessionRequests = map[string]string{}
+					}
+					e.SessionRequests[id] = j.Request
+				}
+				j.Phase = "dispatched"
+				return e.save()
+			}
+		}
 		if e.authorGrant != nil && e.authorGrant.matches(s.Policy, input) {
 			j.Phase = "queued"
 			j.Implementation = e.authorGrant.Issue
