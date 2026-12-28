@@ -282,6 +282,16 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			return nil
 		}
 	}
+	// Only associate requests revalidated for this exact generation.
+	for id, r := range s.Requests {
+		if r.PR == p.Number && r.Head == p.Head && r.Actor == sender && j.freshRequest(r) {
+			saved := e.Receipts[id]
+			if saved.ID != "" && saved.Coverage == "" {
+				saved.Coverage = j.Execution
+				e.Receipts[id] = saved
+			}
+		}
+	}
 	if !now.Before(j.Escalate) {
 		if err := e.notify(ctx, s, j, "escalate", fmt.Sprintf("<@%s> Resolve overdue review %s %s", cfg.Chief, cfg.url(p.Number), p.Head)); err != nil {
 			return err

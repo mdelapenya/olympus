@@ -56,7 +56,7 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 		if actions[q.State] == "" {
 			q.State = "pending"
 		}
-		if job := j.Jobs[r.PR]; job != nil && job.Request == id {
+		if job := j.Jobs[r.PR]; job != nil && (job.Request == id || r.Coverage != "" && r.Coverage == job.Execution) {
 			q.Execution = job.Execution
 			switch job.Phase {
 			case "retired":

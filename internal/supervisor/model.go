@@ -77,6 +77,7 @@ func (p Policy) valid() bool {
 }
 
 type Receipt struct {
+	Coverage                string `json:",omitempty"`
 	ID, Thread, Actor, Head string
 	PR                      int
 	Disposition             string `json:",omitempty"`

@@ -166,3 +166,22 @@ func TestInventoryDoesNotResetDetailBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestCoalescedReceiptsAfterRestart(t *testing.T) {
+	f := setup()
+	r, ok := policy().request("U1", "11.1", "11.1", "<@U2> Please review #1", f.now)
+	if !ok {
+		t.Fatal("request")
+	}
+	r.Head = head
+	f.Requests[r.ID] = r
+	f.tick(t)
+	f.tick(t)
+	f.Requests = nil
+	f.tick(t)
+	e := f.restart()
+	qs := e.requests(f.now)
+	if len(qs) != 2 || e.Runs != 1 || qs[0].State != "confirmed" || qs[1].State != "confirmed" || qs[0].Execution != qs[1].Execution {
+		t.Fatal(qs)
+	}
+}
