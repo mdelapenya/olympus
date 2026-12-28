@@ -122,7 +122,10 @@ The guest fetches the exact objects and checks out the head in a temporary
 repository. It waits for the execution ID before invoking a model. The host
 rechecks enrollment, live assignment, request and lease, posts acceptance,
 and persists release before returning the ID. The guest reviews the patch
-from a clean directory with a fresh session. The host verifies again before
+from a clean directory with a fresh session. Diffs through 512 KiB go to
+standard input. Larger diffs through 8 MiB are available in full as a
+read-only review.patch in that directory for inspection in sections.
+The worker rejects larger patches before release. The host verifies again before
 writing a commit-specific GitHub review. Completion requires reading the
 matching marker, login, commit and verdict back from GitHub. Slack gets the
 link, revision and verdict. GitHub and Slack each have independent write

@@ -600,3 +600,33 @@ func TestReassignmentRequiresNewRequest(t *testing.T) {
 		t.Fatal(j, f.events)
 	}
 }
+
+func TestLargePatchReview(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for name, script := range map[string]string{
+		"git": `if [ "$1" = diff ]; then head -c 1700000 /dev/zero; printf 'last-line'; fi`,
+		"codex": `set -eu
+test "$(wc -c <review.patch)" -eq 1700009
+test "$(tail -c 9 review.patch)" = last-line
+grep -q review.patch
+echo '{"Verdict":"REQUEST_CHANGES","Body":"Verified the end of the patch"}'`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := request{Execution: "large", Repo: "sample/service", Runtime: "codex", Base: base, Head: head, Seconds: 10}
+	raw, _ := json.Marshal(req)
+	var out strings.Builder
+	if err := Guest(t.Context(), strings.NewReader(string(raw)+"\n\"large\"\n"), &out); err != nil || !strings.Contains(out.String(), "REQUEST_CHANGES") {
+		t.Fatal(err, out.String())
+	}
+	for _, limit := range []int{0, 8 << 20} {
+		c := capped{limit: limit}
+		if _, err := c.Write(make([]byte, max(limit, 512<<10)+1)); err == nil || c.Len() != 0 {
+			t.Fatal("oversized input accepted")
+		}
+	}
+}
