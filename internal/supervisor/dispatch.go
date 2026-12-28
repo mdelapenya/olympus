@@ -209,7 +209,7 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 		wire := action
 		interactive := nextPhase(action) != ""
 		if interactive {
-			wire = action + "-v3"
+			wire = action + "-v4"
 		}
 		enc := json.NewEncoder(stdin)
 		if err = enc.Encode(dispatchCall{a, state, wire, retryAfter}); err != nil {
@@ -222,7 +222,10 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 		if err = dec.Decode(&reply); err != nil {
 			return reply, failed
 		}
-		if interactive && reply.Phase == "release-check" && reply.ID == state.ID && reply.Digest == a.Digest {
+		for sequence := 1; interactive && reply.Phase == "release-check"; sequence++ {
+			if reply.ID != state.ID || reply.Digest != a.Digest || sequence > 2 || sequence > 1 && action != "claimed" {
+				return reply, invalid
+			}
 			if err = a.ready(work); err != nil {
 				return reply, err
 			}
@@ -234,10 +237,9 @@ func dispatch(ctx context.Context, dir string, out io.Writer, inspect bool) erro
 					return reply, changed
 				}
 			}
-			if err = enc.Encode(key(state.ID, a.Digest, action, "release")); err != nil {
+			if err = enc.Encode(key(state.ID, a.Digest, action, sequence, "release")); err != nil {
 				return reply, err
 			}
-			stdin.Close()
 			reply = DispatchState{}
 			if err = dec.Decode(&reply); err != nil {
 				return reply, failed

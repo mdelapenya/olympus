@@ -492,8 +492,8 @@ messages with a matching handle prefix are still accepted.
    the guest name as its only argument. Check the immutable sandbox ID and
    running state again in the bridge. Use a pinned, noninteractive transport
    without a TTY to run `olympus-agent assignment-worker`. Upgrade both ends
-   together. The v3 exchange needs live bidirectional pipes for
-   ownership and pause checks before inference, issue publication and the
+   together. The v4 exchange needs live bidirectional pipes for
+   ownership and pause checks before acceptance, inference, issue publication and the
    reviewer ping. Forward stdin
    and stdout unchanged. Keep stderr private. Never boot a stopped guest.
 3. Provision the broker with scoped `GH_TOKEN` and `SLACK_BOT_TOKEN`, read

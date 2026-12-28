@@ -79,6 +79,11 @@ func TestAuthorRecoversOwnAcceptance(t *testing.T) {
 		}
 	})}
 	w.api = service{a.policy(), "git", "bot", "history", client}
+	w.confirm = func() error { return ownership }
+	if _, err := w.notice(t.Context(), "accept", a.Thread, "Accepted"); !errors.Is(err, ownership) || posts != 0 {
+		t.Fatal(err, posts)
+	}
+	w.confirm = func() error { return nil }
 	if _, err := w.notice(t.Context(), "accept", a.Thread, "Accepted"); !errors.Is(err, uncertain) {
 		t.Fatal("trusted sender as author", err)
 	}

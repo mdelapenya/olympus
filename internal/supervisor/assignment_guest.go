@@ -118,7 +118,7 @@ func (w *assignedWorker) notice(ctx context.Context, kind, thread, text string) 
 	id := key(w.State.ID, kind)
 	scan := &messageScan{authorMarker: id}
 	var sent string
-	if kind == "request" && (w.confirm == nil || w.confirm() != nil) {
+	if w.confirm == nil || w.confirm() != nil {
 		return "", ownership
 	}
 	if err := w.once(kind); err == nil {
@@ -441,17 +441,19 @@ func AssignmentGuest(ctx context.Context, in io.Reader, out io.Writer) error {
 		return invalid
 	}
 	if w.Action != "inspect" {
-		action, ok := strings.CutSuffix(w.Action, "-v3")
+		action, ok := strings.CutSuffix(w.Action, "-v4")
 		if !ok || nextPhase(action) == "" {
 			return invalid
 		}
 		w.Action = action
+		sequence := 0
 		w.confirm = func() error {
+			sequence++
 			if err := json.NewEncoder(out).Encode(DispatchState{ID: w.State.ID, Phase: "release-check", Digest: w.Grant.Digest}); err != nil {
 				return err
 			}
 			var ack string
-			if dec.Decode(&ack) != nil || ack != key(w.State.ID, w.Grant.Digest, action, "release") {
+			if dec.Decode(&ack) != nil || ack != key(w.State.ID, w.Grant.Digest, action, sequence, "release") {
 				return ownership
 			}
 			return nil
