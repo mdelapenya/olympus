@@ -518,10 +518,11 @@ func (c *coordinator) implement(ctx context.Context, d *Delivery, i issue) error
 		}
 		return err
 	}
-	d.Head, err = c.git.commit(ctx, d, r, l.Scope)
+	committed, err := c.git.commit(ctx, d, r, l.Scope)
 	if err != nil {
 		return err
 	}
+	d.Head = committed
 	d.Tree = r.Verdict
 	c.record(job, l.Writer, l.Runtime, "checked", c.now())
 	return c.transition(d, "staged")

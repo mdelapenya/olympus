@@ -407,7 +407,7 @@ func (g correctionGraph) verify(ctx context.Context, j Job) error {
 }
 
 func TestCorrectionFences(t *testing.T) {
-	for _, stage := range []string{"before release", "after inference", "before push", "already pushed", "claimed restart", "verify release", "verify result", "verify push"} {
+	for _, stage := range []string{"before release", "after inference", "before push", "already pushed", "claimed restart", "verify release", "verify result", "verify push", "commit failure"} {
 		t.Run(stage, func(t *testing.T) {
 			root := t.TempDir()
 			cfg := policy()
@@ -459,6 +459,15 @@ echo '{"Verdict":"%s","Body":"unused"}'
 				t.Fatal(err)
 			}
 			want := "blocked"
+			if stage == "commit failure" {
+				if err := c.advance(t.Context(), d); err == nil || d.Head != remote || d.Phase != "author-running" {
+					t.Fatal(err, d)
+				}
+				if err := e.save(); err != nil || f.restart().Issues[7].Head != remote {
+					t.Fatal("lost prior head")
+				}
+				return
+			}
 			switch stage {
 			case "already pushed", "before push", "verify push":
 				d.Phase, d.Input, d.Head = "staged", remote, head
