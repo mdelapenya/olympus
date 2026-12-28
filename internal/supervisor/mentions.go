@@ -196,6 +196,15 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	if err := read(); err != nil {
 		return err
 	}
+	replyID := key(j.Execution, "reply")
+	if j.Phase == "running" && j.Verdict != "" && (e.Writes[replyID] == "sent" || e.Writes[replyID] == "posting" && snap.Posts[replyID]) {
+		e.Writes[replyID] = "sent"
+		j.Phase = "verified"
+		if err := e.save(); err != nil {
+			return err
+		}
+		return e.finishMention(work, j)
+	}
 	if input.Ts == "" {
 		return unavailable
 	}
@@ -312,11 +321,11 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	if err = check(); err != nil {
 		return err
 	}
+	j.Verdict = res.Verdict // Saved atomically with the posting intent.
 	if err = e.notify(work, snap, &j.Job, "reply", res.Body); err != nil {
 		return err
 	}
 	j.Phase = "verified"
-	j.Verdict = res.Verdict
 	if err = e.save(); err != nil {
 		return err
 	}

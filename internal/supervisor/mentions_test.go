@@ -313,6 +313,11 @@ func TestMentionRecoversLostSlackResponse(t *testing.T) {
 		t.Fatalf("expected lost response, got %v", err)
 	}
 	f.failure = ""
+	state := f.restart()
+	state.Mentions[root.Ts].Head = head // The old snapshot is no longer available.
+	if err := state.save(); err != nil {
+		t.Fatal(err)
+	}
 	root.Replies, root.LatestReply, root.Thread = 1, "102.1", root.Ts
 	if err := run(); err != nil {
 		t.Fatal(err)
