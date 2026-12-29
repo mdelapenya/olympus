@@ -146,7 +146,14 @@ func checkDetached(t *testing.T, role string) {
 	}
 	ticket.Assignment = g.id(p)
 	write("session-ticket.json", ticket)
-	write("team/agents.json", map[string]any{"reader": map[string]string{"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2"}})
+	installSessionGuest(t, dir)
+	checkSessionRunner(t, dir, p, g)
+}
+
+func installSessionGuest(t *testing.T, dir string) {
+	if err := privatejson.Write(filepath.Join(dir, "team/agents.json"), map[string]any{"reader": map[string]string{"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2"}}, 0600); err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/bin/sh
 case "$1" in
 ls) echo '[{"name":"test","id":"fixture","status":"running"}]' ;;
@@ -161,6 +168,9 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "sbx"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func checkSessionRunner(t *testing.T, dir string, p Policy, g SessionGrant) {
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

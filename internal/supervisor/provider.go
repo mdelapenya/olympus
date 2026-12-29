@@ -70,6 +70,12 @@ func (s service) doCall(ctx context.Context, token, method, path string, in, out
 	operation := key(method, req.URL.Path)
 	identity := path == github+"/graphql" || path == slack+"auth.test"
 	global := identity || strings.HasPrefix(path, s.pulls()+"?") || strings.HasPrefix(path, slack+"conversations.history")
+	meter, optional := ctx.Value(meterKey{}).(githubMeter)
+	if optional && provider == "github" {
+		if err := meter.reserve(); err != nil {
+			return err
+		}
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		if global && ctx.Err() == nil {
@@ -78,6 +84,11 @@ func (s service) doCall(ctx context.Context, token, method, path string, in, out
 		return unavailable
 	}
 	defer resp.Body.Close()
+	if optional && provider == "github" {
+		if err := meter.observe(resp); err != nil {
+			return err
+		}
+	}
 	if resp.StatusCode == 401 {
 		return b.fail(provider, "authentication", "", identity, operation)
 	}
@@ -404,7 +415,12 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 		if page > 100 {
 			return snap, unavailable
 		}
-		if err := s.api(ctx, s.github, fmt.Sprintf("%s?per_page=100&page=%d", s.pulls(), page), nil, &prs); err != nil {
+		if cache, ok := ctx.Value(authorPageKey{}).(*authorPages); ok && cache.policy == s.Policy {
+			prs = cache.rows
+			if prs == nil {
+				break
+			}
+		} else if err := s.api(ctx, s.github, fmt.Sprintf("%s?per_page=100&page=%d", s.pulls(), page), nil, &prs); err != nil {
 			return snap, err
 		}
 		if prs == nil {
@@ -440,7 +456,7 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 				snap.Pulls[p.Number] = p
 			}
 		}
-		if len(prs) < 100 {
+		if cache, ok := ctx.Value(authorPageKey{}).(*authorPages); ok && cache.policy == s.Policy || len(prs) < 100 {
 			break
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mdelapenya/olympus/internal/privatejson"
 	"golang.org/x/sys/unix"
 )
 
@@ -83,9 +82,15 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 	if len(pending) == 0 && len(e.ThreadSessions) == 0 {
 		return nil
 	}
+	// Any launch ends the thread walk, leaving other subscriptions unread.
+	ctx = trackDispatch(ctx, func(pass *githubPass) {
+		for _, st := range e.ThreadSessions {
+			pass.hold(s.Repo, st.PR, st.Issue)
+		}
+	})
 	lock, err := sessionLock(dir)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return nil
+		return pendingTarget(ctx)
 	}
 	if err != nil {
 		return invalid
@@ -102,7 +107,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 			continue
 		}
 		if g.paused(dir) {
-			return problems
+			return errors.Join(problems, pendingTarget(ctx))
 		}
 		st, err := readSession(dir, s.Policy, *g)
 		if err != nil {
@@ -161,10 +166,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 		if err = e.save(); err != nil {
 			return err
 		}
-		if privatejson.WriteDurable(filepath.Join(dir, "session-ticket.json"), ticket, 0600) != nil {
-			return invalid
-		}
-		return errors.Join(problems, launchSession(dir, lock))
+		return errors.Join(problems, e.deliverTicket(ctx, dir, lock, ticket))
 	}
 	return errors.Join(problems, e.threadFeedback(ctx, s, dir, lock))
 }
@@ -182,20 +184,35 @@ func (s service) eventPresent(ctx context.Context, m *Mention) (bool, error) {
 // Watch a verified issue or pull request without interpreting its discussion.
 func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock *os.File) error {
 	for thread, st := range e.ThreadSessions {
+		if target, ok := ctx.Value(targetThreadKey{}).(string); ok && target != thread {
+			continue
+		}
 		recovering := st.State == "interrupted" || st.State == "running"
-		if st.State != "waiting" && !recovering || st.PR <= 0 && st.Issue <= 0 || st.Session == "" || st.Started.IsZero() {
+		if st.State != "waiting" && !recovering || st.PR <= 0 && st.Issue <= 0 {
 			continue
 		}
 		if e.session != nil && (st.PR > 0 && e.linkedPR(*e.session) == st.PR || st.Issue > 0 && e.session.Issue == st.Issue) {
 			continue
 		}
 		m := e.Mentions[st.Event]
-		if m == nil || m.anchor() != thread || m.Phase != "dispatched" {
+		if st.Session == "" || st.Started.IsZero() || m == nil || m.anchor() != thread || m.Phase != "dispatched" {
+			if targeted(ctx) {
+				return interrupted
+			}
+			if pass, ok := ctx.Value(passKey{}).(*githubPass); ok {
+				pass.hold(s.Repo, st.PR, st.Issue)
+			}
 			continue
 		}
 		t := sessionTicket{Event: st.Event, Thread: m.Thread, Anchor: thread, EventActor: m.Actor, Assignment: st.Assignment}
 		g, err := eventGrant(dir, s.Policy, t)
 		if err != nil || g.paused(dir) || g.id(s.Policy) != st.Assignment {
+			if targeted(ctx) {
+				return changed
+			}
+			if pass, ok := ctx.Value(passKey{}).(*githubPass); ok {
+				pass.hold(s.Repo, st.PR, st.Issue)
+			}
 			continue
 		}
 		if recovering {
@@ -243,10 +260,7 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 		if !present {
 			continue
 		}
-		if privatejson.WriteDurable(filepath.Join(dir, "session-ticket.json"), t, 0600) != nil {
-			return invalid
-		}
-		return launchSession(dir, lock)
+		return e.deliverTicket(ctx, dir, lock, t)
 	}
 	return nil
 }

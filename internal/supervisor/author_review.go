@@ -1,10 +1,45 @@
 package supervisor
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 )
+
+// Scope the reusable list to one scheduled cycle and provider identity.
+// Recovery and targeted reads never inherit this context.
+type authorPageKey struct{}
+type authorPages struct {
+	policy Policy
+	rows   []remotePR
+}
+
+func (s service) discoverAuthor(ctx context.Context, g SessionGrant) (int, error) {
+	if err := s.githubIdentity(ctx); err != nil {
+		return 0, err
+	}
+	rows, err := pages[remotePR](ctx, s, s.pulls())
+	if err != nil {
+		return 0, err
+	}
+	snap := newSnapshot()
+	for _, pr := range rows {
+		p, err := s.convert(pr)
+		if err != nil || !p.Open || snap.Pulls[p.Number].Number != 0 {
+			return 0, unavailable
+		}
+		snap.Pulls[p.Number] = p
+		snap.observeAuthor(&g, s.Policy, pr)
+	}
+	if cache, ok := ctx.Value(authorPageKey{}).(*authorPages); ok {
+		cache.policy, cache.rows = s.Policy, rows
+	}
+	if snap.authorPR < 0 {
+		return 0, changed
+	}
+	return snap.authorPR, nil
+}
 
 // Bind the issue grant to an open pull without changing the native session
 // identity. Only the enrolled author's own header can establish the link.

@@ -320,7 +320,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 			if cfg.secondary {
 				return nil
 			}
-			if e.Backlog.pending() || e.feed.discoveryPending(e.Mentions) {
+			if e.Backlog.pending() || e.feed.discoveryPending(e.Mentions) || e.feed.githubDeferred(p.Number) {
 				return nil
 			}
 			if !now.Before(j.Escalate) {

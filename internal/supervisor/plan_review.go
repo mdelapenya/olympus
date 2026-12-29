@@ -330,6 +330,11 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 	if e.paused() {
 		return nil
 	}
+	ctx = context.WithValue(ctx, authorPageKey{}, &authorPages{})
+	return e.withReviewConfig(ctx, dir, func() error { return e.scheduledCycle(ctx, s, dir) })
+}
+
+func (e *engine) withReviewConfig(ctx context.Context, dir string, run func() error) error {
 	if e.Policy.GuestAPI {
 		if err := e.ready(ctx); err != nil {
 			return err
@@ -360,7 +365,11 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 	if readPrivate(filepath.Join(dir, "author-handoff.json"), &grant) == nil {
 		e.authorGrant = &grant
 	}
-	err = e.mentions(ctx, s, dir)
+	return run()
+}
+
+func (e *engine) scheduledCycle(ctx context.Context, s service, dir string) error {
+	err := e.mentions(ctx, s, dir)
 	if errors.Is(err, invalid) {
 		return err
 	}

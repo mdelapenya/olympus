@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mdelapenya/olympus/internal/privatejson"
 	"golang.org/x/sys/unix"
 )
 
@@ -211,10 +210,11 @@ func (j *Journal) refreshReviews(dir string) {
 	}
 }
 func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention, observed Pull) error {
+	ctx = trackDispatch(ctx, func(pass *githubPass) { pass.hold(s.Repo, r.PR, 0) })
 	c := e.native
 	lock, err := sessionLock(c.dir)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return nil
+		return pendingTarget(ctx)
 	}
 	if err != nil {
 		return invalid
@@ -229,7 +229,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if prior.Head != "" && prior.Head == observed.Head && prior.Request == r.ID && (prior.Status.State == "waiting" || prior.Status.State == "complete") {
 		// Check the cheaper GitHub snapshot before reading the Slack thread again.
 		if prior.Status.Session == "" {
-			return nil
+			return pendingTarget(ctx)
 		}
 		d, err := s.discussionSnapshot(ctx, r.PR, true, observed.Author)
 		if err != nil {
@@ -252,7 +252,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	}
 	g := c.grant(s.Policy, p.Number, p.Head, m.Actor, m.Request)
 	if g.paused(c.dir) {
-		return nil
+		return pendingTarget(ctx)
 	}
 
 	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
@@ -283,7 +283,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		ticket.Thread = notice.Thread
 	}
 	if st.State != "" && st.Session == "" {
-		return nil
+		return pendingTarget(ctx)
 	}
 	if st.State == "running" || st.State == "interrupted" {
 		boot, err := g.boot(ctx, s.Policy)
@@ -309,6 +309,9 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		}
 	}
 	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
+		if targeted(ctx) {
+			return interrupted
+		}
 		if err = e.transferReview(ctx, s.Policy, r, j); err != nil {
 			return err
 		}
@@ -318,10 +321,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err = e.save(); err != nil {
 		return err
 	}
-	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
-		return invalid
-	}
-	return launchSession(c.dir, lock)
+	return e.deliverTicket(ctx, c.dir, lock, ticket)
 }
 func (c *reviewEnrollment) canReplace(j *Job, r Receipt) bool {
 	return interruptedReview(j, r) && j.Execution == c.Replace[r.PR]

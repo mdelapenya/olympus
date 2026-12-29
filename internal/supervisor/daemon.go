@@ -28,6 +28,7 @@ func guestClient(dir, guest string) *http.Client {
 // deduplicates replay against its independent execution journal.
 type channelRef struct{ Thread, Actor, Via, Digest string }
 type channelState struct {
+	Started    time.Time
 	Incomplete bool `json:",omitempty"`
 	Version    int
 	LastScan   time.Time
@@ -37,11 +38,15 @@ type channelState struct {
 	Pending    map[string]map[string]channelRef
 }
 type subscription struct {
-	slackMu   sync.Mutex
-	policy    Policy
-	dir, path string
-	config    mentionConfig
-	wake      chan struct{}
+	github     *githubInbox
+	githubWake chan struct{}
+	consumed   time.Time // member loop only
+	cursor     string
+	slackMu    sync.Mutex
+	policy     Policy
+	dir, path  string
+	config     mentionConfig
+	wake       chan struct{}
 }
 type channelGroup struct {
 	members     []*subscription
@@ -74,6 +79,9 @@ func (f *subscription) deliver(queue func(string, string, string, string, string
 	}
 	for ts, r := range st.Pending[f.policy.Bot] {
 		queue(ts, r.Thread, r.Actor, r.Via, r.Digest)
+	}
+	if !st.Incomplete && !st.Backlog.pending() {
+		f.consumed = st.Started
 	}
 	return nil
 }
@@ -128,6 +136,7 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 }
 
 func (g *channelGroup) scan(ctx context.Context, s service) error {
+	started := time.Now().UTC()
 	var st channelState
 	if err := readPrivate(g.path, &st); os.IsNotExist(err) {
 		st = channelState{Version: 1, Pending: map[string]map[string]channelRef{}}
@@ -175,6 +184,7 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 	st.Backlog, st.Replies = e.MentionBacklog, e.ReplyCursors
 	st.Incomplete = err != nil
 	if err == nil {
+		st.Started = started
 		st.LastScan = time.Now().UTC()
 		st.Reader = s.Handle
 	}
@@ -248,6 +258,17 @@ func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
 	var wg sync.WaitGroup
 	wg.Go(func() { teamlan.Run(ctx, root, lanMembers(groups)) })
 	var logMu sync.Mutex
+	reportWake := func(err error) {
+		logMu.Lock()
+		defer logMu.Unlock()
+		fmt.Fprintln(diag, err)
+	}
+	hub, err := openGithubInbox(root, groups)
+	if err != nil {
+		reportWake(err)
+	} else if hub != nil {
+		wg.Go(func() { hub.run(ctx, reportWake) })
+	}
 	run := func(label string, interval time.Duration, fn func() error) {
 		wg.Go(func() {
 			var schedule retrySchedule

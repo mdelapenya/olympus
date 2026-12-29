@@ -22,9 +22,10 @@ type providerRequest struct {
 	Body        json.RawMessage
 }
 type providerResponse struct {
-	RetryAfter string
-	Status     int
-	Body       json.RawMessage
+	Remaining, Reset string
+	RetryAfter       string
+	Status           int
+	Body             json.RawMessage
 }
 
 func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -59,6 +60,8 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, unavailable
 	}
 	header := make(http.Header)
+	header.Set("X-RateLimit-Remaining", reply.Remaining)
+	header.Set("X-RateLimit-Reset", reply.Reset)
 	if at := retryAfter(reply.RetryAfter, time.Now()); !at.IsZero() {
 		header.Set("Retry-After", at.UTC().Format(http.TimeFormat))
 	}
@@ -94,7 +97,7 @@ func (r providerRequest) allowed(u *url.URL, repo, channel string) bool {
 		return r.Method == "POST" && u.RawQuery == "" && json.Unmarshal(r.Body, &query) == nil && query["query"] == "{viewer{login}}"
 	}
 	route, ok := strings.CutPrefix(u.Path, "/repos/"+repo)
-	return ok && (r.Method == "GET" && reviewRead.MatchString(route) || r.Method == "POST" && u.RawQuery == "" && reviewWrite.MatchString(route))
+	return ok && (r.Method == "GET" && (route == "" && u.RawQuery == "" || reviewRead.MatchString(route)) || r.Method == "POST" && u.RawQuery == "" && reviewWrite.MatchString(route))
 }
 
 // ReviewAPI runs only behind the trusted foreground bridge.
@@ -121,7 +124,7 @@ func ReviewAPI(ctx context.Context, repo, channel, githubToken, bot string, in i
 	} else if err != nil || !json.Valid(data) {
 		return unavailable
 	}
-	return json.NewEncoder(out).Encode(providerResponse{resp.Header.Get("Retry-After"), resp.StatusCode, data})
+	return json.NewEncoder(out).Encode(providerResponse{Remaining: resp.Header.Get("X-RateLimit-Remaining"), Reset: resp.Header.Get("X-RateLimit-Reset"), RetryAfter: resp.Header.Get("Retry-After"), Status: resp.StatusCode, Body: data})
 }
 
 // Validate and authenticate the exact request that will be sent.

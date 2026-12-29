@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -180,6 +181,7 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
+	launch             func(string, *os.File) error
 	ThreadSessions     map[string]SessionStatus `json:",omitempty"`
 	AuthorAssignment   string                   `json:",omitempty"`
 	AuthorPR           int                      `json:",omitempty"`

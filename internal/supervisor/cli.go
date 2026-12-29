@@ -108,6 +108,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	}
 	ctx = withRetries(ctx, state.Providers)
 	var incoming <-chan struct{}
+	var githubIncoming <-chan struct{}
 	if feed != nil {
 		if cfg != feed.policy {
 			return invalid
@@ -115,6 +116,7 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 		ctx = withSlackGate(ctx, feed)
 		state.feed = feed
 		incoming = feed.wake
+		githubIncoming = feed.githubWake
 	}
 	for id, plan := range state.Plans {
 		if plan == nil || plan.Execution != id || !name.MatchString(id) || plan.Issue <= 0 || cfg.PlanInbox == "" {
@@ -251,7 +253,9 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	delay := time.Minute
 	for ctx.Err() == nil && !exists(drain) {
 		if !paused() {
-			err := e.lockedReviewCycle(ctx, svc, dir)
+			started := time.Now().UTC()
+			var pass githubPass
+			err := e.lockedReviewCycle(context.WithValue(ctx, passKey{}, &pass), svc, dir)
 			if err == nil && cfg.Lifecycle.Enabled && !exists(drain) && !reviewerPaused() {
 				err = co.cycle(ctx)
 			}
@@ -273,8 +277,12 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 				delay = min(delay, time.Minute)
 			}
 			state.NextScan = time.Now().UTC().Add(delay)
+			success := err == nil && !reviewerPaused() && !exists(drain) && ctx.Err() == nil
 			if err = e.save(); err != nil {
 				return err
+			}
+			if success && feed != nil && feed.github != nil {
+				feed.completeScheduled(started, state.Mentions, pass)
 			}
 		}
 		if paused() {
@@ -290,6 +298,13 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	idle:
 		for time.Now().Before(until) && !exists(drain) {
 			select {
+			case <-githubIncoming:
+				if !reviewerPaused() && !exists(drain) {
+					if err := e.consumeGithub(wait, svc, feed); errors.Is(err, invalid) {
+						stop()
+						return invalid
+					}
+				}
 			case <-incoming:
 				break idle
 			case <-wake:

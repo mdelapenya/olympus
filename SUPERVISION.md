@@ -73,6 +73,67 @@ A missing or invalid manifest or policy prevents startup. A running member's
 temporary failure does not stop peer loops. Inspect daemon stderr for scanner
 failures and the individual journal for execution failures.
 
+## Optional GitHub wakeups
+
+The daemon can consume the private [relay](WEBHOOKS.md) over mutual TLS.
+Leave this off until the operator verifies baseline GitHub capacity for
+scheduled polling and fresh author checks, including runner recovery.
+Issue-only team authors require a complete open PR list under their own
+identity even with wakeups disabled. Multiple matches or incomplete pages
+defer release. Explicit PR grants remain pinned.
+
+Upgrade the guest provider bridge first. It must allow authenticated
+`GET /repos/{owner}/{repo}` for the pinned repository and forward GitHub
+rate limit and retry headers. Verify the canonical full name and numeric ID
+with the repository administrator. Keep the host key out of guest mounts.
+Use a private 0600 `github-wake.json` in the daemon root. This example uses
+synthetic IDs and paths.
+
+```json
+{
+  "enabled": true,
+  "url": "https://relay.example.invalid",
+  "ca_file": "/private/relay/ca.pem",
+  "cert_file": "/private/relay/host.pem",
+  "key_file": "/private/relay/host.key",
+  "routes": [{
+    "observer": "sample",
+    "installation_id": 20,
+    "repository_id": 10,
+    "repository": "sample/service",
+    "members": ["reader"],
+    "reading_installations": {"reader": 30}
+  }],
+  "budgets": [{"installation_id": 30, "requests_per_hour": 120}]
+}
+```
+
+Use the observer installation in the route and each member's reading App
+installation in `reading_installations`. Allocate disjoint shares across
+hosts. Members using the same installation share a rolling hour of optional
+GitHub reads on this host. Missing mappings or zero allowance disable those
+reads. Preserve the private 0600 `github-inbox.json` across restarts. It holds
+pending work per member, generation checkpoints and usage. After disk loss
+keep optional reads disabled for a full hour to avoid double spending.
+
+Use the same drain and restart procedure as for policy changes. Include
+only enrolled primary repositories or explicit additional reviewer grants.
+The host checks repository metadata before targeted provider work. Resolve
+renames and transfers manually. Reconcile retained work under the original
+policy before removing a route. Disabled or removed routes can leave
+unprocessed entries on disk.
+
+The daemon saves each batch before acknowledging it. A member can wake
+between scans to recheck a single object and its authorized sessions.
+Ordinary jobs and plan actions wait for scheduled reconciliation. Missing
+request notices wait for a later successful channel scan and member intake.
+Inspect daemon stderr for relay failures and lag over five minutes, and
+compare pending entries with member journals, provider health and usage.
+Repeated pagination failures or a read larger than the allowance need
+operator investigation. Keep regular scans enabled. To stop the consumer,
+set `enabled` to false and restart. Preserve the inbox and reconcile
+before decommissioning the host binding.
+
 ## Store decision
 
 Use bd 1.4.2 with Dolt 2.9.1 in server mode, in a private operator workspace

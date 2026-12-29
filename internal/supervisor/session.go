@@ -30,6 +30,7 @@ type SessionGrant struct {
 }
 
 type SessionStatus struct {
+	Delivery                                string `json:",omitempty"`
 	Alert                                   string `json:",omitempty"`
 	Discussion                              string `json:",omitempty"`
 	Issue                                   int    `json:",omitempty"`
@@ -40,6 +41,7 @@ type SessionStatus struct {
 	Started, Updated                        time.Time
 }
 type sessionTicket struct {
+	Delivery                  string        `json:",omitempty"`
 	Anchor                    string        `json:",omitempty"`
 	Alert                     string        `json:",omitempty"`
 	Previous                  string        `json:",omitempty"`
@@ -427,8 +429,16 @@ func sessionDue(st SessionStatus, g SessionGrant, event, boot string) bool {
 // consume it, including across member restarts.
 func (e *engine) dispatchSession(ctx context.Context, s service, dir string) error {
 	g := e.session
+	if g != nil {
+		ctx = trackDispatch(ctx, func(pass *githubPass) {
+			pass.hold(s.Repo, e.linkedPR(*g), g.Issue)
+			if g.Role == "author" && g.PR == 0 && g.Scope == "team" {
+				pass.author = e.Journal
+			}
+		})
+	}
 	if g == nil || g.paused(dir) {
-		return nil
+		return pendingTarget(ctx)
 	}
 	request := g.Request
 	if request == "" {
@@ -436,7 +446,7 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	}
 	m := e.Mentions[request]
 	if m == nil {
-		return nil
+		return pendingTarget(ctx)
 	}
 	if m.Phase != "dispatched" && m.Phase != "complete" {
 		return changed
@@ -449,7 +459,7 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	}
 	lock, err := sessionLock(dir)
 	if errors.Is(err, unix.EWOULDBLOCK) {
-		return nil
+		return pendingTarget(ctx)
 	}
 	if err != nil {
 		return invalid
@@ -461,6 +471,19 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	}
 	ticket := sessionTicket{Assignment: st.Assignment, Thread: m.Thread, Resume: g.Resume}
 	if g.Role == "author" && g.Scope == "team" {
+		if g.PR == 0 {
+			n, err := s.discoverAuthor(ctx, *g)
+			if err != nil {
+				return err
+			}
+			e.AuthorAssignment, e.AuthorPR = g.id(s.Policy), n
+			if err = e.save(); err != nil {
+				return err
+			}
+			if target, ok := ctx.Value(targetPRKey{}).(int); ok && target != n {
+				return nil
+			}
+		}
 		ticket.AuthorPR = e.linkedPR(*g)
 	}
 	if g.Scope == "team" {
@@ -468,7 +491,7 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 			return err
 		}
 	}
-	if st.State == "complete" && ticket.AuthorPR == 0 && !ticket.newAlert(st) || st.State == "blocked" && g.Resume <= st.Resume {
+	if st.State == "complete" && ticket.AuthorPR == 0 && !(g.Scope == "team" && g.Role == "reviewer" && g.PR > 0) && !ticket.newAlert(st) || st.State == "blocked" && g.Resume <= st.Resume {
 		return nil
 	}
 	boot := ""
@@ -495,9 +518,6 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 		return nil
 	}
 
-	if err = privatejson.WriteDurable(filepath.Join(dir, "session-ticket.json"), ticket, 0600); err != nil {
-		return invalid
-	}
 	if m.Phase != "dispatched" {
 		m.Phase = "dispatched"
 		m.Routing = ""
@@ -505,7 +525,78 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 			return err
 		}
 	}
-	return launchSession(dir, lock)
+	return e.deliverTicket(ctx, dir, lock, ticket)
+}
+
+var ticketID = regexp.MustCompile("^[0-9a-f]{24}$")
+
+// The runner inherits session.lock and checkpoints before starting a command.
+// Once we reacquire the lock, a valid ticket without a checkpoint was abandoned.
+// Its assignment may never run again, for example after a PR closes.
+func (t sessionTicket) replaceable(dir string, p Policy, nextAssignment string) bool {
+	if !ticketID.MatchString(t.Assignment) || !stamp.MatchString(t.Thread) || t.Event == "" || t.Delivery != "" && !ticketID.MatchString(t.Delivery) {
+		return false
+	}
+	if g := t.Review; g != nil && (g.id(p) != t.Assignment || g.PR <= 0 || g.Head != t.Event || !sha.MatchString(g.Head)) {
+		return false
+	}
+	// Legacy tickets predate delivery checkpoints. A verified retry of the
+	// same assignment also needs no cross-assignment checkpoint comparison.
+	if t.Delivery == "" || t.Assignment == nextAssignment {
+		return true
+	}
+	var st SessionStatus
+	err := readPrivate(filepath.Join(dir, "sessions", t.Assignment+".json"), &st)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || st.Assignment != t.Assignment || st.Session != "" && !sessionUUID.MatchString(st.Session) {
+		return false
+	}
+	// A retry can die before saving its own delivery, leaving the previous
+	// checkpoint (possibly from before delivery IDs). Such retries require
+	// an existing native session. Only a matching first launch can lack one.
+	if st.Delivery != "" && !ticketID.MatchString(st.Delivery) {
+		return false
+	}
+	switch st.State {
+	case "running", "interrupted", "launch-failed", "blocked", "waiting", "complete":
+		return st.Delivery == t.Delivery || st.Session != ""
+	default:
+		return false
+	}
+}
+
+func (e *engine) deliverTicket(ctx context.Context, dir string, lock *os.File, t sessionTicket) error {
+	if ctx.Err() != nil || disabled(dir) {
+		return changed
+	}
+	path := filepath.Join(dir, "session-ticket.json")
+	var prior sessionTicket
+	if err := readPrivate(path, &prior); err == nil {
+		if !prior.replaceable(dir, e.Policy, t.Assignment) {
+			return interrupted
+		}
+	} else if !os.IsNotExist(err) {
+		return invalid
+	}
+	t.Delivery = key(t, time.Now().UTC())
+	if privatejson.WriteDurable(path, t, 0600) != nil {
+		return invalid
+	}
+	launch := e.launch
+	if launch == nil {
+		launch = launchSession
+	}
+	if err := launch(dir, lock); err != nil {
+		if os.Remove(path) != nil {
+			return invalid
+		}
+		return err
+	}
+	// Targeted fan-out may have additional owners. Revisit after the runner
+	// releases the lock, including if exec or its first checkpoint failed.
+	return pendingTarget(ctx)
 }
 func launchSession(dir string, lock *os.File) error {
 	exe, err := os.Executable()
@@ -535,10 +626,23 @@ func runSession(ctx context.Context, dir string, p Policy) error {
 	if err != nil || statErr != nil || !os.SameFile(file, named) || unix.Flock(3, unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return invalid
 	}
+	return runLockedSession(ctx, dir, p, lock)
+}
+
+func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) (result error) {
 	var ticket sessionTicket
-	if readPrivate(filepath.Join(dir, "session-ticket.json"), &ticket) != nil {
+	path := filepath.Join(dir, "session-ticket.json")
+	if readPrivate(path, &ticket) != nil {
 		return invalid
 	}
+	// No command has started before the first durable checkpoint. Release
+	// this slot on a known startup failure even if the PR is now closed.
+	checkpointed := false
+	defer func() {
+		if !checkpointed && ticket.Delivery != "" && os.Remove(path) != nil {
+			result = invalid
+		}
+	}()
 	g, err := ticketGrant(dir, p, ticket)
 	if err != nil || g == nil || g.paused(dir) || ticket.Assignment != g.id(p) || ticket.Resume != g.Resume {
 		return invalid
@@ -571,7 +675,17 @@ func runSession(ctx context.Context, dir string, p Policy) error {
 		return invalid
 	}
 	promptGrant := *g
+	if g.Role == "author" && g.Scope == "team" && g.PR == 0 {
+		s := service{p, "guest", "guest", "guest", guestClient(dir, p.Guest)}
+		n, err := s.discoverAuthor(ctx, *g)
+		if err != nil || n != ticket.AuthorPR {
+			return changed
+		}
+	}
 	if ticket.AuthorPR > 0 {
+		if g.Role != "author" || g.Scope != "team" || g.PR != 0 && ticket.AuthorPR != g.PR {
+			return changed
+		}
 		promptGrant.PR = ticket.AuthorPR
 	}
 	if st.Session == "" && ticket.Previous != "" && ticket.Review != nil && sessionUUID.MatchString(ticket.Previous) {
@@ -606,12 +720,14 @@ func runSession(ctx context.Context, dir string, p Policy) error {
 	if err != nil {
 		return err
 	}
+	st.Delivery = ticket.Delivery
 	st.State, st.Event, st.Boot, st.Resume = "running", ticket.Event, boot, g.Resume
 	st.Started = time.Now().UTC()
 	st.Turns++
 	if err = save(); err != nil {
 		return invalid
 	}
+	checkpointed = true
 	if err = cmd.Start(); err != nil {
 		st.State = "launch-failed"
 		return save()
