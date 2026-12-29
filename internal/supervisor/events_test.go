@@ -133,3 +133,19 @@ func TestReviewInAuthorThread(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidMarkerRetainsSubscription(t *testing.T) {
+	for _, ref := range []string{"issue", "pull"} {
+		st := SessionStatus{Session: nativeID}
+		if ref == "issue" {
+			st.Issue = 42
+		} else {
+			st.PR = 31
+		}
+		var summary string
+		_, err := sessionEvents(strings.NewReader(`{"type":"item.completed","item":{"type":"agent_message","text":"unexpected ending"}}`), "codex", &st, func() error { return nil }, &summary)
+		if err == nil || st.Issue+st.PR == 0 {
+			t.Errorf("%s subscription lost after bad marker: %v", ref, err)
+		}
+	}
+}

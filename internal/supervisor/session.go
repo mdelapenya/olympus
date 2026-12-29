@@ -247,7 +247,7 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 	}
 	lines := strings.Split(strings.TrimSpace(last), "\n")
 	marker := terminalMarker(lines[len(lines)-1])
-	st.Issue = 0
+	// Validate the whole marker before replacing a live subscription.
 	if ref, ok := strings.CutPrefix(marker, waitingMarker+" issue #"); ok {
 		n, err := strconv.Atoi(ref)
 		if err != nil || n < 1 || strconv.Itoa(n) != ref {
@@ -261,20 +261,23 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 		if err != nil || n < 1 || strconv.Itoa(n) != ref {
 			return "", interrupted
 		}
-		st.PR = n
+		st.PR, st.Issue = n, 0
 		return "waiting", nil
 	}
-	st.PR = 0
+	var state string
 	switch marker {
 	case completeMarker:
-		return "complete", nil
+		state = "complete"
 	// Older prompts placed these descriptions on the same line as the markers.
 	case waitingMarker, waitingMarker + " for another event":
-		return "waiting", nil
+		state = "waiting"
 	case blockedMarker, blockedMarker + " for a concrete blocker":
-		return "blocked", nil
+		state = "blocked"
+	default:
+		return "", interrupted
 	}
-	return "", interrupted
+	st.PR, st.Issue = 0, 0
+	return state, nil
 }
 
 func terminalMarker(line string) string {
@@ -764,11 +767,13 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		return save()
 	}
 	var summary string
+	priorPR, priorIssue := st.PR, st.Issue
 	state, err := sessionEvents(stdout, p.Runtime, &st, save, &summary)
 	if err != nil {
 		_, _ = io.Copy(io.Discard, stdout)
 	}
 	if waitErr := cmd.Wait(); err != nil || waitErr != nil {
+		st.PR, st.Issue = priorPR, priorIssue
 		state = "interrupted"
 	}
 	if summary != "" {
