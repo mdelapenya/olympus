@@ -27,6 +27,7 @@ type reviewEnrollment struct {
 	dir                                string
 }
 type ReviewSession struct {
+	Previous      string `json:",omitempty"`
 	Request, Head string
 	Status        SessionStatus
 }
@@ -98,7 +99,7 @@ func (j *Journal) nativePR(n int) bool {
 // A supplied SHA fences initial delivery. After a native session accepted
 // this exact receipt the assignment follows the PR, still checked on every head.
 func (v ReviewSession) accepted(r Receipt) bool {
-	return v.Request == r.ID && sha.MatchString(v.Head) && sessionUUID.MatchString(v.Status.Session) && v.Status.Turns > 0
+	return v.Request == r.ID && sha.MatchString(v.Head) && (sessionUUID.MatchString(v.Status.Session) && v.Status.Turns > 0 || sessionUUID.MatchString(v.Previous))
 }
 
 // Re-read both sources, including the original Slack digest, before release.
@@ -158,6 +159,10 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 		return nil
 	}
 	sort.Slice(ids, func(i, j int) bool {
+		left, right := e.Receipts[ids[i]], e.Receipts[ids[j]]
+		if a, b := e.ReviewSessions[left.PR].accepted(left), e.ReviewSessions[right.PR].accepted(right); a != b {
+			return a
+		}
 		return slackTime(e.nativeRequest(e.Receipts[ids[i]]).Request).After(slackTime(e.nativeRequest(e.Receipts[ids[j]]).Request))
 	})
 	var cfg mentionConfig
@@ -215,7 +220,12 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return invalid
 	}
 	defer lock.Close()
+	e.refreshReviews(c.dir)
 	prior := e.ReviewSessions[r.PR]
+	var notice sessionTicket
+	if err = e.alert(ctx, s, reviewOwner(r.PR), prior.Status, &notice); err != nil {
+		return err
+	}
 	if prior.Head != "" && prior.Head == observed.Head && prior.Request == r.ID && (prior.Status.State == "waiting" || prior.Status.State == "complete") {
 		// Check the cheaper GitHub snapshot before reading the Slack thread again.
 		if prior.Status.Session == "" {
@@ -229,7 +239,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		if err = observeDiscussion(c.dir, &prior.Status, &probe, d); err != nil {
 			return err
 		}
-		if !probe.discussionChanged(prior.Status) {
+		if !probe.discussionChanged(prior.Status) && !notice.newAlert(prior.Status) {
 			return nil
 		}
 	}
@@ -256,12 +266,22 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if e.ReviewSessions == nil {
 		e.ReviewSessions = map[int]ReviewSession{}
 	}
-	record := ReviewSession{r.ID, p.Head, st}
+	record := ReviewSession{Request: r.ID, Head: p.Head, Status: st}
+	if prior.accepted(r) && st.Session == "" {
+		record.Previous = prior.Previous
+		if prior.Status.State == "waiting" || prior.Status.State == "complete" {
+			record.Previous = prior.Status.Session
+		}
+	}
 	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
 		record.Request = old.Request
 	}
 	e.ReviewSessions[p.Number] = record
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
+	if notice.Alert != "" {
+		ticket.Alert = notice.Alert
+		ticket.Thread = notice.Thread
+	}
 	if st.State != "" && st.Session == "" {
 		return nil
 	}

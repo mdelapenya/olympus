@@ -35,7 +35,14 @@ func eventGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 	if err != nil || !stamp.MatchString(t.Thread) || slackTime(t.Event).Before(slackTime(t.Thread)) || !c.accepts(p, t.EventActor, t.Event) || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !cfg.allowed(p, t.EventActor) || !slackTime(t.Event).After(slackTime(cfg.Since)) || t.Review != nil || t.AuthorPR != 0 || t.Resume != 0 {
 		return nil, badHandoff
 	}
-	g := c.eventGrant(p, t.Thread)
+	anchor := t.Thread
+	if t.Anchor != "" {
+		if !stamp.MatchString(t.Anchor) {
+			return nil, badHandoff
+		}
+		anchor = t.Anchor
+	}
+	g := c.eventGrant(p, anchor)
 	return &g, nil
 }
 
@@ -69,7 +76,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 	}
 	var pending []*Mention
 	for _, m := range e.Mentions {
-		if m != nil && m.Phase == "event" {
+		if m != nil && m.Phase == "event" && m.Owner == "" {
 			pending = append(pending, m)
 		}
 	}
@@ -88,7 +95,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 	sort.Slice(pending, func(i, j int) bool { return slackTime(pending[i].Request).Before(slackTime(pending[j].Request)) })
 	var problems error
 	for _, m := range pending {
-		ticket := sessionTicket{Event: m.Request, EventActor: m.Actor, Thread: m.Thread}
+		ticket := sessionTicket{Event: m.Request, EventActor: m.Actor, Thread: m.Thread, Anchor: m.anchor()}
 		g, err := eventGrant(dir, s.Policy, ticket)
 		if err != nil {
 			problems = errors.Join(problems, err)
@@ -104,7 +111,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 		if st.State == "waiting" || st.State == "complete" || st.State == "blocked" {
 			// Commit the last delivery before replacing its timestamp, even if an
 			// earlier event was discovered out of order after a disconnected interval.
-			if prior := e.Mentions[st.Event]; prior != nil && prior.Thread == m.Thread && prior.Phase == "event" {
+			if prior := e.Mentions[st.Event]; prior != nil && prior.anchor() == m.anchor() && prior.Phase == "event" {
 				prior.Phase = "dispatched"
 				if err = e.save(); err != nil {
 					return err
@@ -150,7 +157,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 		if e.ThreadSessions == nil {
 			e.ThreadSessions = map[string]SessionStatus{}
 		}
-		e.ThreadSessions[m.Thread] = st
+		e.ThreadSessions[m.anchor()] = st
 		if err = e.save(); err != nil {
 			return err
 		}
@@ -183,10 +190,10 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 			continue
 		}
 		m := e.Mentions[st.Event]
-		if m == nil || m.Thread != thread || m.Phase != "dispatched" {
+		if m == nil || m.anchor() != thread || m.Phase != "dispatched" {
 			continue
 		}
-		t := sessionTicket{Event: st.Event, Thread: thread, EventActor: m.Actor, Assignment: st.Assignment}
+		t := sessionTicket{Event: st.Event, Thread: m.Thread, Anchor: thread, EventActor: m.Actor, Assignment: st.Assignment}
 		g, err := eventGrant(dir, s.Policy, t)
 		if err != nil || g.paused(dir) || g.id(s.Policy) != st.Assignment {
 			continue

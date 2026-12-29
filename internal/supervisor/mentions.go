@@ -14,6 +14,9 @@ import (
 
 // Mention retains the reference and digest, never the Slack conversation.
 type Mention struct {
+	Anchor         string `json:",omitempty"`
+	Subject        int    `json:",omitempty"`
+	Owner          string `json:",omitempty"`
 	Routing        string `json:",omitempty"`
 	Operator       string `json:",omitempty"`
 	Implementation int    `json:",omitempty"`
@@ -317,6 +320,8 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		return e.save()
 	}
 	if (j.Phase == "waiting" || e.native.recoverEvent(s.Policy, j) && e.Writes[replyID] == "sent") && e.native.accepts(s.Policy, j.Actor, j.Request) {
+		e.refreshReviews(e.native.dir)
+		e.bindEvent(j, input.Text)
 		j.Phase = "event"
 		j.Routing = ""
 		return e.save()

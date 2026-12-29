@@ -73,6 +73,17 @@ func TestNativeThreadEvents(t *testing.T) {
 	if !ticket.due(st, *g, "") {
 		t.Fatal("delayed reply lost")
 	}
+	c.dir = dir
+	follow := e.Mentions[reply.Ts]
+	follow.Owner = "review-42"
+	var notice sessionTicket
+	if err := e.alert(t.Context(), svc, follow.Owner, st, &notice); err != nil || notice.Thread != root.Ts || !notice.due(st, *g, "") {
+		t.Fatal(err, notice)
+	}
+	st.Alert = notice.Alert
+	if err := e.alert(t.Context(), svc, follow.Owner, st, &sessionTicket{}); err != nil || follow.Phase != "dispatched" || notice.newAlert(st) {
+		t.Fatal(err, follow)
+	}
 	ping.Text += " edited"
 	if err = e.dispatchEvents(t.Context(), svc, dir); err != nil || m.Phase != "retired" || e.Mentions[reply.Ts].Phase != "dispatched" {
 		t.Fatal(err, m, e.Mentions[reply.Ts])

@@ -778,8 +778,16 @@ mention inside the policy and mentions cutoffs. Remove it after delivery.
 
 The worker starts with a private Git workspace and the enrolled origin.
 It receives identifiers, never Slack prose in the process arguments.
-Each thread retains its workspace and native session ID. An event stays
-queued until its turn is recorded. Later replies resume that session.
+A single repository issue or PR link (or #number) routes an addressed
+message to its existing assignment, even across Slack threads. Otherwise
+the thread supplies context. Conflicting or foreign references get a
+separate session. Each turn retains its actual Slack thread and stays
+queued until recorded. References alone grant no authority.
+
+A SHA in the review request must match at first acceptance. Later heads
+reuse the accepted reviewer session with a fresh checkout after checking
+the request, assignment and author again. Discussion changes can also
+resume the reviewer on an unchanged head.
 Pause either engineering role to stop new thread work. Inspect ThreadSessions
 and Mentions with the supervisor status command. Sandbox credentials and
 network policy must enforce the team’s actual permissions.

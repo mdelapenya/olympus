@@ -30,6 +30,7 @@ type SessionGrant struct {
 }
 
 type SessionStatus struct {
+	Alert                                   string `json:",omitempty"`
 	Discussion                              string `json:",omitempty"`
 	Issue                                   int    `json:",omitempty"`
 	PR                                      int    `json:",omitempty"`
@@ -39,6 +40,9 @@ type SessionStatus struct {
 	Started, Updated                        time.Time
 }
 type sessionTicket struct {
+	Anchor                    string        `json:",omitempty"`
+	Alert                     string        `json:",omitempty"`
+	Previous                  string        `json:",omitempty"`
 	Discussion                string        `json:",omitempty"`
 	NewDiscussion             bool          `json:",omitempty"`
 	Operator                  string        `json:",omitempty"`
@@ -459,7 +463,12 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	if g.Role == "author" && g.Scope == "team" {
 		ticket.AuthorPR = e.linkedPR(*g)
 	}
-	if st.State == "complete" && ticket.AuthorPR == 0 || st.State == "blocked" && g.Resume <= st.Resume {
+	if g.Scope == "team" {
+		if err = e.alert(ctx, s, g.id(s.Policy), st, &ticket); err != nil {
+			return err
+		}
+	}
+	if st.State == "complete" && ticket.AuthorPR == 0 && !ticket.newAlert(st) || st.State == "blocked" && g.Resume <= st.Resume {
 		return nil
 	}
 	boot := ""
@@ -565,8 +574,15 @@ func runSession(ctx context.Context, dir string, p Policy) error {
 	if ticket.AuthorPR > 0 {
 		promptGrant.PR = ticket.AuthorPR
 	}
+	if st.Session == "" && ticket.Previous != "" && ticket.Review != nil && sessionUUID.MatchString(ticket.Previous) {
+		st.Session = ticket.Previous
+	}
 	args := promptGrant.args(p, st.Session)
-	if ticket.Review != nil {
+	if ticket.newAlert(st) {
+		st.Alert = ticket.Alert
+		args[len(args)-1] += fmt.Sprintf(" Read the new addressed Slack message at %s in the supplied thread. Reconcile it with this assignment.", ticket.Alert)
+	}
+	if ticket.Review != nil && ticket.Alert == "" {
 		args[len(args)-1] += fmt.Sprintf(" Slack request timestamp %s. PR author %s.", g.Request, ticket.Author)
 	}
 	if ticket.EventActor != "" {
