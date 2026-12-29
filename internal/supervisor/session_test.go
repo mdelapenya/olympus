@@ -159,6 +159,14 @@ case "$1" in
 ls) echo '[{"name":"test","id":"fixture","status":"running"}]' ;;
 exec) echo 11111111-2222-4333-8444-555555555555 ;;
 --no-input)
+ for prompt do :; done
+ case "$prompt" in
+ *"
+OLYMPUS COMPLETE
+OLYMPUS WAITING
+OLYMPUS BLOCKED"*) ;;
+ *) exit 1 ;;
+ esac
  echo ran >> "$HOME/calls"
  echo '{"type":"thread.started","thread_id":"11111111-2222-4333-8444-555555555555"}'
  echo '{"type":"item.completed","item":{"type":"agent_message","text":"OLYMPUS WAITING"}}' ;;
@@ -198,5 +206,45 @@ func checkSessionRunner(t *testing.T, dir string, p Policy, g SessionGrant) {
 	if err != nil || st.Turns != 1 || st.State != "waiting" || string(calls) != "ran\n" {
 		b, _ := json.Marshal(st)
 		t.Fatal(string(b), err, string(calls))
+	}
+}
+
+func TestSessionMarkerContract(t *testing.T) {
+	for _, test := range []struct {
+		line, state string
+		pr, issue   int
+	}{
+		{"OLYMPUS COMPLETE", "complete", 0, 0},
+		{"OLYMPUS WAITING", "waiting", 0, 0},
+		{"OLYMPUS BLOCKED", "blocked", 0, 0},
+		{"OLYMPUS WAITING #N", "waiting", 42, 0},
+		{"OLYMPUS WAITING issue #N", "waiting", 0, 42},
+		{"OLYMPUS WAITING for another event", "waiting", 0, 0},
+		{"OLYMPUS BLOCKED for a concrete blocker", "blocked", 0, 0},
+		{"OLYMPUS WAITING for another event later", "", 0, 0},
+		{"OLYMPUS COMPLETE despite failure", "", 0, 0},
+		{"OLYMPUS WAITING #42 later", "", 0, 0},
+	} {
+		for _, ticket := range []sessionTicket{{}, {EventActor: "U1"}} {
+			advertised := strings.Contains("\n"+ticket.markerInstructions()+"\n", "\n"+test.line+"\n")
+			want := test.state != "" && !strings.Contains(test.line, " for ") && (ticket.EventActor != "" || !strings.Contains(test.line, "#N"))
+			if advertised != want {
+				t.Fatalf("advertised %q = %t for %+v", test.line, advertised, ticket)
+			}
+		}
+		line := strings.Replace(test.line, "#N", "#42", 1)
+		for _, runtime := range []string{"claude", "codex"} {
+			st := SessionStatus{Session: nativeID, Updated: time.Now()}
+			msg := "Reviewed.\n" + line
+			stream := fmt.Sprintf(`{"type":"result","subtype":"success","result":%q}`, msg)
+			if runtime == "codex" {
+				stream = fmt.Sprintf(`{"type":"item.completed","item":{"type":"agent_message","text":%q}}`, msg)
+			}
+			var summary string
+			state, err := sessionEvents(strings.NewReader(stream), runtime, &st, func() error { return nil }, &summary)
+			if state != test.state || (err != nil) != (test.state == "") || st.PR != test.pr || st.Issue != test.issue {
+				t.Fatalf("%s %q: %v %v %v", runtime, line, state, err, st)
+			}
+		}
 	}
 }

@@ -853,6 +853,13 @@ Pause either engineering role to stop new thread work. Inspect ThreadSessions
 and Mentions with the supervisor status command. Sandbox credentials and
 network policy must enforce the team’s actual permissions.
 
+Finish a successful turn with one marker on its own final line. Use
+`OLYMPUS COMPLETE` for completed work, `OLYMPUS WAITING` to resume on
+another event, or `OLYMPUS BLOCKED` for a concrete blocker. Put any
+explanation above that line. For compatibility the parser also recognizes
+the two exact descriptions from older prompts, `OLYMPUS WAITING for another event`
+and `OLYMPUS BLOCKED for a concrete blocker`.
+
 An agent can end with `OLYMPUS WAITING #42` for its own PR or `OLYMPUS WAITING issue #42` for an assigned issue in the primary repository. The supervisor checks ownership and compares complete paginated snapshots of peer comments, formal reviews and inline replies. An edit or removal changes the digest. Failed reads leave the previous baseline intact.
 The review wakes the agent without prescribing its response. A plain
 `OLYMPUS WAITING` subscribes to further addressed thread events. An
