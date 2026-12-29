@@ -172,15 +172,14 @@ func (s service) eventPresent(ctx context.Context, m *Mention) (bool, error) {
 	return matched, err
 }
 
-// A waiting agent may subscribe to reviews on its own PR. The supervisor
-// delivers a new review ID without deciding what to do with its verdict.
+// Watch a verified issue or pull request without interpreting its discussion.
 func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock *os.File) error {
 	for thread, st := range e.ThreadSessions {
 		recovering := st.State == "interrupted" || st.State == "running"
-		if st.State != "waiting" && !recovering || st.PR <= 0 || st.Session == "" || st.Started.IsZero() {
+		if st.State != "waiting" && !recovering || st.PR <= 0 && st.Issue <= 0 || st.Session == "" || st.Started.IsZero() {
 			continue
 		}
-		if e.session != nil && e.linkedPR(*e.session) == st.PR {
+		if e.session != nil && (st.PR > 0 && e.linkedPR(*e.session) == st.PR || st.Issue > 0 && e.session.Issue == st.Issue) {
 			continue
 		}
 		m := e.Mentions[st.Event]
@@ -201,28 +200,33 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 		if err = s.identity(ctx); err != nil {
 			return err
 		}
-		path := s.pulls() + "/" + strconv.Itoa(st.PR)
-		var pr remotePR
-		if err = s.api(ctx, s.github, path, nil, &pr); err != nil {
-			return err
+		var d discussion
+		if st.Issue > 0 {
+			d, err = s.issueDiscussion(ctx, st.Issue)
+		} else {
+			path := s.pulls() + "/" + strconv.Itoa(st.PR)
+			var pr remotePR
+			if err = s.api(ctx, s.github, path, nil, &pr); err != nil {
+				return err
+			}
+			if pr.Number != st.PR || pr.State != "open" || pr.User.Login != s.Reviewer || !sha.MatchString(pr.Head.SHA) {
+				continue
+			}
+			d, err = s.discussionSnapshot(ctx, st.PR, true, pr.User.Login)
 		}
-		if pr.Number != st.PR || pr.State != "open" || pr.User.Login != s.Reviewer || !sha.MatchString(pr.Head.SHA) {
-			continue
-		}
-		rows, err := pages[feedback](ctx, s, path+"/reviews")
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			if r.Submitted.Before(st.Started.Truncate(time.Second)) {
-				continue
-			}
-			t.Feedback = max(t.Feedback, s.latestReview(pr, []feedback{r}))
+		if d.Digest == "" {
+			continue
+		}
+		if err = observeDiscussion(dir, &st, &t, d); err != nil {
+			return err
 		}
 		if recovering {
 			t.Feedback = st.Feedback
 		}
-		if !recovering && t.Feedback <= st.Feedback {
+		if !recovering && !t.discussionChanged(st) {
 			continue
 		}
 		present, err := s.eventPresent(ctx, m)

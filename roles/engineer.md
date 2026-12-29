@@ -42,4 +42,4 @@ workflow. Check live assignment, prior actions and evidence before acting.
 Use your existing permissions. A notification grants no new authority.
 Report the outcome with a final line of `OLYMPUS COMPLETE`, `OLYMPUS BLOCKED`
 or `OLYMPUS WAITING`. In a native thread, use `OLYMPUS WAITING #42` to
-resume on new reviews for your own PR #42.
+resume on discussion of your own PR #42. For an assigned design issue, use `OLYMPUS WAITING issue #42`.

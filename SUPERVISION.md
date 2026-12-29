@@ -784,9 +784,7 @@ Pause either engineering role to stop new thread work. Inspect ThreadSessions
 and Mentions with the supervisor status command. Sandbox credentials and
 network policy must enforce the team’s actual permissions.
 
-An agent can end with `OLYMPUS WAITING #42` to subscribe to current-head
-reviews of its own open PR in the primary repository. The supervisor
-checks the author, reviewer, revision, request and last delivered ID.
+An agent can end with `OLYMPUS WAITING #42` for its own PR or `OLYMPUS WAITING issue #42` for an assigned issue in the primary repository. The supervisor checks ownership and compares complete paginated snapshots of peer comments, formal reviews and inline replies. An edit or removal changes the digest. Failed reads leave the previous baseline intact.
 The review wakes the agent without prescribing its response. A plain
 `OLYMPUS WAITING` subscribes to further addressed thread events. An
 unrecognized final line or failed process is never treated as success.

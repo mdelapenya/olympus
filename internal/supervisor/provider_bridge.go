@@ -65,7 +65,7 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: reply.Status, Body: io.NopCloser(bytes.NewReader(reply.Body)), Header: header, Request: req}, nil
 }
 
-var reviewRead = regexp.MustCompile(`^/(pulls(/[0-9]+(/reviews)?)?|issues/[0-9]+(/comments)?|git/ref/heads/[a-zA-Z0-9_.-]+)$`)
+var reviewRead = regexp.MustCompile(`^/(pulls(/[0-9]+(/(reviews|comments))?)?|issues/[0-9]+(/comments)?|git/ref/heads/[a-zA-Z0-9_.-]+)$`)
 var reviewWrite = regexp.MustCompile(`^/(pulls/[0-9]+/reviews|issues/[0-9]+/comments)$`)
 
 func (r providerRequest) allowed(u *url.URL, repo, channel string) bool {
