@@ -190,3 +190,43 @@ func TestInterruptedThreadFollowup(t *testing.T) {
 		t.Fatal("replayed unparsed turn")
 	}
 }
+
+func TestThreadSwitchStartsFreshDiscussion(t *testing.T) {
+	x := newWakeFixture(t, "thread")
+	x.native, _ = reviewConfig(x.f.dir, x.Policy)
+	st := x.ThreadSessions["102.1"]
+	st.Issue, st.PR = 42, 0
+	d, err := x.svc.issueDiscussion(t.Context(), 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Discussion = d.Digest
+	st.Feedback = 76
+	st.subscribe(0, 42)
+	if st.Discussion != d.Digest || st.Feedback != 76 {
+		t.Fatal("same target lost baseline")
+	}
+	st.Started = time.Now()
+	var summary string
+	st.State, err = sessionEvents(strings.NewReader(`{"type":"item.completed","item":{"type":"agent_message","text":"OLYMPUS WAITING #31"}}`), "codex", &st, func() error { return nil }, &summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Feedback != 0 || st.Discussion != "" {
+		t.Fatal("retained issue baseline")
+	}
+	x.ThreadSessions[st.Event] = st
+	delete(x.ThreadSessions, "777.1")
+	x.write("sessions/"+st.Assignment+".json", st)
+	tr := x.svc.client.Transport
+	x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/reviews") {
+			return response("[]"), nil
+		}
+		return tr.RoundTrip(req)
+	})
+	err = x.dispatchEvents(t.Context(), x.svc, x.f.dir)
+	if err != nil || x.launches != 0 {
+		t.Errorf("empty new PR launched %d turns, err=%v", x.launches, err)
+	}
+}

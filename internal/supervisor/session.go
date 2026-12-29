@@ -254,7 +254,7 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 		if err != nil || n < 1 || strconv.Itoa(n) != ref {
 			return "", interrupted
 		}
-		st.PR, st.Issue = 0, n
+		st.subscribe(0, n)
 		return "waiting", nil
 	}
 	if ref, ok := strings.CutPrefix(marker, waitingMarker+" #"); ok {
@@ -262,7 +262,7 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 		if err != nil || n < 1 || strconv.Itoa(n) != ref {
 			return "", interrupted
 		}
-		st.PR, st.Issue = n, 0
+		st.subscribe(n, 0)
 		return "waiting", nil
 	}
 	var state string
@@ -277,10 +277,18 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 	default:
 		return "", interrupted
 	}
-	st.PR, st.Issue = 0, 0
+	st.subscribe(0, 0)
 	return state, nil
 }
 
+// A digest and review cursor only describe the target that produced them.
+// The next scan establishes the new baseline using the turn start time.
+func (st *SessionStatus) subscribe(pr, issue int) {
+	if st.PR != pr || st.Issue != issue {
+		st.PR, st.Issue = pr, issue
+		st.Discussion, st.Feedback = "", 0
+	}
+}
 func terminalMarker(line string) string {
 	line = strings.TrimSpace(line)
 	for _, mark := range []string{"**", "__", "`"} {
@@ -769,7 +777,7 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		return save()
 	}
 	var summary string
-	priorPR, priorIssue := st.PR, st.Issue
+	prior := st
 	state, err := sessionEvents(stdout, p.Runtime, &st, save, &summary)
 	if err != nil {
 		_, _ = io.Copy(io.Discard, stdout)
@@ -778,7 +786,8 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		// A clean exit with a final answer proves delivery, not completion.
 		// Only a distinct verified thread event may continue this session.
 		st.UnparsedExit = ticket.EventActor != "" && waitErr == nil && err == interrupted && strings.TrimSpace(summary) != "" && st.Session != ""
-		st.PR, st.Issue = priorPR, priorIssue
+		st.PR, st.Issue = prior.PR, prior.Issue
+		st.Discussion, st.Feedback = prior.Discussion, prior.Feedback
 		state = "interrupted"
 	}
 	if summary != "" {
