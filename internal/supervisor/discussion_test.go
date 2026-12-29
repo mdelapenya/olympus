@@ -74,3 +74,19 @@ func TestDiscussionSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnchangedHeadDelivery(t *testing.T) {
+	p, _ := sessionFixture()
+	g := (&reviewEnrollment{}).grant(p, 1, head, p.Sender, "12.1")
+	for _, phase := range []string{"waiting", "complete", "running", "interrupted", "blocked"} {
+		st := SessionStatus{State: phase, Event: head, Discussion: "before", Session: nativeID, Boot: "same"}
+		ticket := sessionTicket{Event: head, Discussion: "after"}
+		if ticket.due(st, g, "same") != (phase == "waiting" || phase == "complete") {
+			t.Fatal(phase)
+		}
+		st.Discussion = ticket.Discussion
+		if ticket.due(st, g, "same") {
+			t.Fatal("duplicate", phase)
+		}
+	}
+}

@@ -148,7 +148,7 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 			if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" || req.Operator == "" && s.senderFor(p.Author) != r.Actor {
 				continue
 			}
-			if v, ok := e.ReviewSessions[r.PR]; ok && (v.Status.State == "complete" || v.Status.State == "waiting" || v.Status.State == "blocked") && snap.Pulls[r.PR].Head == v.Head {
+			if v, ok := e.ReviewSessions[r.PR]; ok && (v.Status.State == "blocked" || v.Request != id) && snap.Pulls[r.PR].Head == v.Head {
 				continue
 			}
 			ids = append(ids, id)
@@ -172,7 +172,7 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 		if seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
 			continue
 		}
-		if err := e.dispatchReview(ctx, s, r, m); err != nil {
+		if err := e.dispatchReview(ctx, s, r, m, snap.Pulls[r.PR]); err != nil {
 			if errors.Is(err, invalid) {
 				return err
 			}
@@ -205,7 +205,7 @@ func (j *Journal) refreshReviews(dir string) {
 		}
 	}
 }
-func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention) error {
+func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention, observed Pull) error {
 	c := e.native
 	lock, err := sessionLock(c.dir)
 	if errors.Is(err, unix.EWOULDBLOCK) {
@@ -215,6 +215,24 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return invalid
 	}
 	defer lock.Close()
+	prior := e.ReviewSessions[r.PR]
+	if prior.Head != "" && prior.Head == observed.Head && prior.Request == r.ID && (prior.Status.State == "waiting" || prior.Status.State == "complete") {
+		// Check the cheaper GitHub snapshot before reading the Slack thread again.
+		if prior.Status.Session == "" {
+			return nil
+		}
+		d, err := s.discussionSnapshot(ctx, r.PR, true, observed.Author)
+		if err != nil {
+			return err
+		}
+		var probe sessionTicket
+		if err = observeDiscussion(c.dir, &prior.Status, &probe, d); err != nil {
+			return err
+		}
+		if !probe.discussionChanged(prior.Status) {
+			return nil
+		}
+	}
 	p, err := s.reviewEvidence(ctx, r, m, c, e.ReviewSessions[r.PR])
 	if err != nil {
 		return err
@@ -243,16 +261,31 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		record.Request = old.Request
 	}
 	e.ReviewSessions[p.Number] = record
-	if st.State != "" && st.State != "running" && st.State != "interrupted" {
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator}
+	if st.State != "" && st.Session == "" {
 		return nil
 	}
-	if st.State != "" {
+	if st.State == "running" || st.State == "interrupted" {
 		boot, err := g.boot(ctx, s.Policy)
 		if err != nil {
 			return err
 		}
 		if !sessionDue(st, g, p.Head, boot) {
 			return interrupted
+		}
+	} else {
+		if st.State == "complete" && st.Turns == 0 {
+			return nil
+		}
+		d, err := s.discussionSnapshot(ctx, p.Number, true, p.Author)
+		if err != nil {
+			return err
+		}
+		if err = observeDiscussion(c.dir, &st, &ticket, d); err != nil {
+			return err
+		}
+		if !ticket.due(st, g, "") {
+			return nil
 		}
 	}
 	if j := e.Jobs[p.Number]; j != nil && j.Phase != "complete" && j.Phase != "retired" {
@@ -265,7 +298,6 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if err = e.save(); err != nil {
 		return err
 	}
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator}
 	if privatejson.WriteDurable(filepath.Join(c.dir, "session-ticket.json"), ticket, 0600) != nil {
 		return invalid
 	}
