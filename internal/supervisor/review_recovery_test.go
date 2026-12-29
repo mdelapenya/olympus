@@ -10,6 +10,17 @@ import (
 func TestLinkedReviewContext(t *testing.T) {
 	p, _ := sessionFixture()
 	url := p.url(31)
+	for _, suffix := range []string{". Part of #42.", " at " + base + ". See <https://github.com/" + p.Repo + "/issues/42|#42>", " at " + base + ". See https://github.com/" + p.Repo + "/issues/42"} {
+		r, ok := p.request(p.Sender, "102.1", "102.1", "<@U2> Please review <"+url+">"+suffix, time.Now())
+		if !ok || r.PR != 31 || (suffix[0] == '.' && r.Head != "") || (suffix[0] != '.' && r.Head != base) {
+			t.Fatal(suffix, r)
+		}
+	}
+	for _, suffix := range []string{"Also review PR #32.", "Review #32.", "See https://github.com/other/service/issues/42", "See pull request 32."} {
+		if _, ok := p.request(p.Sender, "102.1", "102.1", "<@U2> Please review <"+url+"> at "+base+". "+suffix, time.Now()); ok {
+			t.Fatal(suffix)
+		}
+	}
 	for _, text := range []string{"<@U2> Please review <" + url + "> at " + base + ". It is part 1 of the #42 plan you accepted.", "<@U2>, review PR <" + url + "|#31> " + base + ", from issue #42", "<@U2> review " + url + " at " + base + "!"} {
 		r, ok := p.request(p.Sender, "102.1", "102.1", text, time.Now())
 		if !ok || r.PR != 31 || r.Head != base {

@@ -225,14 +225,28 @@ func (p Policy) url(n int) string { return fmt.Sprintf("https://github.com/%s/pu
 
 // Accept one explicit primary-repository PR target. A bare issue number
 // in the following sentence is context, never a second assignment.
-var linkedReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?(<?https://github\.com/\S+)(?: +(?:at +)?([0-9a-f]{40})[.,;:!?]*(?: +(.*))?)?$`)
+var linkedReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?(<?https://github\.com/\S+)(?: +(?:at +)?([0-9a-f]{40})[.,;:!?]*)?(?: +(.*))?$`)
+var otherReview = regexp.MustCompile(`(?i)\b(?:pr|pull request|review) *#?[0-9]+\b|\b[0-9a-f]{40}\b`)
+var issueContext = regexp.MustCompile(`^https://github\.com/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)/issues/[1-9][0-9]*$`)
 
 func (p Policy) directedReview(match []string) (int, string, bool) {
-	if strings.Contains(match[3], "://") || strings.Contains(strings.ToLower(match[3]), "to:") {
+	// Without a pin, require a sentence boundary so a malformed SHA
+	// cannot silently turn into a request for the current head.
+	if match[2] == "" && match[3] != "" && !strings.HasSuffix(match[1], ".") {
+		return 0, "", false
+	}
+	if otherReview.MatchString(match[3]) || strings.Contains(strings.ToLower(match[3]), "to:") {
 		return 0, "", false
 	}
 	for _, f := range strings.Fields(match[3]) {
-		if sha.MatchString(strings.TrimRight(strings.ToLower(f), ".,;:!?")) {
+		if !strings.Contains(f, "://") {
+			continue
+		}
+		f = strings.TrimRight(f, ".,;:!?")
+		if strings.HasPrefix(f, "<") && strings.HasSuffix(f, ">") {
+			f, _, _ = strings.Cut(f[1:len(f)-1], "|")
+		}
+		if issue := issueContext.FindStringSubmatch(f); issue == nil || issue[1] != p.Repo {
 			return 0, "", false
 		}
 	}
