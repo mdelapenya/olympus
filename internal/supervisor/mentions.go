@@ -300,7 +300,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 				request = e.SessionRequests[id]
 			}
 			original := e.Mentions[request]
-			if g.matches(s.Policy, input) || original != nil && original.Thread == j.Thread {
+			if g.matches(s.Policy, input) || original != nil && original.Thread == j.Thread && g.follows(s.Policy, input, e.linkedPR(*g)) {
 				if request == "" {
 					if e.SessionRequests == nil {
 						e.SessionRequests = map[string]string{}

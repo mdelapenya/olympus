@@ -113,6 +113,16 @@ func (g SessionGrant) matches(p Policy, m message) bool {
 	return m.Text == prefix+ref || m.Text == prefix+"<"+ref+">"
 }
 
+// A shared Slack thread can carry more than one assignment. Apply the
+// same scope to routing and to the author's subsequent wake cursor.
+func (g SessionGrant) follows(p Policy, msg message, pr int) bool {
+	if r, ok := p.request(msg.User, msg.Ts, rootOf(msg), msg.Text, time.Now()); ok {
+		return g.Role == "reviewer" && r.PR == pr
+	}
+	n := reference(p.Repo, msg.Text)
+	return n == 0 || n == g.Issue || n == pr
+}
+
 func (g SessionGrant) paused(dir string) bool {
 	for _, file := range []string{"paused", "drain", "pause-" + g.Role} {
 		if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
@@ -334,7 +344,9 @@ func (g SessionGrant) evidence(ctx context.Context, s service, m *Mention, dir s
 			if msg.Ts == m.Request && g.matches(s.Policy, msg) {
 				matched = key(msg.User, msg.Text) == m.Digest
 			}
-			latest = laterStamp(latest, msg.Ts)
+			if g.follows(s.Policy, msg, max(g.PR, t.AuthorPR)) {
+				latest = laterStamp(latest, msg.Ts)
+			}
 		}
 	}})
 	if err != nil {

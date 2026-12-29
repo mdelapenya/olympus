@@ -109,3 +109,27 @@ func TestNativeMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewInAuthorThread(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		x := newWakeFixture(t, "author")
+		if !active {
+			x.session = nil
+		}
+		x.native = &reviewEnrollment{EventsSince: "9.0", Since: "9.0", dir: x.f.dir}
+		p := x.Policy
+		m := &Mention{Job: Job{Request: "103.1", Thread: "102.1", Phase: "waiting", Execution: key("mention", p.Workspace, p.Channel, p.Bot, "103.1")}, Actor: p.Sender}
+		x.Mentions[m.Request] = m
+		tr := x.svc.client.Transport
+		x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/conversations.replies") {
+				return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":%q},{"ts":"103.1","thread_ts":"102.1","user":"U1","text":"<@U2> Please review #89"}]}`, x.text)), nil
+			}
+			return tr.RoundTrip(req)
+		})
+		err := x.answer(t.Context(), x.svc, m, "")
+		if err != nil || !x.nativePR(89) {
+			t.Errorf("existing author grant=%v review routed=%v phase=%s err=%v", active, x.nativePR(89), m.Phase, err)
+		}
+	}
+}
