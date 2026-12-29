@@ -260,10 +260,34 @@ func (p Policy) directedReview(match []string) (int, string, bool) {
 
 var shortReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?#([1-9][0-9]*)[.!?]?$`)
 
-// Require exactly one destination and one unambiguous work reference.
+// A shared review addresses a contiguous group before the same request.
+// Never remove mentions in the body: those can describe different jobs.
+var slackRecipient = regexp.MustCompile(`^<@[UW][A-Z0-9]+>,?$`)
+
+func sharedReview(text, bot string) (string, bool) {
+	fields := strings.Fields(text)
+	found := false
+	for len(fields) > 0 && slackRecipient.MatchString(fields[0]) {
+		found = found || strings.TrimSuffix(fields[0], ",") == "<@"+bot+">"
+		fields = fields[1:]
+	}
+	body := strings.Join(fields, " ")
+	if !found || strings.Contains(body, "<@") || !(strings.HasPrefix(strings.ToLower(body), "review ") || strings.HasPrefix(strings.ToLower(body), "please review ")) {
+		return "", false
+	}
+	return "<@" + bot + "> " + body, true
+}
+
+// Normalize only the request parser's input. Evidence uses the full message.
 func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt, bool) {
 	if actor != p.Sender || !stamp.MatchString(ts) || !stamp.MatchString(thread) {
 		return Receipt{}, false
+	}
+	if !p.Lifecycle.Enabled && strings.Count(text, "<@") > 1 {
+		var ok bool
+		if text, ok = sharedReview(text, p.Bot); !ok {
+			return Receipt{}, false
+		}
 	}
 	fields := strings.Fields(text)
 	r := Receipt{ID: p.Workspace + "/" + p.Channel + "/" + ts, Actor: actor, Thread: thread, Seen: now.UTC()}

@@ -237,3 +237,57 @@ func TestSharedDiscoveryDefersReminders(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedMentionIndependentDelivery(t *testing.T) {
+	root := daemonFixture(t)
+	groups, err := loadGroups(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := groups[key("T1", "C1")]
+	parent := message{Ts: "101.1", User: "U1", Text: "<@U2> <@U4> Please review #42", Replies: 1, LatestReply: "102.1"}
+	reply := message{Ts: "102.1", Thread: parent.Ts, User: "U1", Text: "<@U4> Please review the plan.\n<@U2> Confirmed, I own it. <@U4> Thanks."}
+	svc := service{g.members[0].policy, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		rows := []message{parent}
+		if req.URL.Path == "/api/conversations.replies" {
+			rows = append(rows, reply)
+		}
+		b, _ := json.Marshal(map[string]any{"ok": true, "messages": rows})
+		return response(string(b)), nil
+	})}}
+	if err = g.scan(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range g.members {
+		var seen []string
+		if err = f.deliver(func(ts, thread, user, via, digest string) {
+			seen = append(seen, ts)
+			if thread != parent.Ts || user != "U1" {
+				t.Fatal(thread, user)
+			}
+		}); err != nil || len(seen) != 2 {
+			t.Fatal(seen, err)
+		}
+		p := f.policy
+		if r, ok := p.request(parent.User, parent.Ts, parent.Ts, parent.Text, time.Now()); !ok || r.PR != 42 {
+			t.Fatal(p.Bot, r)
+		}
+		if _, ok := p.request(reply.User, reply.Ts, parent.Ts, reply.Text, time.Now()); ok {
+			t.Fatal("mixed instructions became a review")
+		}
+		if i == 0 {
+			if err = privatejson.Write(filepath.Join(f.dir, "journal.json"), Journal{Mentions: map[string]*Mention{parent.Ts: {}, reply.Ts: {}}}, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err = g.scan(t.Context(), svc); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range g.members {
+		n := 0
+		if err = f.deliver(func(string, string, string, string, string) { n++ }); err != nil || n != 2*i {
+			t.Fatal(i, n, err)
+		}
+	}
+}

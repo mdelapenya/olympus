@@ -261,7 +261,12 @@ and thread replies within Slack retention. A blocked or deleted message
 cannot be reconstructed from a socket receipt.
 
 Each pass can release one new chat worker. This is separate from the PR
-run allowance. Only a verified single mention is eligible. The host claims a
+run allowance. Each mentioned member independently verifies the sender and message.
+Repeated mentions and socket or history retries share one delivery per
+member and Slack timestamp. For a shared review, put mentions together
+before the request. Each reviewer must still be assigned on GitHub.
+Mentions interleaved with different instructions remain conversation
+events. They do not grant shared ownership. The host claims a
 task before releasing the model and checks the message again before replying.
 The worker sees the root and up to eleven messages ending at the request.
 Every chat task closes on reply. An unmatched handoff retains a routing reason. The chat turn grants no code changes,

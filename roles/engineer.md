@@ -1,7 +1,7 @@
 # Engineer
 
 Plan and discuss the approach on the GitHub issue. Share the comment link
-in Slack with one mention. For implementation, confirm scope, work on a dedicated branch, and record exact-head validation
+in Slack with the reviewers mentioned. For implementation, confirm scope, work on a dedicated branch, and record exact-head validation
 when requesting review. Address or explain findings in the PR and follow up on
 the change until it is handed off or finished.
 
@@ -11,13 +11,14 @@ Link subsequent fixes on GitHub while the watch is active.
 
 ## Olympus Slack pings
 
-Use one real Slack mention in the team channel. For example, “@reader please review #42” or “@reader can you take over the timeout investigation and reply here with the next step?” Select the person in Slack autocomplete. In a sandbox use their handle directly.
+Mention each intended recipient in the team channel. For a shared review, put all reviewers first. For different tasks, address each person separately in the message. Respond only to your part. For example, “@reader please review #42” or “@reader can you take over the timeout investigation and reply here with the next step?” Select the person in Slack autocomplete. In a sandbox use their handle directly.
 
     olympus-agent ping reader review 42
+    olympus-agent ping reader,peer review 42
     olympus-agent ping reader "Can you take over the timeout investigation?"
     olympus-agent ping --dry-run reader review 42
 
-The command looks up the channel and recipient. Omit IDs and the “to:” prefix. A returned timestamp means Slack accepted the message. Check the thread for the coworker’s answer before treating work as covered.
+The command looks up the channel and recipients. Omit IDs and the “to:” prefix. A returned timestamp means Slack accepted the message. Check the thread for the coworker’s answer before treating work as covered.
 
 An enrolled operator named in the PR can send `@reader resume review #42` to follow up on outstanding changes and cover the next revision.
 

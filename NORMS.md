@@ -71,12 +71,13 @@ the authoritative link, exact revision, current state, and remaining work.
 The team chooses its coordination channel, roster and escalation owner.
 When someone needs to act, address them there with the action, deadline
 and evidence link. Use `expects: reply` for action and `expects: ack` for
-receipt. Address a person with one Slack mention. Omit the redundant handle
+receipt. Mention each intended recipient. Omit the redundant handle
 prefix. Keep feature updates in the feature channel.
 
 - The PR header assigns the reviewer. On the first nonempty head, including
-  a draft, the author sends one request per reviewer in the team channel.
-  Use a single mention and “please review #42” in the configured repository.
+  a draft, the author mentions the assigned reviewers together in the team
+  channel before “please review #42” for the configured repository.
+  Separate requests also work. Confirm acceptance from each reviewer.
   Olympus resolves the current SHA. A canonical PR URL and full SHA are
   also accepted. Record checks on GitHub. Keep the thread for every round.
 - Only the designated reviewer session accepts. First verify the sender,

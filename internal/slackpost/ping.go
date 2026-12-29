@@ -68,24 +68,34 @@ func Ping(ctx context.Context, args []string, out, diag io.Writer, d Dependencie
 		args = args[1:]
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(diag, "Usage: ping [--dry-run] HANDLE MESSAGE. Try ping reader review 42")
+		fmt.Fprintln(diag, "Usage: ping [--dry-run] HANDLE[,HANDLE...] MESSAGE. Try ping reader review 42")
 		return 2
 	}
 	team := contacts()
 	self := team.Users[team.Member]
-	handle := strings.ToLower(strings.TrimPrefix(args[0], "@"))
-	target := team.Users[handle]
-	if !slackwire.ValidChannel(team.Channel) || team.Workspace == "" || !slackUser.MatchString(self) || !slackUser.MatchString(target) || self == target {
-		fmt.Fprintln(diag, "Check the team directory and choose a different enrolled coworker.")
+	if !slackwire.ValidChannel(team.Channel) || team.Workspace == "" || !slackUser.MatchString(self) {
+		fmt.Fprintln(diag, "Check the team directory and sender.")
 		return 2
+	}
+	var recipients []string
+	seen := map[string]bool{self: true}
+	for _, name := range strings.Split(args[0], ",") {
+		handle := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+		target := team.Users[handle]
+		if handle == "" || !slackUser.MatchString(target) || seen[target] {
+			fmt.Fprintln(diag, "Choose distinct enrolled coworkers other than yourself.")
+			return 2
+		}
+		seen[target] = true
+		recipients = append(recipients, "<@"+target+">")
 	}
 	message := strings.TrimSpace(strings.Join(args[1:], " "))
 	if message == "" || strings.ContainsAny(message, "<>") || strings.Contains(message, "[olympus:") || strings.HasPrefix(message, "to:") || strings.HasPrefix(message, "@") {
-		fmt.Fprintln(diag, "Supply just the message. Olympus adds one mention.")
+		fmt.Fprintln(diag, "Supply just the message. Olympus adds the mentions.")
 		return 2
 	}
 	message = reviewNumber.ReplaceAllString(message, "Please review #$1")
-	text := "<@" + target + "> " + message
+	text := strings.Join(recipients, " ") + " " + message
 	if preview {
 		fmt.Fprintln(out, text)
 		return 0

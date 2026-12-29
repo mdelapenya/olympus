@@ -10,7 +10,7 @@ import (
 // Operator enrollment is separate from permission to converse. Only a
 // directed loop request can follow revisions without the author's ping.
 func (c *reviewEnrollment) operatorPing(p Policy, msg message) int {
-	if c == nil || p.secondary || msg.User == "" || msg.User != c.Operator.Bot || !addressed(msg, p.Bot) || !slackTime(msg.Ts).After(slackTime(c.Since)) {
+	if c == nil || p.secondary || msg.User == "" || msg.User != c.Operator.Bot || !addressed(msg, p.Bot) || strings.Count(msg.Text, "<@") != 1 || !slackTime(msg.Ts).After(slackTime(c.Since)) {
 		return 0
 	}
 	text, ok := strings.CutPrefix(msg.Text, "<@"+p.Bot+"> ")

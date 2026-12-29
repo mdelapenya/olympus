@@ -213,7 +213,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 }
 
 func addressed(m message, bot string) bool {
-	return (m.Subtype == "" || m.Subtype == "bot_message") && strings.Count(m.Text, "<@") == 1 && strings.Contains(m.Text, "<@"+bot+">") && !marker.MatchString(m.Text)
+	return (m.Subtype == "" || m.Subtype == "bot_message") && bot != "" && strings.Contains(m.Text, "<@"+bot+">") && !marker.MatchString(m.Text)
 }
 
 func (e *engine) answer(ctx context.Context, s service, j *Mention, branch string) error {

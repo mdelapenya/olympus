@@ -18,7 +18,7 @@ func TestPingByHandle(t *testing.T) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "ping.json"), []byte(`{"Workspace":"T1","Channel":"C1","Member":"writer","Users":{"writer":"U1","reader":"U2"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "ping.json"), []byte(`{"Workspace":"T1","Channel":"C1","Member":"writer","Users":{"writer":"U1","reader":"U2","peer":"U3"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var out, diag bytes.Buffer
@@ -47,6 +47,14 @@ func TestPingByHandle(t *testing.T) {
 	}
 	if ping("--dry-run", "reader", "handoff") != 0 || out.String() != "<@U2> handoff\n" || posts != 0 {
 		t.Fatal(out.String())
+	}
+	if ping("--dry-run", "reader,@Peer", "review", "42") != 0 || out.String() != "<@U2> <@U3> Please review #42\n" {
+		t.Fatal(out.String())
+	}
+	for _, bad := range []string{"reader,unknown", "reader,writer", "reader,@Reader", "reader,"} {
+		if ping(bad, "hi") == 0 || posts != 0 {
+			t.Fatal(bad)
+		}
 	}
 	if ping("@Reader", "review", "42") != 0 || posts != 1 || out.String() != "101.1\n" {
 		t.Fatal(out.String(), diag.String())

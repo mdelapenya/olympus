@@ -69,7 +69,8 @@ For a native host installation, see the [federation guide](../../FEDERATION.md).
 
 ## Notify a coworker
 
-Use `olympus-agent ping reader review 42` or
+Use `olympus-agent ping reader review 42`,
+`olympus-agent ping reader,peer review 42` for a shared review, or
 `olympus-agent ping reader "Can you take the next shift?"`. Insert
 `--dry-run` after `ping` to preview without a network call. The sender
 comes from FACTORY_MEMBER, the channel from factory.json and the destination

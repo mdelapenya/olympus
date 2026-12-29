@@ -41,12 +41,12 @@ func TestMentionRoutesWithoutGitHub(t *testing.T) {
 				t.Fatal()
 			}
 			root := message{User: "U1", Ts: "103.1", Text: "handoff"}
-			ping := message{User: "U1", Ts: "110.1", Text: "<@U2> please take over", Thread: "103.1"}
+			ping := message{User: "U1", Ts: "110.1", Text: "<@U2> please take over. <@U3> ownership confirmed.", Thread: "103.1"}
 			svc := service{p, "", "bot", "history", &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
 				var messages []message
 				switch req.URL.Path {
 				case "/api/conversations.history":
-					messages = []message{root, {Ts: "107.1", User: p.Bot, Text: "<@U2> self"}, {Ts: "108.1", User: "other", Text: "<@U2> wrong"}, {Ts: "109.1", User: "U1", Text: "<@U2> <@U3> ambiguous"}}
+					messages = []message{root, {Ts: "107.1", User: p.Bot, Text: "<@U2> self"}, {Ts: "108.1", User: "other", Text: "<@U2> wrong"}, {Ts: "109.1", User: "U1", Text: "<@U4> <@U3> other recipients"}}
 				case "/api/conversations.replies":
 					if req.URL.Query().Get("ts") != root.Ts {
 						t.Fatal("unrelated thread")
