@@ -870,7 +870,7 @@ channel or a thread. A fresh request can cover a PR created before enrollment.
 NewPRsOnly still applies to discovery without a directed request. Olympus checks
 the original message digest, sender, live author, open PR, reviewer header and
 current head. A short request follows new revisions while the assignment
-remains active. An explicit commit request applies only to that commit.
+remains active. An explicit SHA verifies the initial delivery. Once a native reviewer accepts that receipt, later pushes use the live head without another ping.
 The runner accepts requested drafts, checks out the exact PR head in a
 dedicated directory, and starts the reviewer through the native session path.
 The reviewer follows team instructions and publishes evidence using their own

@@ -95,9 +95,14 @@ func (j *Journal) nativePR(n int) bool {
 	return false
 }
 
-// A short ping follows GitHub's current head. An explicit SHA never floats.
+// A supplied SHA fences initial delivery. After a native session accepted
+// this exact receipt the assignment follows the PR, still checked on every head.
+func (v ReviewSession) accepted(r Receipt) bool {
+	return v.Request == r.ID && sha.MatchString(v.Head) && sessionUUID.MatchString(v.Status.Session) && v.Status.Turns > 0
+}
+
 // Re-read both sources, including the original Slack digest, before release.
-func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *reviewEnrollment) (Pull, error) {
+func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *reviewEnrollment, prior ReviewSession) (Pull, error) {
 	var pr remotePR
 	if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), r.PR), nil, &pr); err != nil {
 		return Pull{}, err
@@ -125,7 +130,7 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 		return Pull{}, err
 	}
 	live := snap.Requests[r.ID]
-	if !matched || !operator && (live.PR != r.PR || live.Head != p.Head || live.Actor != m.Actor) {
+	if !matched || !operator && (live.PR != r.PR || live.Head != p.Head && !prior.accepted(r) || live.Actor != m.Actor) {
 		return Pull{}, nil
 	}
 	return p, nil
@@ -210,7 +215,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return invalid
 	}
 	defer lock.Close()
-	p, err := s.reviewEvidence(ctx, r, m, c)
+	p, err := s.reviewEvidence(ctx, r, m, c, e.ReviewSessions[r.PR])
 	if err != nil {
 		return err
 	}

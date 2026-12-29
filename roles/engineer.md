@@ -31,7 +31,7 @@ edits and formal review decisions on GitHub.
 
 For another enrolled repository use the full PR link. For example, run
 `olympus-agent ping reader review https://github.com/example/tools/pull/42`.
-Append the full SHA to pin a revision. A number alone always uses the
+Append the full SHA to verify the first revision. After acceptance the assignment follows later pushes. A number alone always uses the
 reviewer's primary repository.
 
 ## Event delivery

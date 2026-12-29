@@ -77,8 +77,20 @@ func TestDirectedReviewEnrollment(t *testing.T) {
 			if !j.nativePR(1) {
 				t.Fatal("no route")
 			}
+			if test == "stale pin" {
+				prior := ReviewSession{Request: r.ID, Head: base, Status: SessionStatus{Session: nativeID, Turns: 1}}
+				got, err := s.reviewEvidence(t.Context(), r, m, c, prior)
+				if err != nil || got.Head != head {
+					t.Fatal(got, err)
+				}
+				prior.Request += "other"
+				got, err = s.reviewEvidence(t.Context(), r, m, c, prior)
+				if err != nil || got.Number != 0 {
+					t.Fatal("unrelated acceptance")
+				}
+			}
 			if test == "older PR" {
-				got, err := s.reviewEvidence(t.Context(), r, m, c)
+				got, err := s.reviewEvidence(t.Context(), r, m, c, ReviewSession{})
 				if err != nil || got.Head != head {
 					t.Fatal(got, err)
 				}

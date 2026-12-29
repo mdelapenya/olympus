@@ -76,7 +76,7 @@ func TestOperatorLoop(t *testing.T) {
 			case "next head":
 				revision = base
 			}
-			got, err := svc.reviewEvidence(t.Context(), r, m, c)
+			got, err := svc.reviewEvidence(t.Context(), r, m, c, ReviewSession{})
 			ok := test == "new" || test == "legacy" || test == "next head"
 			if err != nil || (got.Number == 1) != ok || ok && got.Head != revision {
 				t.Fatal(got, err)
