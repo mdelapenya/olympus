@@ -53,6 +53,13 @@ func (b beads) transferExpired(ctx context.Context, j Job, probe func() error) e
 }
 
 func (e *engine) transferReview(ctx context.Context, p Policy, r Receipt, j *Job) error {
+	// The scanner creates a placeholder before the Slack request arrives.
+	// No claim exists until the durable transition to starting.
+	if j.Number == r.PR && j.Phase == "waiting" && j.Request == "" && j.Thread == "" && j.Started.IsZero() &&
+		j.Attempts == 0 && j.Preparations == 0 && !j.Revoked && !j.Inherited && j.ReplyID == 0 &&
+		j.Verdict == "" && j.ExpectedVerdict == "" && j.PublicationDigest == "" && j.Link == "" {
+		return nil
+	}
 	if !interruptedReview(j, r) {
 		return interrupted
 	}

@@ -18,7 +18,7 @@ import (
 // native enrollment timestamp. Each repository has its own receipt namespace.
 type reviewEnrollment struct {
 	Operator                           Candidate
-	RecoverMention                     string
+	RecoverMention, RecoverReview      string
 	EventsSince, RecoverEvent          string
 	Member, Repo, Root, TeamDir, Since string
 	Repositories                       map[string]string
@@ -49,6 +49,9 @@ func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
 		return nil, badHandoff
 	}
 	if c.RecoverMention != "" && (c.Operator.Bot == "" || !stamp.MatchString(c.RecoverMention) || !slackTime(c.RecoverMention).After(slackTime(c.Since))) {
+		return nil, badHandoff
+	}
+	if c.RecoverReview != "" && (!stamp.MatchString(c.RecoverReview) || !slackTime(c.RecoverReview).After(slackTime(c.Since)) || c.EventsSince == "") {
 		return nil, badHandoff
 	}
 	if c.EventsSince != "" && !enrolled(c.EventsSince, p.Since) || c.RecoverEvent != "" && (c.EventsSince == "" || !enrolled(c.RecoverEvent, p.Since)) {
@@ -393,4 +396,78 @@ test -z "$(git -C "$1" status --porcelain)"
 		return offline
 	}
 	return nil
+}
+
+// A previously dispatched generic thread is eligible only by explicit
+// timestamp. Do not scan or replay old mentions on an upgrade.
+func (c *reviewEnrollment) recoverReview(p Policy, m *Mention) bool {
+	return c != nil && c.RecoverReview != "" && c.RecoverReview == m.Request && m.Phase == "dispatched" && m.Owner == "" && m.Operator == "" && m.Digest != "" && c.accepts(p, m.Actor, m.Request)
+}
+
+// adoptReview binds a completed first review to its original receipt.
+// The ordinary native path still checks the live author, header, Slack digest
+// and current head before each launch. Never repeat the original review.
+func (e *engine) adoptReview(ctx context.Context, s service, m *Mention, r Receipt) error {
+	c := e.native
+	if !c.recoverReview(s.Policy, m) || r.PR <= 0 || !sha.MatchString(r.Head) || r.Actor != m.Actor || r.Thread != m.Thread || r.ID != s.Workspace+"/"+s.Channel+"/"+m.Request || e.nativePR(r.PR) {
+		return badHandoff
+	}
+	lock, err := sessionLock(c.dir)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	g := c.eventGrant(s.Policy, m.anchor())
+	st, err := readSession(c.dir, s.Policy, g)
+	if err != nil {
+		return err
+	}
+	if st.Event != m.Request || st.Session == "" || st.State != "waiting" || st.Turns != 1 ||
+		st.PR != 0 || st.Issue != 0 || st.Started.IsZero() || st.Updated.Before(st.Started) || g.paused(c.dir) {
+		return badHandoff
+	}
+	rows, err := pages[feedback](ctx, s, fmt.Sprintf("%s/%d/reviews", s.pulls(), r.PR))
+	if err != nil {
+		return err
+	}
+	verified := false
+	for _, row := range rows {
+		if row.User.Login != s.Reviewer || row.ID <= 0 || row.State == "PENDING" {
+			continue
+		}
+		if row.Commit == r.Head && (row.State == "CHANGES_REQUESTED" || row.State == "APPROVED" || row.State == "COMMENTED") &&
+			!row.Submitted.Before(st.Started.Truncate(time.Second)) && !row.Submitted.After(st.Updated) {
+			verified = true
+		}
+	}
+	if !verified {
+		return badHandoff
+	}
+	prior := ReviewSession{Request: r.ID, Head: r.Head, Previous: st.Session}
+	p, err := s.reviewEvidence(ctx, r, m, c, prior)
+	if err != nil {
+		return err
+	}
+	if p.Number != r.PR || p.Head == r.Head {
+		return badHandoff
+	}
+	for _, row := range rows {
+		if row.User.Login == s.Reviewer && row.Commit == p.Head && row.State != "PENDING" {
+			return badHandoff
+		}
+	}
+	if e.Receipts == nil {
+		e.Receipts = map[string]Receipt{}
+	}
+	if e.ReviewSessions == nil {
+		e.ReviewSessions = map[int]ReviewSession{}
+	}
+	e.Receipts[r.ID] = r
+	e.ReviewSessions[r.PR] = prior
+	delete(e.ThreadSessions, m.anchor())
+	m.Phase, m.Verdict, m.Subject = "complete", "REVIEW", r.PR
+	return e.save()
 }

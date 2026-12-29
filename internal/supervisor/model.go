@@ -223,6 +223,27 @@ func key(parts ...any) string {
 }
 func (p Policy) url(n int) string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.Repo, n) }
 
+// Accept one explicit primary-repository PR target. A bare issue number
+// in the following sentence is context, never a second assignment.
+var linkedReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?(<?https://github\.com/\S+)(?: +(?:at +)?([0-9a-f]{40})[.,;:!?]*(?: +(.*))?)?$`)
+
+func (p Policy) directedReview(match []string) (int, string, bool) {
+	if strings.Contains(match[3], "://") || strings.Contains(strings.ToLower(match[3]), "to:") {
+		return 0, "", false
+	}
+	for _, f := range strings.Fields(match[3]) {
+		if sha.MatchString(strings.TrimRight(strings.ToLower(f), ".,;:!?")) {
+			return 0, "", false
+		}
+	}
+	ref := strings.TrimRight(match[1], ".,;:!?")
+	if strings.HasPrefix(ref, "<") && strings.HasSuffix(ref, ">") {
+		ref, _, _ = strings.Cut(ref[1:len(ref)-1], "|")
+	}
+	n, err := strconv.Atoi(ref[strings.LastIndex(ref, "/")+1:])
+	return n, strings.ToLower(match[2]), err == nil && n > 0 && ref == p.url(n)
+}
+
 var shortReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?#([1-9][0-9]*)[.!?]?$`)
 
 // Require exactly one destination and one unambiguous work reference.
@@ -263,7 +284,13 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 	}
 	// A short request identifies the PR. Only GitHub can supply its head.
 	if !p.Lifecycle.Enabled && len(fields) > 1 && strings.TrimSuffix(fields[0], ",") == "<@"+p.Bot+">" {
-		if match := shortReview.FindStringSubmatch(strings.Join(fields[1:], " ")); match != nil {
+		body := strings.Join(fields[1:], " ")
+		if match := linkedReview.FindStringSubmatch(body); match != nil {
+			var ok bool
+			r.PR, r.Head, ok = p.directedReview(match)
+			return r, ok && strings.Count(text, "<@") == 1
+		}
+		if match := shortReview.FindStringSubmatch(body); match != nil {
 			n, err := strconv.Atoi(match[1])
 			r.PR = n
 			return r, err == nil

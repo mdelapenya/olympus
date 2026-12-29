@@ -159,9 +159,22 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if slackTime(ts).After(slackTime(cfg.Since)) && allowed(j.Actor) && j.Phase != "dispatched" && j.Phase != "queued" && j.Phase != "retired" && j.Phase != "event" && (j.Phase != "complete" || e.native.replay(j) || e.native.recoverEvent(s.Policy, j)) {
-			pending = append(pending, ts)
+		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(j.Actor) {
+			continue
 		}
+		switch j.Phase {
+		case "queued", "retired", "event":
+			continue
+		case "dispatched":
+			if !e.native.recoverReview(s.Policy, j) {
+				continue
+			}
+		case "complete":
+			if !e.native.replay(j) && !e.native.recoverEvent(s.Policy, j) {
+				continue
+			}
+		}
+		pending = append(pending, ts)
 	}
 	// A handful of interrupted requests must not starve newer mentions.
 	slices.SortFunc(pending, func(a, b string) int {
@@ -268,6 +281,9 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		return e.save()
 	}
 	j.Digest = key(input.User, input.Text)
+	if e.native.recoverReview(s.Policy, j) {
+		return e.adoptReview(work, s, j, snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request])
+	}
 	if (j.Phase == "waiting" || e.native.replay(j)) && enrolled(input.Ts, s.Since) {
 		if routed, err := e.routeLoop(work, s, j, input); err != nil || routed {
 			return err
@@ -312,6 +328,9 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	}
 	// Review pings go directly to the existing assignment verifier.
 	if r, ok := snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request]; ok && r.Actor == j.Actor && !s.PlansOnly {
+		if e.Receipts == nil {
+			e.Receipts = map[string]Receipt{}
+		}
 		if existing := e.Receipts[r.ID]; existing.Head == "" {
 			e.Receipts[r.ID] = r
 		}

@@ -950,6 +950,20 @@ dedicated directory, and starts the reviewer through the native session path.
 The reviewer follows team instructions and publishes evidence using their own
 identity. A busy member finishes the active session before the next release.
 
+In the primary repository a reviewer can receive a message such as
+`@reader please review https://github.com/sample/service/pull/42 at <full-sha>. This implements issue #37.`
+Use the actual 40-character commit ID. Sentence punctuation does not become
+part of the SHA. The linked PR is the review target. A bare issue number in
+the explanation does not create another assignment.
+
+For an older ping dispatched as an ordinary thread, set `RecoverReview` in
+the reviewer enrollment to the original Slack timestamp. Use this only
+after the first turn has finished and the PR has advanced. Olympus checks
+the original message and recorded session, verifies the reviewer submitted
+a review of the pinned head during that turn and rechecks the live PR.
+It resumes the original session in a checkout of the new revision. Remove
+the setting after the receipt appears. A completed transfer is not replayed.
+
 Check ReviewSessions by PR number in `olympus team supervise status DIR`.
 The original receipt and any prior bounded job remain available for audit.
 A complete worker result is self-reported. Verify publication on GitHub.
