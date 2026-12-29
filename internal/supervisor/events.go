@@ -66,6 +66,10 @@ cat /proc/sys/kernel/random/boot_id`, "sh", g.Workdir, g.TeamDir, "https://githu
 	return boot, nil
 }
 
+func (st SessionStatus) exitedThread() bool {
+	return st.State == "interrupted" && st.UnparsedExit && st.Session != ""
+}
+
 // Keep each receipt queued until the child has durably saved its event.
 // An older delayed reply is distinct even when a newer timestamp ran first.
 func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) error {
@@ -113,7 +117,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 		if err != nil {
 			return err
 		}
-		if st.State == "waiting" || st.State == "complete" || st.State == "blocked" {
+		if st.State == "waiting" || st.State == "complete" || st.State == "blocked" || st.exitedThread() {
 			// Commit the last delivery before replacing its timestamp, even if an
 			// earlier event was discovered out of order after a disconnected interval.
 			if prior := e.Mentions[st.Event]; prior != nil && prior.anchor() == m.anchor() && prior.Phase == "event" {
@@ -130,8 +134,9 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 			problems = errors.Join(problems, interrupted)
 			continue
 		}
-		if st.State == "running" || st.State == "interrupted" {
+		if st.State == "running" || st.State == "interrupted" && !st.exitedThread() {
 			if st.Event != m.Request {
+				problems = errors.Join(problems, interrupted)
 				continue
 			}
 			boot, err := g.boot(ctx, s.Policy)

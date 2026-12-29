@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/mdelapenya/olympus/internal/privatejson"
 	"net/http"
@@ -147,5 +148,45 @@ func TestInvalidMarkerRetainsSubscription(t *testing.T) {
 		if err == nil || st.Issue+st.PR == 0 {
 			t.Errorf("%s subscription lost after bad marker: %v", ref, err)
 		}
+	}
+}
+
+func TestInterruptedThreadFollowup(t *testing.T) {
+	x := newWakeFixture(t, "thread")
+	x.native, _ = reviewConfig(x.f.dir, x.Policy)
+	st := x.ThreadSessions["102.1"]
+	st.State = "interrupted"
+	st.PR = 0
+	st.Issue = 0
+	x.write("sessions/"+st.Assignment+".json", st)
+	delete(x.ThreadSessions, "777.1")
+	p := x.Policy
+	m := &Mention{Job: Job{Request: "103.1", Thread: "102.1", Phase: "event", Execution: key("mention", p.Workspace, p.Channel, p.Bot, "103.1")}, Actor: p.Sender, Anchor: "102.1"}
+	x.Mentions[m.Request] = m
+	err := x.dispatchEvents(t.Context(), x.svc, x.f.dir)
+	if !errors.Is(err, interrupted) || x.launches != 0 || m.Phase != "event" {
+		t.Fatal(err, x.launches, m.Phase)
+	}
+	st.UnparsedExit = true
+	x.write("sessions/"+st.Assignment+".json", st)
+	x.Mentions[st.Event].Phase = "event"
+	m.Digest = key(m.Actor, "<@U2> follow up")
+	tr := x.svc.client.Transport
+	x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/conversations.replies") {
+			return response(`{"ok":true,"messages":[{"ts":"103.1","thread_ts":"102.1","user":"U1","text":"<@U2> follow up"}]}`), nil
+		}
+		return tr.RoundTrip(req)
+	})
+	if err = x.dispatchEvents(t.Context(), x.svc, x.f.dir); err != nil || x.launches != 1 || x.ticket.Event != m.Request || x.Mentions[st.Event].Phase != "dispatched" {
+		t.Fatal(err, x.launches, x.ticket)
+	}
+	g := x.native.eventGrant(p, m.Thread)
+	if !x.ticket.due(st, g, "same") {
+		t.Fatal("follow-up refused")
+	}
+	x.ticket.Event = st.Event
+	if x.ticket.due(st, g, "same") {
+		t.Fatal("replayed unparsed turn")
 	}
 }

@@ -121,6 +121,9 @@ func (t sessionTicket) due(st SessionStatus, g SessionGrant, boot string) bool {
 	if (t.discussionChanged(st) || t.newAlert(st)) && st.Session != "" && g.Scope == "team" && (st.State == "waiting" || st.State == "complete") && g.Resume >= st.Resume {
 		return true
 	}
+	if t.EventActor != "" && g.Role == "engineer" && st.exitedThread() {
+		return t.Event != st.Event
+	}
 	if t.EventActor != "" && g.Role == "engineer" && st.Session != "" && (st.State == "waiting" || st.State == "complete" || st.State == "blocked") {
 		return t.Event != st.Event || st.State == "waiting" && st.PR > 0 && t.Feedback > st.Feedback
 	}

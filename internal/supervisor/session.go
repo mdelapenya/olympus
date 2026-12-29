@@ -30,6 +30,7 @@ type SessionGrant struct {
 }
 
 type SessionStatus struct {
+	UnparsedExit                            bool   `json:",omitempty"`
 	Delivery                                string `json:",omitempty"`
 	Alert                                   string `json:",omitempty"`
 	Discussion                              string `json:",omitempty"`
@@ -754,6 +755,7 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	if err != nil {
 		return err
 	}
+	st.UnparsedExit = false
 	st.Delivery = ticket.Delivery
 	st.State, st.Event, st.Boot, st.Resume = "running", ticket.Event, boot, g.Resume
 	st.Started = time.Now().UTC()
@@ -773,6 +775,9 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		_, _ = io.Copy(io.Discard, stdout)
 	}
 	if waitErr := cmd.Wait(); err != nil || waitErr != nil {
+		// A clean exit with a final answer proves delivery, not completion.
+		// Only a distinct verified thread event may continue this session.
+		st.UnparsedExit = ticket.EventActor != "" && waitErr == nil && err == interrupted && strings.TrimSpace(summary) != "" && st.Session != ""
 		st.PR, st.Issue = priorPR, priorIssue
 		state = "interrupted"
 	}

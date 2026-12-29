@@ -864,6 +864,10 @@ An agent can end with `OLYMPUS WAITING #42` for its own PR or `OLYMPUS WAITING i
 The review wakes the agent without prescribing its response. A plain
 `OLYMPUS WAITING` subscribes to further addressed thread events. An
 unrecognized final line or failed process is never treated as success.
+A clean exit with a saved session and an unrecognized final answer keeps
+the previous subscription. A distinct verified Slack thread message can
+resume that session. An uncertain interruption leaves the message queued
+and reports the interruption until recovery is safe.
 
 ## Native engineer sessions
 
