@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -14,14 +15,36 @@ func (g *SessionGrant) ownsPull(p Policy, pr remotePR) bool {
 	if g.PR != 0 {
 		return g.PR == pr.Number
 	}
-	lines := strings.SplitN(pr.Body, "\n", 4)
+	return linkedIssue(pr.Body, p.Repo) == g.Issue && g.Issue > 0
+}
+
+func linkedIssue(body, repo string) int {
+	lines := strings.SplitN(body, "\n", 4)
+	found := 0
 	for _, line := range lines[:min(3, len(lines))] {
 		line = strings.TrimSpace(line)
-		if line == fmt.Sprintf("Issue: Closes %s#%d", p.Repo, g.Issue) || line == fmt.Sprintf("Issue: Closes #%d", g.Issue) {
-			return true
+		if !strings.HasPrefix(line, "Issue:") {
+			continue
+		}
+		if found != 0 {
+			return 0
+		}
+		ref := strings.TrimSpace(strings.TrimPrefix(line, "Issue:"))
+		for _, verb := range []string{"Closes ", "Fixes ", "Relates to "} {
+			if !strings.HasPrefix(ref, verb) {
+				continue
+			}
+			value := strings.TrimPrefix(strings.TrimPrefix(ref, verb), repo)
+			n, err := strconv.Atoi(strings.TrimPrefix(value, "#"))
+			if err == nil && n > 0 && value == fmt.Sprintf("#%d", n) {
+				found = n
+			}
+		}
+		if found == 0 {
+			return 0
 		}
 	}
-	return false
+	return found
 }
 
 func (snap *Snapshot) observeAuthor(g *SessionGrant, p Policy, pr remotePR) {

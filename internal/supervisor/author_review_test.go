@@ -76,3 +76,11 @@ func TestAuthorFeedback(t *testing.T) {
 		t.Fatal("local assignment reopened")
 	}
 }
+
+func TestIssueHeaderForms(t *testing.T) {
+	for body, want := range map[string]int{"Issue: Closes #1": 1, "Issue: Fixes sample/service#42": 42, "Issue: Relates to #32": 32, "Issue: Fixes other/repo#42": 0, "Issue: Fixes #2 and #3": 0, "Issue: Closes #3\nIssue: Fixes #4": 0, "Issue: Fixes #0": 0} {
+		if n := linkedIssue(body, "sample/service"); n != want {
+			t.Fatal(body, n)
+		}
+	}
+}

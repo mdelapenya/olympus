@@ -122,7 +122,7 @@ func (g SessionGrant) prompt() string {
 	}
 	scope := "Use your enrolled identity and existing team permissions. Confirm ownership and live assignment before acting. Reconcile prior work and avoid duplicate messages or publications. No deployments, production operations or unrelated work."
 	if g.Role == "reviewer" {
-		scope += " Reviewer access only. Do not edit the author's branch or merge. Verify the current head before publication."
+		scope += " Review under the current team rules. Only make a small branch fix if explicitly permitted by those rules, with the required lock and independent approval. Never self-approve or merge as reviewer. Verify the current head before publication."
 	}
 	if g.Scope == "local" {
 		scope = "Local review only. No commits, pushes, PRs, external messages, deployments, or other remote changes."
