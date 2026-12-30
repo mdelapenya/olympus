@@ -283,3 +283,34 @@ func TestUnfinishedAlertRestoredBeforeAcknowledgment(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthorAlertLeavesOriginalReplyPending(t *testing.T) {
+	x := newWakeFixture(t, "author")
+	x.native = &reviewEnrollment{EventsSince: "9.0", Since: "9.0", dir: x.f.dir}
+	id := x.grant.id(x.Policy)
+	st := SessionStatus{Assignment: id, Session: nativeID, State: "waiting", Event: key("102.1"), Started: time.Unix(1, 0)}
+	path := "sessions/" + id + ".json"
+	x.write(path, st)
+	text := "<@U2> follow up on #42"
+	a := &Mention{Job: Job{Request: "104.1", Thread: "104.1", Phase: "event"}, Owner: id, Actor: x.Policy.Sender, Digest: key(x.Policy.Sender, text)}
+	x.Mentions[a.Request] = a
+	x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/conversations.replies" {
+			if req.URL.Query().Get("ts") == a.Thread {
+				return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"104.1","user":"U1","text":%q}]}`, text)), nil
+			}
+			return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":%q},{"ts":"103.1","thread_ts":"102.1","user":"U1","text":"<@U2> check the tests"}]}`, x.text)), nil
+		}
+		return x.request(req)
+	})
+	for i, thread := range []string{"104.1", "102.1"} {
+		if err := x.dispatchSession(t.Context(), x.svc, x.f.dir); err != nil {
+			t.Fatal(err)
+		}
+		if x.launches != i+1 || x.ticket.Thread != thread || x.ticket.Event != key([]string{"102.1", "103.1"}[i]) {
+			t.Fatal(i, x.launches, x.ticket)
+		}
+		st.Event, st.Alert, st.Feedback, st.Discussion = x.ticket.Event, x.ticket.Alert, x.ticket.Feedback, x.ticket.Discussion
+		x.write(path, st)
+	}
+}

@@ -561,6 +561,14 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	if err != nil {
 		return err
 	}
+	// An alert limits the runner to its own Slack thread. Do not mark
+	// unseen replies in the assignment thread as delivered.
+	if ticket.Alert != "" && ticket.Thread != m.Thread {
+		ticket.Event = st.Event
+		if ticket.Event == "" {
+			ticket.Event = key("pending assignment", m.Request)
+		}
+	}
 	if st.State != "" && st.Session == "" {
 		return interrupted
 	}
