@@ -120,14 +120,14 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 	if err != nil || p.Number != r.PR || pr.ChangedFiles == nil {
 		return Pull{}, unavailable
 	}
-	if prior.Request != "" && (!p.Open || !p.Assigned || s.senderFor(p.Author) == "") {
+	if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" {
 		return p, reviewerRemoved
 	}
 	operator := m.Operator != ""
 	if operator && (c == nil || c.Operator != (Candidate{Login: m.Operator, Bot: r.Actor}) || !operatorHeader(pr.Body, m.Operator)) {
 		return Pull{}, nil
 	}
-	if !p.Open || !p.Assigned || p.Empty || s.senderFor(p.Author) == "" || !operator && s.senderFor(p.Author) != r.Actor {
+	if p.Empty || !operator && s.senderFor(p.Author) != r.Actor {
 		return Pull{}, nil
 	}
 	matched := false
@@ -154,23 +154,23 @@ func (e *engine) retireNative(snap Snapshot) error {
 	if e.native == nil {
 		return nil
 	}
+	// A busy worker can defer the first dispatch past an entire assignment.
+	pending := map[int]bool{}
+	for _, r := range e.Receipts {
+		if _, ok := snap.Pulls[r.PR]; ok && e.nativeRequest(r) != nil {
+			pending[r.PR] = true
+		}
+	}
 	dirty := false
-	for n, v := range e.ReviewSessions {
-		p, ok := snap.Pulls[n]
-		if !ok || snap.blocked[n] != nil || p.Open && p.Assigned && e.Policy.senderFor(p.Author) != "" {
+	for n, p := range snap.Pulls {
+		if snap.blocked[n] != nil || p.Open && p.Assigned && e.Policy.senderFor(p.Author) != "" {
 			continue
 		}
-		if v.Request == "" {
-			fresh := false
-			for _, r := range e.Receipts {
-				if r.PR == n && e.nativeRequest(r) != nil {
-					fresh = true
-					break
-				}
-			}
-			if !fresh {
-				continue
-			}
+		if e.ReviewSessions[n].Request == "" && !pending[n] {
+			continue
+		}
+		if e.ReviewSessions == nil {
+			e.ReviewSessions = map[int]ReviewSession{}
 		}
 		e.ReviewSessions[n] = ReviewSession{RetiredAt: e.now().UTC()}
 		dirty = true

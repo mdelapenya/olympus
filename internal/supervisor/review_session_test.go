@@ -277,3 +277,51 @@ func TestRevocationDuringCandidateDispatch(t *testing.T) {
 		t.Fatal(err, x.launches, x.ReviewSessions)
 	}
 }
+
+func TestRemovalBeforeFirstReview(t *testing.T) {
+	for _, targeted := range []bool{false, true} {
+		x := newWakeFixture(t, "review")
+		x.native, _ = reviewConfig(x.f.dir, x.Policy)
+		x.now = func() time.Time { return time.Unix(103, 0) }
+		snap := newSnapshot()
+		p, err := x.svc.convert(x.rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Pulls[31] = p
+		dispatch := func() {
+			t.Helper()
+			if err := x.nativeReviews(t.Context(), x.svc, snap); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lock, err := sessionLock(x.f.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dispatch()
+		lock.Close()
+		if x.launches != 0 || len(x.ReviewSessions) != 0 {
+			t.Fatal("expected deferred dispatch")
+		}
+		body := x.rows[0].Body
+		x.rows[0].Body = "Reviewers: @someone"
+		if !targeted {
+			removed := p
+			removed.Assigned = false
+			snap.Pulls[31] = removed
+		}
+		dispatch()
+		var saved Journal
+		if err := readPrivate(filepath.Join(x.f.dir, "journal.json"), &saved); err != nil {
+			t.Fatal(err)
+		}
+		x.ReviewSessions = saved.ReviewSessions
+		x.rows[0].Body = body
+		snap.Pulls[31] = p
+		dispatch()
+		if x.launches != 0 || x.ReviewSessions[31].RetiredAt.IsZero() {
+			t.Fatal(targeted, x.launches, x.ReviewSessions)
+		}
+	}
+}

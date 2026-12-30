@@ -77,6 +77,12 @@ func TestOperatorLoop(t *testing.T) {
 				revision = base
 			}
 			got, err := svc.reviewEvidence(t.Context(), r, m, c, ReviewSession{})
+			if test == "other author" || test == "reassigned" {
+				if err != reviewerRemoved || got.Number != r.PR {
+					t.Fatal("expected explicit retirement before first launch", got, err)
+				}
+				return
+			}
 			ok := test == "new" || test == "legacy" || test == "next head"
 			if err != nil || (got.Number == 1) != ok || ok && got.Head != revision {
 				t.Fatal(got, err)
