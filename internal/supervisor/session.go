@@ -125,7 +125,11 @@ func (g SessionGrant) follows(p Policy, msg message, pr int) bool {
 }
 
 func (g SessionGrant) paused(dir string) bool {
-	for _, file := range []string{"paused", "drain", "pause-" + g.Role} {
+	files := []string{"paused", "drain", "pause-" + g.Role}
+	if g.Role == "engineer" {
+		files = append(files, "pause-author", "pause-reviewer")
+	}
+	for _, file := range files {
 		if _, err := os.Lstat(filepath.Join(dir, file)); !os.IsNotExist(err) {
 			return true
 		}

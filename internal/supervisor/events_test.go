@@ -244,3 +244,21 @@ func TestUnparsedSubscriptionSkipsAutomaticRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestThreadHonorsBothRolePauses(t *testing.T) {
+	for _, role := range []string{"author", "reviewer"} {
+		x := newWakeFixture(t, "thread")
+		x.native, _ = reviewConfig(x.f.dir, x.Policy)
+		g := x.native.eventGrant(x.Policy, "102.1")
+		if g.paused(x.f.dir) {
+			t.Fatal(role)
+		}
+		x.write("pause-"+role, true)
+		if !g.paused(x.f.dir) {
+			t.Fatal("runner ignored", role)
+		}
+		if err := x.dispatchEvents(t.Context(), x.svc, x.f.dir); err != nil || x.launches != 0 {
+			t.Fatal(role, err, x.launches)
+		}
+	}
+}
