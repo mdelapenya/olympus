@@ -107,7 +107,19 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 	}
 	allowed := func(user string) bool { return cfg.allowed(s.Policy, user) }
 	queue := func(ts, root, user, via, digest string) {
-		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) || e.Mentions[ts] != nil {
+		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) {
+			return
+		}
+		// A socket reference has no text. Merge the history digest before
+		// the first live read, without replacing previously witnessed evidence.
+		if prior := e.Mentions[ts]; prior != nil {
+			if prior.Phase == "waiting" {
+				if prior.Actor != user || prior.Thread != root || digest != "" && prior.Digest != "" && digest != prior.Digest {
+					prior.Phase = "retired"
+				} else if prior.Digest == "" {
+					prior.Digest = digest
+				}
+			}
 			return
 		}
 		id := key("mention", s.Workspace, s.Channel, s.Bot, ts)

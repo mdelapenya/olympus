@@ -291,3 +291,25 @@ func TestSharedMentionIndependentDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryEvidenceSurvivesSocketDedup(t *testing.T) {
+	for _, socket := range []bool{false, true} {
+		x := newWakeFixture(t, "review")
+		x.Mentions = nil
+		x.Receipts = nil
+		x.f.config = mentionConfig{Since: "2.0"}
+		x.write("channel.json", channelState{Version: 1, Pending: map[string]map[string]channelRef{"U2": {"102.1": {Thread: "102.1", Actor: "U1", Via: "history", Digest: key("U1", "<@U2> Please review #42")}}}})
+		var b inbox
+		if socket {
+			if err := json.Unmarshal([]byte(`{"Refs":[{"channel":"C1","ts":"102.1","thread":"102.1","user":"U1"}]}`), &b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := x.receive(t.Context(), x.svc, x.f.config, b); err != nil {
+			t.Fatal(err)
+		}
+		if x.Mentions["102.1"].Phase != "retired" || len(x.Receipts) != 0 {
+			t.Fatal(socket, x.Mentions, x.Receipts)
+		}
+	}
+}
