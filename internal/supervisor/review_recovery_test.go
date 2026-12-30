@@ -127,3 +127,17 @@ func TestReviewPlaceholderRequiresUnstartedJob(t *testing.T) {
 		}
 	}
 }
+
+func TestConflictingReviewTargets(t *testing.T) {
+	p, _ := sessionFixture()
+	for _, bot := range []string{"U2", "U3"} {
+		p.Bot = bot
+		for _, prefix := range []string{"<@U2> <@U3> ", "<@" + bot + "> "} {
+			for _, body := range []string{"Please review #42 using " + p.url(31) + " " + head, "Please review " + p.url(31) + " " + head + " and review #42"} {
+				if r, ok := p.request(p.Sender, "102.1", "102.1", prefix+body, time.Now()); ok {
+					t.Fatal(bot, body, r)
+				}
+			}
+		}
+	}
+}

@@ -283,7 +283,8 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 	if actor != p.Sender || !stamp.MatchString(ts) || !stamp.MatchString(thread) {
 		return Receipt{}, false
 	}
-	if !p.Lifecycle.Enabled && strings.Count(text, "<@") > 1 {
+	shared := !p.Lifecycle.Enabled && strings.Count(text, "<@") > 1
+	if shared {
 		var ok bool
 		if text, ok = sharedReview(text, p.Bot); !ok {
 			return Receipt{}, false
@@ -333,6 +334,10 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 			r.PR = n
 			return r, err == nil
 		}
+	}
+	// The legacy URL/SHA protocol cannot resolve competing targets.
+	if shared || !p.Lifecycle.Enabled && reference(p.Repo, text) < 0 {
+		return Receipt{}, false
 	}
 	var to, mention int
 	for i, f := range fields {
