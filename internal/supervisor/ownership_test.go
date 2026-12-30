@@ -35,3 +35,21 @@ func TestAssignmentRouting(t *testing.T) {
 		}
 	}
 }
+
+func TestThreadAnchorRespectsLiveSubscription(t *testing.T) {
+	for _, old := range []int{0, 43} {
+		x := newWakeFixture(t, "thread")
+		prior := x.Mentions["102.1"]
+		prior.Subject, prior.Anchor = old, prior.Thread
+		m := &Mention{Job: Job{Request: "103.1", Thread: prior.Thread}}
+		x.bindEvent(m, "<@U2> follow up on #43")
+		if m.anchor() != m.Request {
+			t.Fatal(old, m)
+		}
+		next := &Mention{Job: Job{Request: "104.1", Thread: prior.Thread}}
+		x.bindEvent(next, "<@U2> follow up on #31")
+		if next.anchor() != prior.Thread {
+			t.Fatal(next)
+		}
+	}
+}

@@ -74,6 +74,7 @@ func (j *Journal) bindEvent(m *Mention, text string) {
 	for thread, st := range j.ThreadSessions {
 		if same(thread, st.Issue, st.PR) {
 			if anchor != "" && anchor != thread {
+				m.Anchor = m.Request
 				return
 			}
 			anchor = thread
@@ -83,12 +84,17 @@ func (j *Journal) bindEvent(m *Mention, text string) {
 		m.Anchor = anchor
 		return
 	}
+	conflict := func(anchor string) bool {
+		st := j.ThreadSessions[anchor]
+		return n > 0 && (st.PR > 0 || st.Issue > 0) && !same(anchor, st.Issue, st.PR)
+	}
 	for _, old := range j.Mentions {
-		if old == nil || old == m || old.Owner != "" || old.Anchor == "" || old.Phase == "retired" {
+		if old == nil || old == m || old.Owner != "" || old.Anchor == "" || conflict(old.anchor()) || old.Phase == "retired" {
 			continue
 		}
 		if n > 0 && old.Subject == n || n == 0 && old.Thread == m.Thread {
 			if anchor != "" && old.anchor() != anchor {
+				m.Anchor = m.Request
 				return
 			}
 			anchor = old.anchor()
@@ -96,6 +102,9 @@ func (j *Journal) bindEvent(m *Mention, text string) {
 	}
 	if anchor == "" {
 		anchor = m.Thread
+		if conflict(anchor) {
+			anchor = m.Request
+		}
 		if n > 0 {
 			for _, old := range j.Mentions {
 				if old != nil && old != m && old.Thread == m.Thread && old.Subject > 0 && old.Subject != n {
