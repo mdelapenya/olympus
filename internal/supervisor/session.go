@@ -30,13 +30,14 @@ type SessionGrant struct {
 }
 
 type SessionStatus struct {
-	UnparsedExit                            bool   `json:",omitempty"`
-	Delivery                                string `json:",omitempty"`
-	Alert                                   string `json:",omitempty"`
-	Discussion                              string `json:",omitempty"`
-	Issue                                   int    `json:",omitempty"`
-	PR                                      int    `json:",omitempty"`
-	Feedback                                int64  `json:",omitempty"`
+	DiscussionSince                         time.Time `json:",omitzero"`
+	UnparsedExit                            bool      `json:",omitempty"`
+	Delivery                                string    `json:",omitempty"`
+	Alert                                   string    `json:",omitempty"`
+	Discussion                              string    `json:",omitempty"`
+	Issue                                   int       `json:",omitempty"`
+	PR                                      int       `json:",omitempty"`
+	Feedback                                int64     `json:",omitempty"`
 	Assignment, State, Session, Event, Boot string
 	Turns, Resume                           int
 	Started, Updated                        time.Time
@@ -291,6 +292,7 @@ func (st *SessionStatus) subscribe(pr, issue int) {
 	if st.PR != pr || st.Issue != issue {
 		st.PR, st.Issue = pr, issue
 		st.Discussion, st.Feedback = "", 0
+		st.DiscussionSince = st.Started
 	}
 }
 func terminalMarker(line string) string {
@@ -770,6 +772,10 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	st.UnparsedExit = false
 	st.Delivery = ticket.Delivery
 	st.State, st.Event, st.Boot, st.Resume = "running", ticket.Event, boot, g.Resume
+	// Preserve the first turn boundary for subscriptions from older journals.
+	if st.DiscussionSince.IsZero() && st.Discussion == "" && (st.PR > 0 || st.Issue > 0) {
+		st.DiscussionSince = st.Started
+	}
 	st.Started = time.Now().UTC()
 	st.Turns++
 	if err = save(); err != nil {
@@ -792,6 +798,7 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		st.UnparsedExit = ticket.EventActor != "" && waitErr == nil && err == interrupted && strings.TrimSpace(summary) != "" && st.Session != ""
 		st.PR, st.Issue = prior.PR, prior.Issue
 		st.Discussion, st.Feedback = prior.Discussion, prior.Feedback
+		st.DiscussionSince = prior.DiscussionSince
 		state = "interrupted"
 	}
 	if summary != "" {

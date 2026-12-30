@@ -62,7 +62,11 @@ func observeDiscussion(dir string, st *SessionStatus, t *sessionTicket, d discus
 	if st.State == "" || st.Discussion != "" || st.Started.IsZero() || d.Digest == "" {
 		return nil
 	}
-	if !d.Latest.Before(st.Started.Truncate(time.Second)) {
+	since := st.DiscussionSince
+	if since.IsZero() {
+		since = st.Started
+	}
+	if !d.Latest.Before(since.Truncate(time.Second)) {
 		t.NewDiscussion = true
 		return nil
 	}

@@ -90,3 +90,18 @@ func TestUnchangedHeadDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestSlackTurnPreservesFirstDiscussionBoundary(t *testing.T) {
+	st := SessionStatus{State: "waiting", Started: time.Unix(100, 0)}
+	st.subscribe(31, 0)
+	st.Started = time.Unix(110, 0)
+	st.subscribe(31, 0)
+	var ticket sessionTicket
+	if err := observeDiscussion(t.TempDir(), &st, &ticket, discussion{Digest: "new", Latest: time.Unix(105, 0)}); err != nil || !ticket.discussionChanged(st) || st.Discussion != "" {
+		t.Fatal(err, ticket, st)
+	}
+	st.subscribe(0, 42)
+	if !st.DiscussionSince.Equal(st.Started) {
+		t.Fatal(st)
+	}
+}
