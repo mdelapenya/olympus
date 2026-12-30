@@ -215,8 +215,12 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 		}
 		return slackTime(e.nativeRequest(e.Receipts[ids[i]]).Request).After(slackTime(e.nativeRequest(e.Receipts[ids[j]]).Request))
 	})
+	return e.dispatchCandidates(ctx, s, snap, ids, candidates)
+}
+
+func (e *engine) dispatchCandidates(ctx context.Context, s service, snap Snapshot, ids []string, candidates map[int]int) error {
 	var cfg mentionConfig
-	if readPrivate(filepath.Join(c.dir, "mentions.json"), &cfg) != nil {
+	if readPrivate(filepath.Join(e.native.dir, "mentions.json"), &cfg) != nil {
 		return badHandoff
 	}
 	var problems error
@@ -224,7 +228,8 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	for _, id := range ids {
 		r := e.Receipts[id]
 		m := e.nativeRequest(r)
-		if seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
+		// A previous dispatch can refresh a detached revocation under session.lock.
+		if m == nil || seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
 			continue
 		}
 		err := e.dispatchReview(ctx, s, r, m, snap.Pulls[r.PR], candidates[r.PR] > 1)

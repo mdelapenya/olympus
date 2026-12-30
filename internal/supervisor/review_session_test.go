@@ -253,3 +253,27 @@ func TestNativeReassignmentRequiresNewRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestRevocationDuringCandidateDispatch(t *testing.T) {
+	x := newWakeFixture(t, "review")
+	x.native, _ = reviewConfig(x.f.dir, x.Policy)
+	p := x.Policy
+	var ids []string
+	for id := range x.Receipts {
+		ids = append(ids, id)
+	}
+	m := *x.Mentions["102.1"]
+	m.Request, m.Thread = "102.2", "102.2"
+	m.Execution = key("mention", p.Workspace, p.Channel, p.Bot, m.Request)
+	x.Mentions[m.Request] = &m
+	r, _ := p.request(m.Actor, m.Request, m.Thread, x.text, time.Now())
+	x.Receipts[r.ID] = r
+	ids = append(ids, r.ID)
+	id := x.native.grant(p, 31, head, p.Sender, "102.1").id(p)
+	x.ReviewSessions = map[int]ReviewSession{31: {Request: ids[0], Status: SessionStatus{Assignment: id}}}
+	// The runner finishes after selection, before the first locked refresh.
+	x.write("sessions/"+id+".json", SessionStatus{Assignment: id, RevokedAt: time.Unix(103, 0)})
+	if err := x.dispatchCandidates(t.Context(), x.svc, newSnapshot(), ids, map[int]int{31: 2}); err != nil || x.launches != 0 || x.nativeRequest(r) != nil {
+		t.Fatal(err, x.launches, x.ReviewSessions)
+	}
+}
