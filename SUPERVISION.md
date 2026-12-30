@@ -171,6 +171,12 @@ the sender and an escalation to the chief. A new reviewable head after
 acceptance reuses the thread. When the current SHA and PR link are missing,
 the reviewer posts an unmentioned status reply. Closure or removal retires the assignment.
 
+Before launching a native reviewer, the detached runner checks the original
+Slack message, current reviewer assignment and head again after checkout.
+If the request was edited or deleted, a fresh verified request can replace it.
+A provider failure leaves delivery pending. A confirmed removal revokes
+the old request even if the reviewer returns on the same head.
+
 For a reassigned review, the author sends a fresh request after retirement.
 Olympus checks its Slack timestamp and the current GitHub assignment,
 then starts a new review without inheriting the old thread. If an older

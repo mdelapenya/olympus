@@ -260,6 +260,10 @@ func (j *Journal) refreshReviews(dir string) {
 		var st SessionStatus
 		id := v.Status.Assignment
 		if name.MatchString(id) && readPrivate(filepath.Join(dir, "sessions", id+".json"), &st) == nil && st.Assignment == id {
+			if !st.RevokedAt.IsZero() {
+				j.ReviewSessions[n] = ReviewSession{RetiredAt: st.RevokedAt}
+				continue
+			}
 			v.Status = st
 			j.ReviewSessions[n] = v
 		}
@@ -280,6 +284,9 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	}
 	defer lock.Close()
 	e.refreshReviews(c.dir)
+	if e.nativeRequest(r) == nil {
+		return noReviewEvidence
+	}
 	prior := e.ReviewSessions[r.PR]
 	var notice sessionTicket
 	if err = e.alert(ctx, s, reviewOwner(r.PR), prior.Status, &notice); err != nil {
@@ -334,7 +341,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		}
 	}
 	e.ReviewSessions[p.Number] = record
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, SourceDigest: m.Digest, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
 	if notice.Alert != "" {
 		ticket.Alert = notice.Alert
 		ticket.Thread = notice.Thread
@@ -417,6 +424,72 @@ func ticketGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 		return nil, badHandoff
 	}
 	return g, nil
+}
+
+// The detached worker holds session.lock, but checkout preparation can
+// outlive the Slack request or GitHub assignment. Recheck both before exec.
+func (t sessionTicket) verifyReview(ctx context.Context, dir string, p Policy) error {
+	g := t.Review
+	var journal Journal
+	if readPrivate(filepath.Join(dir, "journal.json"), &journal) != nil || t.SourceDigest == "" {
+		return changed
+	}
+	c, err := reviewConfig(dir, p)
+	if err != nil || c == nil {
+		return changed
+	}
+	repo := ""
+	if g.Repo != p.Repo {
+		routes, err := reviewPolicies(dir, p)
+		route, ok := routes[g.Repo]
+		state := journal.Repositories[g.Repo]
+		if err != nil || !ok || state == nil || state.Grant != key(route) {
+			return changed
+		}
+		p, repo = route, g.Repo
+		c = c.secondary(p)
+		journal.Receipts, journal.ReviewSessions, journal.Jobs = state.Receipts, state.ReviewSessions, state.Jobs
+	}
+	journal.Policy, journal.native = p, c
+	id := p.Workspace + "/" + p.Channel + "/" + g.Request
+	r := journal.Receipts[id]
+	m := journal.nativeRequest(r)
+	prior := journal.ReviewSessions[g.PR]
+	if m == nil || m.Digest != t.SourceDigest || m.Operator != t.Operator || r.ID != id || r.PR != g.PR || r.Actor != g.Sender || prior.Request != id || prior.Head != g.Head || prior.Status.Assignment != t.Assignment {
+		return changed
+	}
+	var cfg mentionConfig
+	if readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !cfg.allowed(p, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) {
+		return changed
+	}
+	svc := service{p, "guest", "guest", "guest", repositoryClient(dir, p.Guest, repo)}
+	ctx = withSlackGate(withRetries(ctx, retryBook{}), &subscription{dir: dir})
+	if err = svc.identity(ctx); err != nil {
+		return err
+	}
+	if t.Alert != "" {
+		a := journal.Mentions[t.Alert]
+		if a == nil || a.Owner != reviewOwner(g.PR) || a.Phase != "event" || a.Thread != t.Thread || !cfg.allowed(p, a.Actor) || !c.accepts(p, a.Actor, a.Request) || !slackTime(a.Request).After(slackTime(cfg.Since)) {
+			return changed
+		}
+		ok, err := svc.eventPresent(ctx, a)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return changed
+		}
+	} else if t.Thread != m.Thread {
+		return changed
+	}
+	live, err := svc.reviewEvidence(ctx, r, m, c, prior)
+	if err != nil {
+		return err
+	}
+	if live.Number != g.PR || live.Head != g.Head || live.Author != t.Author {
+		return changed
+	}
+	return nil
 }
 
 // Build a fresh directory per revision. Only fixed GitHub refs and verified

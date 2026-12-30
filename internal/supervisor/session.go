@@ -30,6 +30,7 @@ type SessionGrant struct {
 }
 
 type SessionStatus struct {
+	RevokedAt                               time.Time `json:",omitzero"`
 	DiscussionSince                         time.Time `json:",omitzero"`
 	UnparsedExit                            bool      `json:",omitempty"`
 	Delivery                                string    `json:",omitempty"`
@@ -43,6 +44,7 @@ type SessionStatus struct {
 	Started, Updated                        time.Time
 }
 type sessionTicket struct {
+	SourceDigest              string        `json:",omitempty"`
 	Delivery                  string        `json:",omitempty"`
 	Anchor                    string        `json:",omitempty"`
 	Alert                     string        `json:",omitempty"`
@@ -710,6 +712,19 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	}
 	if !ticket.due(st, *g, boot) {
 		return nil
+	}
+	if ticket.Review != nil {
+		if err = ticket.verifyReview(ctx, dir, p); err != nil {
+			// The detached runner cannot write the supervisor journal. Hand
+			// observed removal back through its own durable session record.
+			if errors.Is(err, reviewerRemoved) {
+				st.RevokedAt = time.Now().UTC()
+				if privatejson.WriteDurable(filepath.Join(dir, "sessions", st.Assignment+".json"), st, 0600) != nil {
+					return invalid
+				}
+			}
+			return err
+		}
 	}
 	current, err := ticketGrant(dir, p, ticket)
 	if err != nil || current == nil || *current != *g || g.paused(dir) {

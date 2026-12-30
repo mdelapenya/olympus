@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"fmt"
-	"github.com/mdelapenya/olympus/internal/privatejson"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -11,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mdelapenya/olympus/internal/privatejson"
+	"golang.org/x/sys/unix"
 )
 
 // Each reviewer owns this state on its serial event loop. Never retain
@@ -89,6 +91,19 @@ func (f *subscription) slackCall(ctx context.Context, call func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// The detached reviewer has its own process and mutex. Keep the
+	// provider call and its durable cooldown atomic across both processes.
+	lock, err := os.OpenFile(filepath.Join(f.dir, "slack-retry.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return invalid
+	}
+	defer lock.Close()
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return unavailable
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
 	path := filepath.Join(f.dir, "slack-retry.json")
 	b := retries(ctx)
 	var saved ProviderHealth
@@ -106,7 +121,7 @@ func (f *subscription) slackCall(ctx context.Context, call func() error) error {
 	if err := b.gate("slack"); err != nil {
 		return err
 	}
-	err := call()
+	err = call()
 
 	if h := b["slack"]; h != saved {
 		if privatejson.WriteDurable(path, h, 0600) != nil {

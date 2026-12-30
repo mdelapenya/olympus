@@ -136,7 +136,15 @@ func checkDetached(t *testing.T, role string) {
 			ticket.Event = "105.2"
 			g = c.eventGrant(p, ticket.Thread)
 		} else {
-			g = c.grant(p, 42, head, p.Sender, "102.1")
+			g = c.grant(p, 31, head, p.Sender, "102.1")
+			x := newWakeFixture(t, "review")
+			ticket.Author = p.Author
+			ticket.SourceDigest = x.Mentions[g.Request].Digest
+			for id := range x.Receipts {
+				x.ReviewSessions = map[int]ReviewSession{31: {Request: id, Head: head, Status: SessionStatus{Assignment: g.id(p)}}}
+			}
+			write("journal.json", x.Journal)
+			write("mentions.json", mentionConfig{Since: "2.0"})
 			ticket.Review = &g
 			ticket.Event = head
 		}
@@ -150,7 +158,25 @@ func checkDetached(t *testing.T, role string) {
 	checkSessionRunner(t, dir, p, g)
 }
 
+func installReviewProvider(t *testing.T, dir, reviewer, revision, text string) {
+	t.Helper()
+	script := fmt.Sprintf(`#!/bin/sh
+IFS= read -r req || :
+case "$req" in
+ *graphql*) body='{"data":{"viewer":{"login":"reader"}}}' ;;
+ *auth.test*) body='{"ok":true,"team_id":"T1","user_id":"U2"}' ;;
+ *conversations.replies*) body='{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":%q}]}' ;;
+ *pulls/31*) body='{"number":31,"state":"open","user":{"login":"writer"},"body":"Reviewers: @%s","changed_files":1,"head":{"sha":%q},"base":{"sha":%q}}' ;;
+ *) exit 1 ;;
+esac
+printf '{"Status":200,"Body":%%s}' "$body"
+`, text, reviewer, revision, base)
+	if err := os.WriteFile(filepath.Join(dir, "connect-provider"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+}
 func installSessionGuest(t *testing.T, dir string) {
+	installReviewProvider(t, dir, "reader", head, "<@U2> Please review #31")
 	if err := privatejson.Write(filepath.Join(dir, "team/agents.json"), map[string]any{"reader": map[string]string{"sandbox": "test", "sandboxId": "fixture", "repository": "sample/service", "runtime": "codex", "role": "engineer", "githubApp": "reader", "slackBotUser": "U2"}}, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -246,5 +272,52 @@ func TestSessionMarkerContract(t *testing.T) {
 				t.Fatalf("%s %q: %v %v %v", runtime, line, state, err, st)
 			}
 		}
+	}
+}
+
+func TestReviewRevalidatedAfterPreparation(t *testing.T) {
+	for _, test := range []string{"withdrawn", "removed", "advanced"} {
+		t.Run(test, func(t *testing.T) {
+			x := newWakeFixture(t, "review")
+			dir := x.f.dir
+			if err := x.run(); x.launches != 1 {
+				t.Fatal(err)
+			}
+			t.Setenv("HOME", dir)
+			t.Setenv("PATH", dir)
+			installSessionGuest(t, dir)
+			reviewer, revision, text := "reader", head, x.text
+			switch test {
+			case "withdrawn":
+				text = "withdrawn"
+			case "removed":
+				reviewer = "other"
+			case "advanced":
+				revision = base
+			}
+			installReviewProvider(t, dir, reviewer, revision, text)
+			p := x.Policy
+			p.TeamRoot = dir
+			lock, err := sessionLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			err = runLockedSession(t.Context(), dir, p, lock)
+			if err != changed && err != reviewerRemoved {
+				t.Fatal(err)
+			}
+			if test == "removed" {
+				x.refreshReviews(dir)
+				if x.ReviewSessions[31].RetiredAt.IsZero() || x.ReviewSessions[31].Request != "" {
+					t.Fatal("removal lost", x.ReviewSessions)
+				}
+			}
+			for _, name := range []string{"calls", "session-ticket.json"} {
+				if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+					t.Fatal(name, err)
+				}
+			}
+		})
 	}
 }
