@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -98,6 +99,9 @@ func (j *Journal) requests(now time.Time) []RequestStatus {
 			case "complete":
 				q.State = "reviewed"
 			}
+		}
+		if at := j.ReviewSessions[r.PR].RetiredAt; !at.IsZero() && !slackTime(id[strings.LastIndexByte(id, '/')+1:]).After(at) {
+			q.State = "reassigned"
 		}
 		q.Action = actions[q.State]
 		list = append(list, q)

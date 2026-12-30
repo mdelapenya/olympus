@@ -26,7 +26,8 @@ type reviewEnrollment struct {
 	dir                                string
 }
 type ReviewSession struct {
-	Previous      string `json:",omitempty"`
+	RetiredAt     time.Time `json:",omitzero"`
+	Previous      string    `json:",omitempty"`
 	Request, Head string
 	Status        SessionStatus
 }
@@ -81,6 +82,9 @@ func (j *Journal) nativeRequest(r Receipt) *Mention {
 	if m.Operator != "" && (j.native.Operator != Candidate{Login: m.Operator, Bot: m.Actor}) {
 		return nil
 	}
+	if !slackTime(ts).After(j.ReviewSessions[r.PR].RetiredAt) {
+		return nil
+	}
 	if prior := j.Jobs[r.PR]; prior != nil && prior.Phase == "retired" && !prior.freshRequest(r) && j.ReviewSessions[r.PR].Request != r.ID {
 		return nil
 	}
@@ -104,6 +108,8 @@ func (v ReviewSession) accepted(r Receipt) bool {
 	return v.Request == r.ID && sha.MatchString(v.Head) && (sessionUUID.MatchString(v.Status.Session) && v.Status.Turns > 0 || sessionUUID.MatchString(v.Previous))
 }
 
+var reviewerRemoved = errors.New("review assignment removed")
+
 // Re-read both sources, including the original Slack digest, before release.
 func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *reviewEnrollment, prior ReviewSession) (Pull, error) {
 	var pr remotePR
@@ -113,6 +119,9 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 	p, err := s.convert(pr)
 	if err != nil || p.Number != r.PR || pr.ChangedFiles == nil {
 		return Pull{}, unavailable
+	}
+	if prior.Request != "" && (!p.Open || !p.Assigned || s.senderFor(p.Author) == "") {
+		return p, reviewerRemoved
 	}
 	operator := m.Operator != ""
 	if operator && (c == nil || c.Operator != (Candidate{Login: m.Operator, Bot: r.Actor}) || !operatorHeader(pr.Body, m.Operator)) {
@@ -138,10 +147,47 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 	}
 	return p, nil
 }
+
+// Keep a durable cutoff even after a new session starts. History recovery
+// can rediscover requests from before removal or closure.
+func (e *engine) retireNative(snap Snapshot) error {
+	if e.native == nil {
+		return nil
+	}
+	dirty := false
+	for n, v := range e.ReviewSessions {
+		p, ok := snap.Pulls[n]
+		if !ok || snap.blocked[n] != nil || p.Open && p.Assigned && e.Policy.senderFor(p.Author) != "" {
+			continue
+		}
+		if v.Request == "" {
+			fresh := false
+			for _, r := range e.Receipts {
+				if r.PR == n && e.nativeRequest(r) != nil {
+					fresh = true
+					break
+				}
+			}
+			if !fresh {
+				continue
+			}
+		}
+		e.ReviewSessions[n] = ReviewSession{RetiredAt: e.now().UTC()}
+		dirty = true
+	}
+	if dirty {
+		return e.save()
+	}
+	return nil
+}
+
 func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) error {
 	c := e.native
 	if c == nil {
 		return nil
+	}
+	if err := e.retireNative(snap); err != nil {
+		return err
 	}
 	e.refreshReviews(c.dir)
 	var ids []string
@@ -257,6 +303,11 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		}
 	}
 	p, err := s.reviewEvidence(ctx, r, m, c, e.ReviewSessions[r.PR])
+	if errors.Is(err, reviewerRemoved) {
+		snap := newSnapshot()
+		snap.Pulls[p.Number] = p
+		return e.retireNative(snap)
+	}
 	if err != nil {
 		return err
 	}
@@ -275,7 +326,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if e.ReviewSessions == nil {
 		e.ReviewSessions = map[int]ReviewSession{}
 	}
-	record := ReviewSession{Request: r.ID, Head: p.Head, Status: st}
+	record := ReviewSession{RetiredAt: prior.RetiredAt, Request: r.ID, Head: p.Head, Status: st}
 	if prior.accepted(r) && st.Session == "" {
 		record.Previous = prior.Previous
 		if prior.Status.State == "waiting" || prior.Status.State == "complete" {

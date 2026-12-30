@@ -57,6 +57,11 @@ func (e *engine) cycle(ctx context.Context) error {
 		return nil
 	}
 	s, err := e.source.scan(ctx, e.Journal)
+	if err != nil {
+		if saveErr := e.retireNative(s); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+	}
 	if e.session != nil && e.session.PR > 0 {
 		delete(s.Pulls, e.session.PR)
 	}

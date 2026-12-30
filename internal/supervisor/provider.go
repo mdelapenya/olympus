@@ -460,6 +460,26 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			break
 		}
 	}
+	// The open list omits closed PRs. Confirm absence with a detail read
+	// before retiring a subscription, never from a partial inventory.
+	if state.native != nil && !s.secondary {
+		for n, v := range state.ReviewSessions {
+			if _, listed := snap.Pulls[n]; listed || v.Request == "" {
+				continue
+			}
+			var row remotePR
+			if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), n), nil, &row); err != nil {
+				snap.blocked[n] = err
+				continue
+			}
+			p, err := s.convert(row)
+			if err != nil || p.Number != n {
+				snap.blocked[n] = unavailable
+				continue
+			}
+			snap.Pulls[n] = p
+		}
+	}
 	for n, j := range jobs {
 		if state.native != nil && state.nativePR(n) {
 			continue

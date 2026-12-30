@@ -191,3 +191,65 @@ func TestReplacementReviewAfterWithdrawal(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeReassignmentRequiresNewRequest(t *testing.T) {
+	for _, revision := range []string{head, base} {
+		for _, closed := range []bool{false, true} {
+			x := newWakeFixture(t, "review")
+			x.native, _ = reviewConfig(x.f.dir, x.Policy)
+			x.now = func() time.Time { return time.Unix(103, 0) }
+			dispatch := func() {
+				snap := newSnapshot()
+				p, err := x.svc.convert(x.rows[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				snap.Pulls[p.Number] = p
+				if err = x.nativeReviews(t.Context(), x.svc, snap); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dispatch()
+			old := x.ticket.Assignment
+			x.write("sessions/"+old+".json", SessionStatus{Assignment: old, Session: nativeID, State: "waiting", Turns: 1, Event: head})
+			orig := x.rows[0].Body
+			if closed {
+				x.rows[0].State = "closed"
+			} else {
+				x.rows[0].Body = "Reviewers: @someone"
+			}
+			dispatch()
+			var saved Journal
+			if err := readPrivate(filepath.Join(x.f.dir, "journal.json"), &saved); err != nil {
+				t.Fatal(err)
+			}
+			x.ReviewSessions = saved.ReviewSessions
+			x.rows[0].Head.SHA = revision
+			x.rows[0].Body = orig
+			x.rows[0].State = "open"
+			dispatch()
+			if x.launches != 1 || x.ReviewSessions[31].Request != "" {
+				t.Fatal("old request reused")
+			}
+			p := x.Policy
+			m := *x.Mentions["102.1"]
+			m.Thread = "104.1"
+			m.Request = m.Thread
+			m.Execution = key("mention", p.Workspace, p.Channel, p.Bot, m.Request)
+			x.Mentions[m.Request] = &m
+			r, _ := p.request(m.Actor, m.Request, m.Thread, x.text, time.Now())
+			x.Receipts[r.ID] = r
+			tr := x.svc.client.Transport
+			x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/api/conversations.replies" {
+					return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":"104.1","user":"U1","text":%q}]}`, x.text)), nil
+				}
+				return tr.RoundTrip(req)
+			})
+			dispatch()
+			if x.launches != 2 || x.ticket.Assignment == old || x.ticket.Previous != "" || x.ticket.Review.Request != m.Request {
+				t.Fatal(x.launches, x.ticket)
+			}
+		}
+	}
+}
