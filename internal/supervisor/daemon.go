@@ -150,14 +150,17 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 	// the last durable cursor, including after a reader change or host crash.
 	e := engine{Journal: &Journal{MentionBacklog: st.Backlog, ReplyCursors: st.Replies}, now: time.Now, paused: func() bool { return ctx.Err() != nil }, save: func() error { return nil }}
 	// Prune only after the recipient has durably accepted the reference.
-	accepted := map[string]map[string]*Mention{}
+	// A waiting socket reference carries no text. Keep the history digest
+	// until the recipient records evidence or finishes handling the mention.
+	accepted := func(m *Mention) bool { return m != nil && (m.Phase != "waiting" || m.Digest != "") }
+	journals := map[string]map[string]*Mention{}
 	for _, f := range g.members {
 		var state struct{ Mentions map[string]*Mention }
 		if readPrivate(filepath.Join(f.dir, "journal.json"), &state) == nil {
 			bot := f.policy.Bot
-			accepted[bot] = state.Mentions
+			journals[bot] = state.Mentions
 			for ts := range st.Pending[bot] {
-				if state.Mentions[ts] != nil {
+				if accepted(state.Mentions[ts]) {
 					delete(st.Pending[bot], ts)
 				}
 			}
@@ -167,7 +170,7 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 	err := e.scanMentions(ctx, s, g.since, func(m message, via string) {
 		for _, f := range g.members {
 			bot := f.policy.Bot
-			if !slackTime(m.Ts).After(slackTime(f.config.Since)) || accepted[bot][m.Ts] != nil || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
+			if !slackTime(m.Ts).After(slackTime(f.config.Since)) || accepted(journals[bot][m.Ts]) || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
 				continue
 			}
 			refs := st.Pending[bot]

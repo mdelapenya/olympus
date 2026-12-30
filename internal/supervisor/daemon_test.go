@@ -313,3 +313,31 @@ func TestHistoryEvidenceSurvivesSocketDedup(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryAfterPersistedSocketReference(t *testing.T) {
+	x := newWakeFixture(t, "review")
+	x.Receipts = nil
+	m := x.Mentions["102.1"]
+	m.Phase, m.Verdict, m.Digest, m.Via = "waiting", "", "", "Socket Mode"
+	if err := x.save(); err != nil {
+		t.Fatal(err)
+	}
+	x.f.config = mentionConfig{Since: "2.0"}
+	g := channelGroup{since: "2.0", path: x.f.path, members: []*subscription{x.f}}
+	history := x.svc
+	history.client = &http.Client{Transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+		return response(`{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":"<@U2> Please review #42"}]}`), nil
+	})}
+	// Reconcile twice before the member can read the now edited message.
+	for range 2 {
+		if err := g.scan(t.Context(), history); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := x.receive(t.Context(), x.svc, x.f.config, inbox{}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Phase != "retired" || len(x.Receipts) != 0 || m.Digest != key("U1", "<@U2> Please review #42") {
+		t.Fatal(m, x.Receipts)
+	}
+}
