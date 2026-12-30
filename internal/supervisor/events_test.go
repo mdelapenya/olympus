@@ -230,3 +230,17 @@ func TestThreadSwitchStartsFreshDiscussion(t *testing.T) {
 		t.Errorf("empty new PR launched %d turns, err=%v", x.launches, err)
 	}
 }
+
+func TestUnparsedSubscriptionSkipsAutomaticRecovery(t *testing.T) {
+	x := newWakeFixture(t, "thread")
+	x.native, _ = reviewConfig(x.f.dir, x.Policy)
+	st := x.ThreadSessions["102.1"]
+	st.State, st.UnparsedExit, st.Boot = "interrupted", true, "previous"
+	x.write("sessions/"+st.Assignment+".json", st)
+	delete(x.ThreadSessions, "777.1")
+	for range 2 {
+		if err := x.dispatchEvents(t.Context(), x.svc, x.f.dir); err != nil || x.launches != 0 || x.calls != 0 {
+			t.Fatal(err, x.launches, x.calls)
+		}
+	}
+}

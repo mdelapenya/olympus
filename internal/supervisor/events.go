@@ -192,6 +192,10 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 		if target, ok := ctx.Value(targetThreadKey{}).(string); ok && target != thread {
 			continue
 		}
+		// Only a distinct verified Slack event can resume an unparsed exit.
+		if st.exitedThread() {
+			continue
+		}
 		recovering := st.State == "interrupted" || st.State == "running"
 		if st.State != "waiting" && !recovering || st.PR <= 0 && st.Issue <= 0 {
 			continue
