@@ -148,6 +148,23 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 	return p, nil
 }
 
+// Only the primary repository routes Slack alerts by PR number.
+func (j *Journal) retireReviewAlerts(n int) bool {
+	cutoff := j.ReviewSessions[n].RetiredAt
+	if j.Policy.secondary || cutoff.IsZero() {
+		return false
+	}
+	owner := reviewOwner(n)
+	dirty := false
+	for _, m := range j.Mentions {
+		if m != nil && m.Owner == owner && m.Phase == "event" && !slackTime(m.Request).After(cutoff) {
+			m.Phase = "retired"
+			dirty = true
+		}
+	}
+	return dirty
+}
+
 // Keep a durable cutoff even after a new session starts. History recovery
 // can rediscover requests from before removal or closure.
 func (e *engine) retireNative(snap Snapshot) error {
@@ -173,6 +190,7 @@ func (e *engine) retireNative(snap Snapshot) error {
 			e.ReviewSessions = map[int]ReviewSession{}
 		}
 		e.ReviewSessions[n] = ReviewSession{RetiredAt: e.now().UTC()}
+		e.retireReviewAlerts(n)
 		dirty = true
 	}
 	if dirty {
@@ -267,6 +285,7 @@ func (j *Journal) refreshReviews(dir string) {
 		if name.MatchString(id) && readPrivate(filepath.Join(dir, "sessions", id+".json"), &st) == nil && st.Assignment == id {
 			if !st.RevokedAt.IsZero() {
 				j.ReviewSessions[n] = ReviewSession{RetiredAt: st.RevokedAt}
+				j.retireReviewAlerts(n)
 				continue
 			}
 			v.Status = st
@@ -293,6 +312,12 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return noReviewEvidence
 	}
 	prior := e.ReviewSessions[r.PR]
+	// Also discard stale alerts recovered from history after retirement.
+	if e.retireReviewAlerts(r.PR) {
+		if err := e.save(); err != nil {
+			return err
+		}
+	}
 	var notice sessionTicket
 	if err = e.alert(ctx, s, reviewOwner(r.PR), prior.Status, &notice); err != nil {
 		return err
@@ -474,7 +499,7 @@ func (t sessionTicket) verifyReview(ctx context.Context, dir string, p Policy) e
 	}
 	if t.Alert != "" {
 		a := journal.Mentions[t.Alert]
-		if a == nil || a.Owner != reviewOwner(g.PR) || a.Phase != "event" || a.Thread != t.Thread || !cfg.allowed(p, a.Actor) || !c.accepts(p, a.Actor, a.Request) || !slackTime(a.Request).After(slackTime(cfg.Since)) {
+		if p.secondary || a == nil || a.Request != t.Alert || !slackTime(a.Request).After(prior.RetiredAt) || a.Owner != reviewOwner(g.PR) || a.Phase != "event" || a.Thread != t.Thread || !cfg.allowed(p, a.Actor) || !c.accepts(p, a.Actor, a.Request) || !slackTime(a.Request).After(slackTime(cfg.Since)) {
 			return changed
 		}
 		ok, err := svc.eventPresent(ctx, a)

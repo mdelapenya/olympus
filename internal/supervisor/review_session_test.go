@@ -325,3 +325,42 @@ func TestRemovalBeforeFirstReview(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewAlertRetirement(t *testing.T) {
+	for _, detached := range []bool{false, true} {
+		x := newWakeFixture(t, "review")
+		x.native, _ = reviewConfig(x.f.dir, x.Policy)
+		cutoff := time.Unix(101, 0).UTC()
+		x.now = func() time.Time { return cutoff }
+		id := x.native.grant(x.Policy, 31, head, x.Policy.Sender, "99.1").id(x.Policy)
+		x.ReviewSessions = map[int]ReviewSession{31: {Request: "old", Status: SessionStatus{Assignment: id}}}
+		a := &Mention{Job: Job{Request: "100.1", Thread: "100.1", Phase: "event"}, Owner: reviewOwner(31), Actor: x.Policy.Sender}
+		x.Mentions[a.Request] = a
+		snap := newSnapshot()
+		if detached {
+			x.write("sessions/"+id+".json", SessionStatus{Assignment: id, RevokedAt: cutoff})
+			x.refreshReviews(x.f.dir)
+		} else {
+			snap.Pulls[31] = Pull{Number: 31, Open: true}
+			if err := x.retireNative(snap); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if a.Phase != "retired" {
+			t.Fatal(detached, a)
+		}
+		// Simulate rediscovery after the cutoff was recorded.
+		a.Phase = "event"
+		p, err := x.svc.convert(x.rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Pulls[31] = p
+		if err = x.nativeReviews(t.Context(), x.svc, snap); err != nil {
+			t.Fatal(err)
+		}
+		if x.launches != 1 || a.Phase != "retired" || x.ticket.Alert != "" || x.ticket.Thread != "102.1" {
+			t.Fatal(detached, x.launches, a, x.ticket)
+		}
+	}
+}
