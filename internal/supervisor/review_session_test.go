@@ -142,3 +142,52 @@ func TestReviewRecoveryAndTicket(t *testing.T) {
 		t.Fatal("redirected checkout")
 	}
 }
+
+func TestReplacementReviewAfterWithdrawal(t *testing.T) {
+	for _, revision := range []string{base, head} {
+		for _, withdrawn := range []bool{false, true} {
+			x := newWakeFixture(t, "review")
+			x.native, _ = reviewConfig(x.f.dir, x.Policy)
+			p := x.Policy
+			var orig Receipt
+			for _, r := range x.Receipts {
+				orig = r
+			}
+			old := x.native.grant(p, 31, revision, p.Sender, "102.1")
+			st := SessionStatus{Assignment: old.id(p), State: "waiting", Turns: 1, Session: nativeID, Event: revision}
+			x.write("sessions/"+st.Assignment+".json", st)
+			x.ReviewSessions = map[int]ReviewSession{31: {Head: revision, Request: orig.ID, Status: st}}
+			m := *x.Mentions["102.1"]
+			m.Thread = "103.1"
+			m.Request = m.Thread
+			m.Execution = key("mention", p.Workspace, p.Channel, p.Bot, m.Request)
+			x.Mentions[m.Request] = &m
+			r, _ := p.request(m.Actor, m.Request, m.Thread, x.text, time.Now())
+			x.Receipts[r.ID] = r
+			tr := x.svc.client.Transport
+			x.svc.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path == "/api/conversations.replies" {
+					ts := req.URL.Query().Get("ts")
+					text := x.text
+					if withdrawn && ts == "102.1" {
+						text = "withdrawn"
+					}
+					return response(fmt.Sprintf(`{"ok":true,"messages":[{"ts":%q,"user":"U1","text":%q}]}`, ts, text)), nil
+				}
+				return tr.RoundTrip(req)
+			})
+			snap := newSnapshot()
+			snap.Pulls[31] = Pull{Number: 31, Assigned: true, Open: true, Head: head, Author: p.Author}
+			if err := x.nativeReviews(t.Context(), x.svc, snap); err != nil {
+				t.Fatal(err)
+			}
+			if withdrawn {
+				if x.launches != 1 || x.ticket.Review.Request != m.Request || x.ReviewSessions[31].Request != r.ID {
+					t.Fatal(revision, x.launches, x.ticket)
+				}
+			} else if x.ReviewSessions[31].Request != orig.ID || x.launches > 1 {
+				t.Fatal(x.ReviewSessions)
+			}
+		}
+	}
+}

@@ -145,16 +145,18 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	}
 	e.refreshReviews(c.dir)
 	var ids []string
+	candidates := map[int]int{}
 	for id, r := range e.Receipts {
 		if req := e.nativeRequest(r); req != nil {
 			p := snap.Pulls[r.PR]
 			if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" || req.Operator == "" && s.senderFor(p.Author) != r.Actor {
 				continue
 			}
-			if v, ok := e.ReviewSessions[r.PR]; ok && (v.Status.State == "blocked" || v.Request != id) && snap.Pulls[r.PR].Head == v.Head {
+			if v, ok := e.ReviewSessions[r.PR]; ok && v.Status.State == "blocked" && snap.Pulls[r.PR].Head == v.Head {
 				continue
 			}
 			ids = append(ids, id)
+			candidates[r.PR]++
 		}
 	}
 	if len(ids) == 0 {
@@ -162,7 +164,7 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	}
 	sort.Slice(ids, func(i, j int) bool {
 		left, right := e.Receipts[ids[i]], e.Receipts[ids[j]]
-		if a, b := e.ReviewSessions[left.PR].accepted(left), e.ReviewSessions[right.PR].accepted(right); a != b {
+		if a, b := e.ReviewSessions[left.PR].Request == left.ID, e.ReviewSessions[right.PR].Request == right.ID; a != b {
 			return a
 		}
 		return slackTime(e.nativeRequest(e.Receipts[ids[i]]).Request).After(slackTime(e.nativeRequest(e.Receipts[ids[j]]).Request))
@@ -179,13 +181,18 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 		if seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
 			continue
 		}
-		if err := e.dispatchReview(ctx, s, r, m, snap.Pulls[r.PR]); err != nil {
+		err := e.dispatchReview(ctx, s, r, m, snap.Pulls[r.PR], candidates[r.PR] > 1)
+		if errors.Is(err, noReviewEvidence) {
+			continue
+		}
+		// A transient failure is not proof of withdrawal. Only try another
+		// receipt after the active request failed a complete evidence check.
+		seen[r.PR] = true
+		if err != nil {
 			if errors.Is(err, invalid) {
 				return err
 			}
 			problems = errors.Join(problems, fmt.Errorf("PR #%d: %w", r.PR, err))
-		} else if e.ReviewSessions[r.PR].Request == id {
-			seen[r.PR] = true
 		}
 	}
 	return problems
@@ -212,7 +219,10 @@ func (j *Journal) refreshReviews(dir string) {
 		}
 	}
 }
-func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention, observed Pull) error {
+
+var noReviewEvidence = errors.New("review evidence withdrawn")
+
+func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Mention, observed Pull, alternatives bool) error {
 	ctx = trackDispatch(ctx, func(pass *githubPass) { pass.hold(s.Repo, r.PR, 0) })
 	c := e.native
 	lock, err := sessionLock(c.dir)
@@ -242,7 +252,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		if err = observeDiscussion(c.dir, &prior.Status, &probe, d); err != nil {
 			return err
 		}
-		if !probe.discussionChanged(prior.Status) && !notice.newAlert(prior.Status) {
+		if !alternatives && !probe.discussionChanged(prior.Status) && !notice.newAlert(prior.Status) {
 			return nil
 		}
 	}
@@ -251,17 +261,13 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		return err
 	}
 	if p.Number == 0 {
-		return nil
+		return noReviewEvidence
 	}
 	g := c.grant(s.Policy, p.Number, p.Head, m.Actor, m.Request)
 	if g.paused(c.dir) {
 		return pendingTarget(ctx)
 	}
 
-	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
-		// Reuse the original assignment for duplicate pings about one revision.
-		g.Request = strings.TrimPrefix(old.Request, s.Workspace+"/"+s.Channel+"/")
-	}
 	st, err := readSession(c.dir, s.Policy, g)
 	if err != nil {
 		return err
@@ -275,9 +281,6 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		if prior.Status.State == "waiting" || prior.Status.State == "complete" {
 			record.Previous = prior.Status.Session
 		}
-	}
-	if old, ok := e.ReviewSessions[p.Number]; ok && old.Head == p.Head {
-		record.Request = old.Request
 	}
 	e.ReviewSessions[p.Number] = record
 	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
