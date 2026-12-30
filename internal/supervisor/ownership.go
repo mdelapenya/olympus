@@ -129,6 +129,12 @@ func (e *engine) alert(ctx context.Context, s service, owner string, st SessionS
 			continue
 		}
 		if m.Request == st.Alert {
+			// The checkpoint precedes exec. Revalidate this delivery before
+			// considering newer alerts, even if they arrived out of order.
+			if st.State == "running" || st.State == "interrupted" {
+				next = m
+				break
+			}
 			if st.State == "waiting" || st.State == "complete" || st.State == "blocked" {
 				m.Phase = "dispatched"
 				if err := e.save(); err != nil {
@@ -161,5 +167,5 @@ func (e *engine) alert(ctx context.Context, s service, owner string, st SessionS
 	return nil
 }
 func (t sessionTicket) newAlert(st SessionStatus) bool {
-	return t.Alert != "" && t.Alert != st.Alert && stamp.MatchString(t.Alert)
+	return t.Alert != "" && (t.Alert != st.Alert || st.State == "running" || st.State == "interrupted") && stamp.MatchString(t.Alert)
 }

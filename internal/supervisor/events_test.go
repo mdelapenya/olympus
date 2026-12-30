@@ -262,3 +262,24 @@ func TestThreadHonorsBothRolePauses(t *testing.T) {
 		}
 	}
 }
+
+func TestUnfinishedAlertRestoredBeforeAcknowledgment(t *testing.T) {
+	x := newWakeFixture(t, "review")
+	x.native, _ = reviewConfig(x.f.dir, x.Policy)
+	m := x.Mentions["102.1"]
+	m.Phase, m.Owner = "event", reviewOwner(31)
+	for _, state := range []string{"running", "interrupted", "waiting"} {
+		st := SessionStatus{Session: nativeID, State: state, Boot: "old", Alert: m.Request}
+		ticket := sessionTicket{Thread: "101.1", Event: head}
+		if err := x.alert(t.Context(), x.svc, m.Owner, st, &ticket); err != nil {
+			t.Fatal(err)
+		}
+		if state == "waiting" {
+			if m.Phase != "dispatched" || ticket.newAlert(st) {
+				t.Fatal(m, ticket)
+			}
+		} else if ticket.Thread != m.Thread || !ticket.newAlert(st) || m.Phase != "event" || !ticket.due(st, SessionGrant{Role: "reviewer", Scope: "team"}, "new") {
+			t.Fatal(state, m, ticket)
+		}
+	}
+}
