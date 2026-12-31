@@ -17,15 +17,18 @@ path before granting write or deployment access.
 ## Change and review loop
 
 1. Claim work from an issue or an authorized operator request. Record the
-   outcome, scope and success checks in the issue or feature thread.
+   plan, scope and success checks on the GitHub issue. Discuss the plan
+   there and use a single Slack mention to share the comment link. For
+   planning-only work, stop here until implementation is authorized.
 2. Start from the agreed base in a dedicated clone or use `scripts/wt.sh` to create a worktree. Check your
    bot identity and the target repo before posting, committing or pushing.
 3. Open a PR with the relevant checks and their results on the exact head.
    Record local checks when hosted CI is unavailable. Unavailable checks do
    not count as passing.
-4. An independent reviewer records findings or approval on that revision in
-   GitHub. Put the PR link in the Slack thread so the review is easy to find.
-   Ask for another check when the reviewed head changes.
+4. Follow the team's [review handoff](NORMS.md#slack-first-teams). The
+   independent reviewer publishes an exact-head verdict on GitHub and
+   links it in the original thread. With confirmed coverage, link fixes
+   on the PR and let the existing watch deliver subsequent revisions.
 5. The authorized merger verifies the required reviews and checks. After
    merging, close the loop in the same thread and clean up disposable
    checkouts. Preserve unpublished work.

@@ -98,6 +98,9 @@ func (s *supervisor) slackLoop(ctx context.Context) {
 	deps.Connected = s.slack.Store
 	deps.Deliver = s.deliver
 	for ctx.Err() == nil {
+		// A private channel marker delegates history only. Keep the durable socket and GitHub receiver.
+		managed, _ := os.ReadFile(filepath.Join(s.root, "host-history"))
+		deps.SocketOnly = s.channel != "" && strings.TrimSpace(string(managed)) == s.channel
 		code := slacklisten.Run(ctx, []string{"300", s.channel}, io.Discard, io.Discard, deps)
 		if code != 0 && code != 3 {
 			pause(ctx, 30*time.Second)
@@ -129,22 +132,26 @@ func (s *supervisor) serve(ctx context.Context, socket, fingerprint string) int 
 	defer listener.Close()
 	stop := context.AfterFunc(ctx, func() { listener.Close() })
 	defer stop()
-	roster := filepath.Join(s.root, "roster.tsv")
-	tmp, err := os.CreateTemp(s.root, ".roster-*")
-	if err != nil {
-		return 1
-	}
-	defer os.Remove(tmp.Name())
-	_, err = fmt.Fprintf(tmp, "member\tapp\n%s\t%s\n", s.member, strings.ToLower(s.app))
-	if tmp.Close() != nil || err != nil || os.Rename(tmp.Name(), roster) != nil {
-		return 1
+	if s.app != "" {
+		roster := filepath.Join(s.root, "roster.tsv")
+		tmp, err := os.CreateTemp(s.root, ".roster-*")
+		if err != nil {
+			return 1
+		}
+		defer os.Remove(tmp.Name())
+		_, err = fmt.Fprintf(tmp, "member\tapp\n%s\t%s\n", s.member, strings.ToLower(s.app))
+		if tmp.Close() != nil || err != nil || os.Rename(tmp.Name(), roster) != nil {
+			return 1
+		}
 	}
 	// Close the socket and finish in-flight PR checks before releasing the lock.
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
-	workers.Go(func() { s.githubLoop(ctx) })
+	if s.app != "" {
+		workers.Go(func() { s.githubLoop(ctx) })
+	}
 	workers.Go(func() { s.slackLoop(ctx) })
 	for {
 		conn, err := listener.Accept()
@@ -204,6 +211,12 @@ func Run(ctx context.Context, args []string) int {
 		fmt.Println(probe(socket, "", false))
 		return 0
 	}
+	if len(args) == 2 && args[0] == "wait-inbox" {
+		return waitInbox(ctx, root, args[1], os.Stdin)
+	}
+	if len(args) == 3 && args[0] == "inbox" {
+		return inbox(ctx, root, socket, args[1], args[2])
+	}
 	if len(args) != 5 {
 		return 2
 	}
@@ -243,11 +256,15 @@ func Run(ctx context.Context, args []string) int {
 		}
 		fmt.Println(state)
 		return 0
+	case "listen":
+		if args[2] != "" || probe(socket, "", false) != "stopped" {
+			return 1
+		}
 	case "start":
 	default:
 		return 2
 	}
-	state := probe(socket, fingerprint, true)
+	state := probe(socket, fingerprint, args[0] == "start")
 	if state == "stale" {
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
@@ -274,10 +291,76 @@ func Run(ctx context.Context, args []string) int {
 			return 1
 		}
 		state = probe(socket, fingerprint, false)
+		if args[0] == "listen" {
+			return 0
+		}
 		if state == "ready" {
 			break
 		}
 	}
 	fmt.Println(state)
 	return 0
+}
+
+// inbox attaches to the existing receiver or restores a Slack-only receiver
+// after guest restart. Never replace a running receiver or rewrite its roster.
+func inbox(ctx context.Context, root, socket, member, channel string) int {
+	if channel == "" || strings.ContainsAny(channel, "/.*?[]\\") || os.MkdirAll(root, 0700) != nil {
+		return 2
+	}
+	state := probe(socket, "", false)
+	if state == "stopped" {
+		if Run(ctx, []string{"listen", member, "", "", channel}) != 0 {
+			return 1
+		}
+		state = probe(socket, "", false)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "inbox", "slack-"+channel+"-*.json"))
+	if err != nil {
+		return 1
+	}
+	var refs []json.RawMessage
+	for _, file := range files[max(0, len(files)-500):] {
+		data, err := os.ReadFile(file)
+		if err != nil || len(data) > 1024 || !json.Valid(data) {
+			return 1
+		}
+		refs = append(refs, data)
+	}
+	if json.NewEncoder(os.Stdout).Encode(struct {
+		Revision  string
+		Connected bool
+		Refs      []json.RawMessage
+	}{revision(files), state == "ready" || state == "github", refs}) != nil {
+		return 1
+	}
+	return 0
+}
+
+func revision(files []string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(files, "\x00"))))
+}
+
+// A changed reference set interrupts host sleep. This is only a wake hint.
+// The timer and reconciliation still run when the transport is unavailable.
+func waitInbox(ctx context.Context, root, channel string, in io.Reader) int {
+	old, err := io.ReadAll(io.LimitReader(in, 65))
+	if err != nil || len(old) != 64 || channel == "" || strings.ContainsAny(channel, "/.*?[]\\") {
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for ctx.Err() == nil {
+		files, err := filepath.Glob(filepath.Join(root, "inbox", "slack-"+channel+"-*.json"))
+		if err != nil {
+			return 1
+		}
+		if revision(files) != string(old) {
+			return 0
+		}
+		if !pause(ctx, time.Second) {
+			break
+		}
+	}
+	return 3
 }

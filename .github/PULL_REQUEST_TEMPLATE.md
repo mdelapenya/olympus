@@ -1,6 +1,9 @@
 Channel:
 Issue:
 Reviewers:
+<!-- List assigned @app-slugs above. For Slack-first teams, send one addressed
+request per reviewer on the first reviewable head. Link later fixes on this
+PR while the watch is confirmed. See NORMS.md section 7. -->
 
 ## What changes
 

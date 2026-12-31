@@ -67,6 +67,8 @@ func (f fileState) Write(bot string, cursors map[string]string) error {
 }
 
 type Dependencies struct {
+	// SocketOnly leaves history reconciliation to the host while retaining durable delivery before ACK.
+	SocketOnly bool
 	// Connected reports a working socket after the history recovery check.
 	Connected func(bool)
 	// Deliver persists a mention before advancing the cursor or acknowledging a
@@ -278,7 +280,7 @@ func oldest(a, b event) event {
 	return a
 }
 
-func (l *listener) history(ctx context.Context) (event, *failure) {
+func (l *listener) history(ctx context.Context, recovered map[string]string) (event, *failure) {
 	var first event
 	latest := slackTime(l.now())
 	for _, channel := range l.channels {
@@ -299,6 +301,16 @@ func (l *listener) history(ctx context.Context) (event, *failure) {
 			for _, e := range page.Messages {
 				e.Channel = channel
 				if e.Bot == "" && e.Subtype != "bot_message" && strings.Contains(e.Text, "<@"+l.user+">") && l.eligible(e) {
+					// The durable receiver can drain every page during the same
+					// connection. Interactive callers still consume one event.
+					if l.Deliver != nil {
+						if err := l.persist(e); err != nil {
+							return event{}, permanent("writing delivery failed")
+						}
+						if number(e.TS) > number(recovered[channel]) {
+							recovered[channel] = e.TS
+						}
+					}
 					first = oldest(first, e)
 				}
 			}
@@ -339,7 +351,9 @@ func (l *listener) report(e event) int {
 	if l.persist(e) != nil {
 		return l.fail("writing delivery failed")
 	}
-	l.cursors[e.Channel] = e.TS
+	if number(e.TS) > number(l.cursors[e.Channel]) {
+		l.cursors[e.Channel] = e.TS
+	}
 	if l.state.Write(l.user, l.cursors) != nil {
 		return l.fail("state write failed")
 	}

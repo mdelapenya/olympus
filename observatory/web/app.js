@@ -67,11 +67,27 @@ function coverage(a) {
   if (village) return a.place;
   return a.at ? a.checked + ' of ' + a.total + ' worktrees checked' : 'No observation yet';
 }
+function showWork(report) {
+  const panel = $('#supervision');
+  if (!panel) return;
+  panel.hidden = !report;
+  if (!report) return;
+  const stale = Date.now() > Date.parse(report.nextScan) + 300000;
+  const status = report.paused ? 'Paused' : stale ? 'Stale' : report.degraded ? 'Needs attention' : 'Active';
+  panel.querySelector('summary').textContent = 'Supervisor · ' + status + ' · ' + new Date(report.at).toLocaleTimeString();
+  panel.querySelector('ul').replaceChildren(...(report.work || []).map((item) => {
+    const row = document.createElement('li');
+    const target = item.issue ? 'Issue #' + item.issue : item.pr ? (item.repo || 'PR ') + '#' + item.pr : 'Mention';
+    row.textContent = [target, item.owner, item.phase, item.head?.slice(0, 10), 'Attempts ' + item.attempts].filter(Boolean).join(' · ');
+    return row;
+  }));
+}
 function render() {
   $('#live').textContent = !online ? 'Reconnecting' : snapshot.demo ? 'Simulated demo' : 'Live feed';
   $('#live').classList.toggle('on', online);
   if (!snapshot) return;
   const { agents, problem, events } = snapshot;
+  showWork(snapshot.supervision);
   $('#notice').textContent = problem || (!agents.length ? 'Waiting for the first enrollment' : '');
   $('#count').textContent =
     agents.length + (village ? ' deities' : agents.length === 1 ? ' agent' : ' agents');

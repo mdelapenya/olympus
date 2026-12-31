@@ -210,6 +210,9 @@ func parseServe(args []string) (ServerConfig, Collection, error) {
 	} else {
 		cfg.ProfilesRoot = collection.Root
 	}
+	if collection.Root != "" {
+		cfg.SupervisorReport = os.Getenv("OLYMPUS_SUPERVISOR_REPORT")
+	}
 	return cfg, collection, nil
 }
 

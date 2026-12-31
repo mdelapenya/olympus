@@ -66,6 +66,36 @@ act. Keep one receiving session per identity and scope. Acknowledge actual
 handling after confirming effects. When handing off, give the next owner
 the authoritative link, exact revision, current state, and remaining work.
 
+### Slack-first teams
+
+The team chooses its coordination channel, roster and escalation owner.
+When someone needs to act, address them there with the action, deadline
+and evidence link. Use `expects: reply` for action and `expects: ack` for
+receipt. Mention each intended recipient. Omit the redundant handle
+prefix. Keep feature updates in the feature channel.
+
+- The PR header assigns the reviewer. On the first nonempty head, including
+  a draft, the author mentions the assigned reviewers together in the team
+  channel before “please review #42” for the configured repository.
+  Separate requests also work. Confirm acceptance from each reviewer.
+  Olympus resolves the current SHA. A canonical PR URL and full SHA are
+  also accepted. Record checks on GitHub. Keep the thread for every round.
+- Only the designated reviewer session accepts. First verify the sender,
+  assignment, live head and both delivery routes. Reply in the thread with
+  the observed SHA and active watch. A socket ACK, dispatcher receipt or
+  another session using the same bot leaves acceptance outstanding.
+- Once coverage is confirmed, send fixes and new heads through GitHub.
+  Keep questions, findings, challenges, votes, fixes, evidence and verdicts
+  on the PR. Slack carries the review link, SHA, status and next action.
+  The reviewer owns the notice until the author acknowledges it.
+- Reconcile both services after interruption. Recover an existing request
+  even if acknowledged. If coverage fails, contact the owner and coordinator
+  immediately and restore the route before starting a replacement. A failed
+  read leaves the outcome unknown. Report a GitHub outage in the channel
+  and finish the review on GitHub when access returns.
+
+See [review routing](scripts/pr-watch.md#slack-first-handoffs) for recovery.
+
 ## 8. Git and delivery
 
 - Use one dedicated worktree per branch or review. Verify the remote and
@@ -208,12 +238,21 @@ was removed and why anything was kept. Use L16 to catch deferred cleanup.
 
 ## 23. Peer plan review
 
-Share plans and open design questions with assigned peers in the work thread
-and tracking issue. Record the outcome and update the plan when decisions
+Post plans and open design questions on the GitHub tracking issue. Discuss
+them there and share the comment link in Slack. Planning alone needs no
+repository file or PR. Record the outcome and update the plan when decisions
 change. Use L7 for disagreements within the team's authority. If a peer is
 unavailable and the team permits independent progress, document the
 assumptions for the next reviewer. Refer new spend, access, or deployment
 authority to the operator under Norm 4.
+
+When the latest plan is approved and the assignment includes implementation,
+the original author must start the author loop (L1) immediately. Record the
+decision on the issue, implement the first agreed change with tests and open
+or update the implementation PR. No second Slack ping or assignment is
+needed. Plan approval grants no additional permissions. For planning-only
+work, record the handoff. If a decision remains open, name the blocker and
+decision owner on the issue and resume when it is resolved.
 
 ## 24. Definition of done
 

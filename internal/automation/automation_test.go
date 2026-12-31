@@ -106,3 +106,22 @@ func TestSupervisorHealthAndUpgrade(t *testing.T) {
 		t.Fatal("failed to release old receiver")
 	}
 }
+
+func TestWakeHintTracksOnlyChannelReferences(t *testing.T) {
+	s := supervisor{root: t.TempDir()}
+	if err := s.deliver("C1", "101.2", "101.1", "U3"); err != nil {
+		t.Fatal(err)
+	}
+	if waitInbox(t.Context(), s.root, "C1", strings.NewReader(revision(nil))) != 0 {
+		t.Fatal("missed delivery during host sleep")
+	}
+	for _, channel := range []string{"C1", "C2"} {
+		files, _ := filepath.Glob(filepath.Join(s.root, "inbox", "slack-"+channel+"-*.json"))
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		code := waitInbox(ctx, s.root, channel, strings.NewReader(revision(files)))
+		cancel()
+		if code != 3 {
+			t.Fatal("spurious wake", code)
+		}
+	}
+}

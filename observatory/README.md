@@ -261,3 +261,13 @@ by sandbox name and immutable ID. SSH uses a private socket per
 target and closes idle connections after two minutes.
 Removing old probe files while the server is stopped is safe. The next
 sample restores the current version.
+
+## Supervised work
+
+In team mode, set `OLYMPUS_SUPERVISOR_REPORT` to an absolute path to the
+[supervisor](../SUPERVISION.md) report.json. Use an operator-owned copy
+with mode 0600 if the dashboard runs separately. Never share the journal
+or mount the operator directory. The read-only panel shows scan freshness,
+pause or degraded state, ownership, issue or PR, phase, revision and attempts
+for up to 100 entries. Missing or invalid reports hide the panel. Demo mode
+ignores this setting. The dashboard cannot start workers or change ownership.

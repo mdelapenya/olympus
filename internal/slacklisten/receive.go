@@ -71,13 +71,18 @@ func (l *listener) receive(parent context.Context, ticket string) (int, *failure
 	}
 	var recovery <-chan result
 	var healthySince time.Time
-	if l.wakeOnly {
+	recoveredThrough := map[string]string{}
+	if l.wakeOnly || l.SocketOnly {
 		healthySince = l.now()
+		if l.SocketOnly && l.Connected != nil {
+			l.Connected(true)
+			defer l.Connected(false)
+		}
 	} else {
 		completed := make(chan result, 1)
 		recovery = completed
 		go func() {
-			first, problem := l.history(ctx)
+			first, problem := l.history(ctx, recoveredThrough)
 			completed <- result{event: first, failure: problem}
 		}()
 		defer func() {
@@ -145,6 +150,15 @@ func (l *listener) receive(parent context.Context, ticket string) (int, *failure
 			recovery = nil
 			if recovered.failure != nil {
 				return disconnected(recovered.failure)
+			}
+			// Commit the high water marks only after every page and
+			// every durable delivery succeeded. Socket events were already
+			// persisted before ACK, including any older than these marks.
+			if len(recoveredThrough) > 0 {
+				maps.Copy(l.cursors, recoveredThrough)
+				if l.state.Write(l.user, l.cursors) != nil {
+					return l.fail("state write failed"), nil
+				}
 			}
 			// History precedes buffered live events on equal timestamps.
 			pending = oldest(recovered.event, pending)

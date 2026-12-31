@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mdelapenya/olympus/internal/supervisor"
 )
 
 //go:embed web/index.html web/demo.js web/browse.js web/app.js web/style.css web/islands.png web/sky.png
@@ -34,6 +36,7 @@ var (
 )
 
 type ServerConfig struct {
+	SupervisorReport            string
 	Demo                        bool
 	ProfilesRoot, ReaderKeyFile string
 	Login                       bool
@@ -97,11 +100,16 @@ func (s *Server) removeViewer(queue chan []byte) {
 }
 
 func (s *Server) Publish(snapshot Snapshot) {
+	var report *supervisor.Report
+	if !s.config.Demo && s.config.SupervisorReport != "" {
+		report = supervisor.ReadReport(s.config.SupervisorReport)
+	}
 	data, err := json.Marshal(struct {
 		Snapshot
-		Reader   bool `json:"reader"`
-		LinkOnly bool `json:"linkOnly,omitempty"`
-	}{snapshot, s.readerEnabled(), s.readerEnabled() && s.secret == ""})
+		Supervision *supervisor.Report `json:"supervision,omitempty"`
+		Reader      bool               `json:"reader"`
+		LinkOnly    bool               `json:"linkOnly,omitempty"`
+	}{snapshot, report, s.readerEnabled(), s.readerEnabled() && s.secret == ""})
 	if err != nil {
 		return
 	}

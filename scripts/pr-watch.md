@@ -51,3 +51,36 @@ finds the kit helper under its adjacent `scripts/` directory.
 
 Run one receiver per App. Keep `XDG_STATE_HOME` stable so the watcher can
 replay pending deliveries and the shell helper can acknowledge them.
+
+## Slack-first handoffs
+
+Use this contract only when selected by the team. The first reviewer header
+in the first three PR body lines supplies the App slugs. The independent
+GitHub watch can discover that header before or after Slack delivery.
+An empty draft registers an assignment without starting a review deadline.
+
+1. For the first reviewable revision the author posts one addressed request
+   per reviewer in the configured channel. Keep its permalink. For example,
+   `<@U222> https://github.com/sample/service/pull/42 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa checks pending: integration`.
+2. The receiver routes the original reference to the assigned session.
+   Recover already acknowledged roots and replies. Verify the workspace,
+   channel, sender, exact destination, PR URL, assignment and revision.
+   Keep the assignment pending if the request is missing. A later request
+   releases it without a push. Remind the author once and escalate under L1.
+3. The assigned session verifies both the initial delivery route and ongoing
+   watch. Only then reply in the original thread with the observed full SHA
+   and watch status. A shared watch needs one ACK owner. A session may check
+   once for current state without starting another long-running watch.
+4. On subsequent heads keep the same owner. Reuse an announcement from the
+   author or reviewer in that thread only when it contains the PR URL and
+   current full SHA. Otherwise reply once with `kind: status
+   expects: none`, the URL and SHA, without mentioning the bot. Recheck
+   thread history on restart. A status reply cannot release a first review.
+5. Check the head again before submitting. Publish findings and verdict on
+   GitHub. Send only the link, SHA, status and next action to Slack. Check
+   both records before repairing a missing notice. A coverage receipt cannot
+   satisfy the exact-head approval gate. If the route is broken, involve the
+   coordinator before handing ownership to another session.
+
+The [opt-in supervisor](../SUPERVISION.md) implements this routing policy.
+Delivery-only installations retain their existing listener and ACK owner.
