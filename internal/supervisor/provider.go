@@ -16,6 +16,7 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/slackwire"
 	"github.com/mdelapenya/olympus/internal/teamwatch"
+	"github.com/mdelapenya/olympus/internal/wake"
 )
 
 type provider interface {
@@ -165,6 +166,26 @@ type message struct {
 	Thread                  string `json:"thread_ts"`
 	LatestReply             string `json:"latest_reply,omitempty"`
 	Replies                 int    `json:"reply_count"`
+	ReplyCountKnown         bool   `json:"-"`
+	EditTS                  string `json:"-"`
+}
+
+func (m *message) UnmarshalJSON(data []byte) error {
+	type fields message
+	var response struct {
+		fields
+		ReplyCount *int `json:"reply_count"`
+		Edited     struct{ Ts string }
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return err
+	}
+	*m = message(response.fields)
+	if response.ReplyCount != nil {
+		m.Replies, m.ReplyCountKnown = *response.ReplyCount, true
+	}
+	m.EditTS = response.Edited.Ts
+	return nil
 }
 
 var marker = regexp.MustCompile(`\[olympus:([0-9a-f]{24})\]$`)
@@ -191,6 +212,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 		path = "conversations.replies"
 		q.Set("ts", thread)
 	}
+	seen := map[string]message{}
 	for page := 0; page < 100; page++ {
 		var data struct {
 			OK       bool
@@ -207,7 +229,7 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			return unavailable
 		}
 		for _, m := range data.Messages {
-			if !stamp.MatchString(m.Ts) {
+			if slackTime(m.Ts).IsZero() {
 				return unavailable
 			}
 			if thread == "" && m.Replies > 0 {
@@ -226,6 +248,13 @@ func (s service) readMessages(ctx context.Context, snap Snapshot, thread string,
 			if thread != "" && root != thread {
 				return unavailable
 			}
+			if prior, ok := seen[m.Ts]; ok {
+				if prior.User != m.User || prior.Text != m.Text || prior.EditTS != m.EditTS || prior.Subtype != m.Subtype || rootOf(prior) != root {
+					return unavailable
+				}
+				continue
+			}
+			seen[m.Ts] = m
 			if scan != nil && scan.observe != nil {
 				scan.observe(m)
 			}
@@ -314,16 +343,46 @@ func (s service) announcement(thread, text string) string {
 }
 
 type remotePR struct {
-	Created      time.Time `json:"created_at"`
-	Number       int
-	Body, State  string
-	User         struct{ Login string }
-	Head, Base   struct{ SHA string }
+	Created     time.Time `json:"created_at"`
+	Number      int
+	Body, State string
+	User        struct {
+		Login string
+		ID    uint64
+	}
+	Head, Base struct {
+		SHA, Ref string
+		Repo     struct {
+			ID   uint64
+			Name string `json:"full_name"`
+		}
+	}
 	ChangedFiles *int `json:"changed_files"`
+	bodyMissing  bool
+}
+
+// An omitted body in a reduced response carries no membership evidence.
+// An explicit JSON null means the pull has no description.
+func (pr *remotePR) UnmarshalJSON(data []byte) error {
+	type fields remotePR
+	wire := struct {
+		*fields
+		Body json.RawMessage
+	}{fields: (*fields)(pr)}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	pr.bodyMissing = wire.Body == nil
+	pr.Body = ""
+	if pr.bodyMissing {
+		return nil
+	}
+	return json.Unmarshal(wire.Body, &pr.Body)
 }
 
 func (s service) convert(pr remotePR) (Pull, error) {
-	if pr.Number <= 0 || !sha.MatchString(pr.Head.SHA) || !sha.MatchString(pr.Base.SHA) || pr.User.Login == "" || pr.State != "open" && pr.State != "closed" {
+	if pr.Number <= 0 || !sha.MatchString(pr.Head.SHA) || !sha.MatchString(pr.Base.SHA) || pr.User.Login == "" || pr.State != "open" && pr.State != "closed" ||
+		pr.Base.Repo.Name != "" && !strings.EqualFold(pr.Base.Repo.Name, s.Repo) {
 		return Pull{}, unavailable
 	}
 	p := Pull{Number: pr.Number, Head: pr.Head.SHA, Base: pr.Base.SHA, Author: pr.User.Login, Open: pr.State == "open"}
@@ -369,44 +428,31 @@ func (s service) reviews(ctx context.Context, p Pull, snap Snapshot) error {
 	return unavailable
 }
 func newSnapshot() Snapshot {
-	return Snapshot{excluded: map[int]string{}, blocked: map[int]error{}, Requests: map[string]Receipt{}, Pulls: map[int]Pull{}, Reviews: map[string]Review{}, Posts: map[string]bool{}, Announcements: map[string]bool{}}
+	return Snapshot{wakeReady: map[int]bool{}, details: map[int]bool{}, excluded: map[int]string{}, blocked: map[int]error{}, Requests: map[string]Receipt{}, Pulls: map[int]Pull{}, Reviews: map[string]Review{}, Posts: map[string]bool{}, Announcements: map[string]bool{}}
 }
 func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	jobs := state.Jobs
 	snap := newSnapshot()
-	if err := s.identity(ctx); err != nil {
+	if err := s.githubIdentity(ctx); err != nil {
 		return snap, err
 	}
+	slackErr := s.slackIdentity(ctx)
 
 	if s.secondary {
-		// Additional repositories cost no inventory scans. Only follow requested PRs.
-		seen := map[int]bool{}
 		for _, r := range state.Receipts {
 			n := r.PR
-			if seen[n] {
+			if snap.details[n] || snap.blocked[n] != nil || jobs[n] != nil && jobs[n].Phase != "retired" || !state.freshReviewRequest(r) {
 				continue
 			}
-			if state.native != nil && state.nativePR(n) {
-				seen[n] = true
-				var pr remotePR
-				err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr)
-				if err != nil {
-					return snap, err
+			if state.native != nil {
+				if state.nativeRequest(r) == nil {
+					continue
 				}
-				p, err := s.convert(pr)
-				if err != nil || p.Number != n {
-					return snap, unavailable
+				if _, err := s.pullFact(ctx, n, snap); err != nil {
+					snap.blocked[n] = err
 				}
-				snap.Pulls[n] = p
-				continue
-			}
-			if jobs[n] != nil {
-				continue
-			}
-			seen[n] = true
-			if err := s.detail(ctx, n, snap); err != nil {
+			} else if err := s.detail(ctx, n, snap); err != nil {
 				snap.blocked[n] = err
-				snap.Pulls[n] = Pull{Number: n}
 			}
 		}
 	}
@@ -427,34 +473,53 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 			return snap, unavailable
 		}
 		for _, pr := range prs {
-			snap.observeAuthor(state.session, s.Policy, pr)
 			p, err := s.convert(pr)
-			if err != nil {
-				return snap, err
-			}
-			if state.native != nil && state.nativePR(p.Number) {
-				// A directed request has its own enrollment cutoff and live evidence check.
-				snap.Pulls[p.Number] = p
+			if err != nil || p.Open && pr.bodyMissing {
+				if pr.Number <= 0 || state.session != nil && state.session.Role == "author" {
+					return snap, unavailable
+				}
+				snap.blocked[pr.Number] = unavailable
 				continue
 			}
-			if !p.Assigned {
+			snap.observeAuthor(state.session, s.Policy, pr)
+			if !p.Open || !p.Assigned {
 				snap.excluded[p.Number] = "reassigned"
-			} else if s.senderFor(p.Author) == "" || s.NewPRsOnly && pr.Created.Before(s.Since) {
-				snap.excluded[p.Number] = "policy-excluded"
-			} else {
-				if s.Lifecycle.Enabled && state.delivery(p.Number) == nil {
-					continue
-				}
-				if jobs[p.Number] == nil {
-					// Match confirm's evidence before spending the first review attempt.
-					if err := s.detail(ctx, p.Number, snap); err != nil {
-						snap.blocked[p.Number] = err
-						snap.Pulls[p.Number] = p
-					}
-					continue
-				}
-				snap.Pulls[p.Number] = p
 			}
+			if state.native != nil && (state.nativeDetailInterest(p.Number) || !p.Assigned || !p.Open || s.senderFor(p.Author) == "") {
+				if _, err := s.pullFact(ctx, p.Number, snap); err != nil {
+					snap.blocked[p.Number] = err
+				}
+				if state.nativePR(p.Number) || !p.Assigned || !p.Open || s.senderFor(p.Author) == "" {
+					continue
+				}
+			}
+			if !p.Open || !p.Assigned {
+				continue
+			}
+			if s.NewPRsOnly && pr.Created.IsZero() && s.senderFor(p.Author) != "" {
+				if j := jobs[p.Number]; j != nil && j.Phase != "retired" {
+					snap.blocked[p.Number] = unavailable
+				}
+				continue
+			}
+			if s.senderFor(p.Author) == "" || s.NewPRsOnly && pr.Created.Before(s.Since) {
+				if snap.excluded[p.Number] == "" {
+					snap.excluded[p.Number] = "policy-excluded"
+				}
+				continue
+			}
+			if s.Lifecycle.Enabled && state.delivery(p.Number) == nil {
+				continue
+			}
+			if jobs[p.Number] == nil {
+				// Match confirm's evidence before spending the first review attempt.
+				if err := s.detail(ctx, p.Number, snap); err != nil {
+					snap.blocked[p.Number] = err
+					snap.Pulls[p.Number] = p
+				}
+				continue
+			}
+			snap.Pulls[p.Number] = p
 		}
 		if cache, ok := ctx.Value(authorPageKey{}).(*authorPages); ok && cache.policy == s.Policy || len(prs) < 100 {
 			break
@@ -462,34 +527,40 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 	}
 	// The open list omits closed PRs. Confirm absence with a detail read
 	// before retiring a subscription, never from a partial inventory.
-	if state.native != nil && !s.secondary {
-		for n, v := range state.ReviewSessions {
-			if _, listed := snap.Pulls[n]; listed || v.Request == "" {
+	if state.native != nil {
+		interests := map[int]bool{}
+		for n := range state.ReviewSessions {
+			interests[n] = state.nativeDetailInterest(n)
+		}
+		for _, receipt := range state.Receipts {
+			interests[receipt.PR] = interests[receipt.PR] || state.nativeDetailInterest(receipt.PR)
+		}
+		for n, interested := range interests {
+			if !interested || snap.details[n] || snap.blocked[n] != nil {
 				continue
 			}
-			var row remotePR
-			if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), n), nil, &row); err != nil {
+			if _, err := s.pullFact(ctx, n, snap); err != nil {
 				snap.blocked[n] = err
-				continue
 			}
-			p, err := s.convert(row)
-			if err != nil || p.Number != n {
-				snap.blocked[n] = unavailable
-				continue
-			}
-			snap.Pulls[n] = p
 		}
 	}
 	for n, j := range jobs {
-		if state.native != nil && state.nativePR(n) {
+		if state.native != nil && state.nativePR(n) && !j.pendingPublication() {
 			continue
 		}
-		if !s.secondary && j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
+		if j.Phase == "retired" && (s.Lifecycle.Enabled || !snap.Pulls[n].Assigned) {
 			continue
 		}
-		if err := s.detail(ctx, n, snap); err != nil {
-			snap.blocked[n] = err
-			snap.Pulls[n] = j.Pull
+		if !snap.details[n] {
+			if err := s.detail(ctx, n, snap); err != nil {
+				snap.blocked[n] = err
+				if !snap.details[n] {
+					snap.Pulls[n] = j.Pull
+				}
+				continue
+			}
+		}
+		if snap.blocked[n] != nil {
 			continue
 		}
 		p := snap.Pulls[n]
@@ -498,6 +569,32 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 				snap.blocked[n] = err
 			}
 		}
+	}
+	verified := map[int64]error{}
+	for _, work := range state.feed.pendingScheduledObjects(s.Repo, wake.PR) {
+		n := work.Item.Number
+		if snap.blocked[n] != nil {
+			continue
+		}
+		meta, seen := verified[work.Item.RepositoryID]
+		if !seen {
+			meta = s.verifyWakeRepository(ctx, work)
+			verified[work.Item.RepositoryID] = meta
+		}
+		if meta != nil {
+			snap.blocked[n] = meta
+			continue
+		}
+		if !snap.details[n] {
+			if _, err := s.pullFact(ctx, n, snap); err != nil {
+				snap.blocked[n] = err
+				continue
+			}
+		}
+		snap.wakeReady[n] = true
+	}
+	if slackErr != nil {
+		return snap, slackErr
 	}
 	if err := s.routeSlack(ctx, state, snap); err != nil {
 		return snap, err
@@ -512,17 +609,19 @@ func (s service) scan(ctx context.Context, state *Journal) (Snapshot, error) {
 }
 
 func (s service) detail(ctx context.Context, n int, snap Snapshot) error {
-	var pr remotePR
-	if err := s.api(ctx, s.github, s.pulls()+"/"+strconv.Itoa(n), nil, &pr); err != nil {
+	pr, err := s.pullFact(ctx, n, snap)
+	if err != nil {
 		return err
 	}
-	p, err := s.convert(pr)
-	if err != nil || p.Number != n || pr.ChangedFiles == nil {
-		return unavailable
-	}
-	if s.secondary && s.NewPRsOnly && pr.Created.Before(s.Since) {
-		p.Assigned = false
-		snap.excluded[n] = "policy-excluded"
+	p := snap.Pulls[n]
+	if s.secondary && s.NewPRsOnly {
+		if pr.Created.IsZero() {
+			return unavailable
+		}
+		if pr.Created.Before(s.Since) {
+			p.Assigned = false
+			snap.excluded[n] = "policy-excluded"
+		}
 	}
 	if p.Open && p.Assigned && s.senderFor(p.Author) != "" {
 		s.Author = p.Author

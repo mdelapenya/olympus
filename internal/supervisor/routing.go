@@ -111,7 +111,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	// A failed candidate is only blocking if no complete replacement exists.
 
 	for _, r := range state.Receipts {
-		if waiting[r.PR] != "" && state.Jobs[r.PR].freshRequest(r) && (r.Head == "" || waiting[r.PR] == r.Head) && r.Thread != "" {
+		if waiting[r.PR] != "" && state.freshReviewRequest(r) && (r.Head == "" || waiting[r.PR] == r.Head) && r.Thread != "" {
 			readKnown(r.PR, r.Thread)
 			if live, ok := snap.Requests[r.ID]; ok && live.PR == r.PR && live.Head == waiting[r.PR] {
 				delete(snap.blocked, r.PR)
@@ -121,7 +121,7 @@ func (s service) routeSlack(ctx context.Context, state *Journal, snap Snapshot) 
 	}
 	outstanding := func() bool {
 		for _, r := range snap.Requests {
-			if waiting[r.PR] == r.Head && state.Jobs[r.PR].freshRequest(r) {
+			if waiting[r.PR] == r.Head && state.freshReviewRequest(r) {
 				delete(snap.blocked, r.PR)
 				delete(waiting, r.PR)
 			}

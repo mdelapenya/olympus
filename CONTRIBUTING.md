@@ -83,3 +83,12 @@ For supervisor changes run the [isolated suites](SUPERVISION.md#isolated-verific
 The standalone Go module in `integration/supervisor` uses Testcontainers Go's
 Dolt module and the pinned Beads CLI. It needs Docker and no provider accounts.
 Run the managed-server script separately to exercise backup and restore.
+
+For reconciliation changes, use synthetic provider and native adapters. Exercise
+retained review bindings through restart, duplicate head wakes, missing and
+ambiguous references, retirement, migration and uncertain starts. The disposable
+Dolt fixtures require their documented local dependencies. Cover selected native
+team review separately from restricted profiles, including authorized focused
+contributions, independent review and one re-review on a fresh head. Fixture
+success does not establish effective native capability isolation, trusted push
+attribution or guest receipt recovery.

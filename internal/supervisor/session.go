@@ -27,6 +27,10 @@ type SessionGrant struct {
 	Repo, Member, Role, Phase, Workdir, TeamDir, Head, Sender, Request, Since string
 	Issue, PR, Resume                                                         int
 	Scope                                                                     string
+	// PlanReviewer pins a linked plan by reviewer member and this grant's issue.
+	PlanReviewer   string `json:",omitempty"`
+	selectedReview bool
+	reviewHeadRef  string
 }
 
 type SessionStatus struct {
@@ -44,6 +48,7 @@ type SessionStatus struct {
 	Started, Updated                        time.Time
 }
 type sessionTicket struct {
+	SourceRevision            string        `json:",omitempty"`
 	SourceDigest              string        `json:",omitempty"`
 	Delivery                  string        `json:",omitempty"`
 	Anchor                    string        `json:",omitempty"`
@@ -53,6 +58,8 @@ type sessionTicket struct {
 	NewDiscussion             bool          `json:",omitempty"`
 	Operator                  string        `json:",omitempty"`
 	EventActor                string        `json:",omitempty"`
+	CheckoutHead              string        `json:",omitempty"`
+	ThreadPR, ThreadIssue     int           `json:",omitempty"`
 	AuthorPR                  int           `json:",omitempty"`
 	Feedback                  int64         `json:",omitempty"`
 	Author                    string        `json:",omitempty"`
@@ -71,6 +78,10 @@ func (g SessionGrant) valid(p Policy) bool {
 	if !p.GuestAPI || p.Role != "engineer" || p.Lifecycle.Enabled || p.PlansOnly || g.Member != p.Handle || g.Repo != p.Repo || !sha.MatchString(g.Head) || !name.MatchString(g.Sender) || !(stamp.MatchString(g.Request) && g.Since == "" || g.Request == "" && stamp.MatchString(g.Since)) || g.Resume < 0 || g.Issue <= 0 || g.PR < 0 {
 		return false
 	}
+	if g.PlanReviewer != "" && (!name.MatchString(g.PlanReviewer) || g.PlanReviewer == g.Member ||
+		g.Scope != "team" || g.Role != "author" || g.Phase != "implementation") {
+		return false
+	}
 	for _, path := range []string{g.TeamDir, g.Workdir} {
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.ContainsAny(path, "\r\n\x00") {
 			return false
@@ -80,6 +91,14 @@ func (g SessionGrant) valid(p Policy) bool {
 }
 
 func sessionConfig(dir string, p Policy) (*SessionGrant, error) {
+	g, err := selectedSessionConfig(dir, p)
+	if g != nil && g.PlanReviewer != "" {
+		return nil, badHandoff
+	}
+	return g, err
+}
+
+func selectedSessionConfig(dir string, p Policy) (*SessionGrant, error) {
 	var g SessionGrant
 	err := readPrivate(filepath.Join(dir, "session.json"), &g)
 	if os.IsNotExist(err) {
@@ -151,6 +170,13 @@ func (g SessionGrant) prompt() string {
 	scope := "Use your enrolled identity and existing team permissions. Confirm ownership and live assignment before acting. Reconcile prior work and avoid duplicate messages or publications. No deployments, production operations or unrelated work."
 	if g.Role == "reviewer" {
 		scope += " Review under the current team rules. Only make a small branch fix if explicitly permitted by those rules, with the required lock and independent approval. Never self-approve or merge as reviewer. Verify the current head before publication."
+		if g.selectedReview {
+			if g.reviewHeadRef == "" {
+				scope += " This review has no verified same-repository head branch for a contribution."
+			} else {
+				scope += fmt.Sprintf(" The verified PR head branch in %s is %q. Use only that destination for an authorized contribution.", g.Repo, g.reviewHeadRef)
+			}
+		}
 	}
 	if g.Scope == "local" {
 		scope = "Local review only. No commits, pushes, PRs, external messages, deployments, or other remote changes."
@@ -201,7 +227,7 @@ func (g SessionGrant) args(p Policy, id string) []string {
 
 // Only identifiers and state cross into the host status. Never store tool
 // streams, source, model reasoning or provider diagnostics in the journal.
-func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() error, summary *string) (string, error) {
+func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() error, summary *string, started ...func(string) error) (string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 65536), 16<<20)
 	last := ""
@@ -228,6 +254,11 @@ func sessionEvents(r io.Reader, runtime string, st *SessionStatus, save func() e
 				return "", changed
 			}
 			st.Session = id
+			if len(started) != 0 {
+				if err := started[0](id); err != nil {
+					return "", err
+				}
+			}
 			if err := save(); err != nil {
 				return "", err
 			}
@@ -338,9 +369,31 @@ func (g SessionGrant) boot(ctx context.Context, p Policy) (string, error) {
 	if g.Role == "engineer" {
 		return g.eventBoot(ctx, p)
 	}
+	return g.checkoutBoot(ctx, p, `git merge-base --is-ancestor "$3" HEAD`)
+}
+
+func (g SessionGrant) selectedReviewBoot(ctx context.Context, roster Policy) (string, error) {
+	if err := roster.ready(ctx); err != nil {
+		return "", err
+	}
+	return g.checkoutBoot(ctx, roster, `
+test "$(git remote get-url origin)" = "$4"
+test "$(git rev-parse HEAD)" = "$3"
+test "$(git rev-parse --abbrev-ref HEAD)" = HEAD
+test -z "$(git status --porcelain)"
+`)
+}
+
+func (g SessionGrant) checkoutBoot(ctx context.Context, p Policy, verifyCheckout string) (string, error) {
 	check, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(check, "sbx", "exec", "--no-progress", "-w", g.Workdir, p.Guest, "--", "sh", "-ec", `test "$(pwd -P)" = "$1";test -f "$2/NORMS.md";test -f "$2/LOOPS.md";test "$(git rev-parse --show-toplevel)" = "$1";git merge-base --is-ancestor "$3" HEAD;cat /proc/sys/kernel/random/boot_id`, "sh", g.Workdir, g.TeamDir, g.Head)
+	script := `test "$(pwd -P)" = "$1"
+test -f "$2/NORMS.md"
+test -f "$2/LOOPS.md"
+test "$(git rev-parse --show-toplevel)" = "$1"
+` + verifyCheckout + "\ncat /proc/sys/kernel/random/boot_id"
+	cmd := exec.CommandContext(check, "sbx", "exec", "--no-progress", "-w", g.Workdir, p.Guest, "--", "sh", "-ec", script,
+		"sh", g.Workdir, g.TeamDir, g.Head, "https://github.com/"+g.Repo+".git")
 	out, err := cmd.Output()
 	id := strings.TrimSpace(string(out))
 	if err != nil || !sessionUUID.MatchString(id) {
@@ -350,8 +403,11 @@ func (g SessionGrant) boot(ctx context.Context, p Policy) (string, error) {
 }
 
 func (g SessionGrant) evidence(ctx context.Context, s service, m *Mention, dir string, t *sessionTicket, st *SessionStatus) (string, error) {
-	var cfg mentionConfig
-	if m == nil || g.Request != "" && m.Request != g.Request || m.Actor != g.Sender || m.Execution != key("mention", s.Workspace, s.Channel, s.Bot, m.Request) || !stamp.MatchString(m.Thread) || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !cfg.allowed(s.Policy, m.Actor) || !enrolled(m.Request, s.Since) || !slackTime(m.Request).After(slackTime(cfg.Since)) {
+	cfg, cfgErr := readMentionConfig(dir, s.Policy)
+	if cfgErr != nil {
+		return "", cfgErr
+	}
+	if m == nil || g.Request != "" && m.Request != g.Request || m.Actor != g.Sender || m.Execution != key("mention", s.Workspace, s.Channel, s.Bot, m.Request) || !stamp.MatchString(m.Thread) || !cfg.allowed(s.Policy, m.Actor) || !enrolled(m.Request, s.Since) || !slackTime(m.Request).After(slackTime(cfg.Since)) {
 		return "", badHandoff
 	}
 	if err := s.identity(ctx); err != nil {
@@ -362,7 +418,7 @@ func (g SessionGrant) evidence(ctx context.Context, s service, m *Mention, dir s
 	err := s.readMessages(ctx, newSnapshot(), m.Thread, &messageScan{oldest: "0", observe: func(msg message) {
 		if msg.User == g.Sender && addressed(msg, s.Bot) {
 			if msg.Ts == m.Request && g.matches(s.Policy, msg) {
-				matched = key(msg.User, msg.Text) == m.Digest
+				matched = m.Digest != "" && m.matchesSlack(s.Policy, msg)
 			}
 			if g.follows(s.Policy, msg, max(g.PR, t.AuthorPR)) {
 				latest = laterStamp(latest, msg.Ts)
@@ -417,6 +473,7 @@ func (g SessionGrant) evidence(ctx context.Context, s service, m *Mention, dir s
 			return "", changed
 		}
 		head = p.Head
+		t.CheckoutHead = head
 	}
 	comments, err := pages[feedback](ctx, s, path+"/comments")
 	if err != nil {
@@ -436,7 +493,9 @@ func (g SessionGrant) evidence(ctx context.Context, s service, m *Mention, dir s
 		if err != nil {
 			return "", err
 		}
-		if err = observeDiscussion(dir, st, t, d); err != nil {
+		if t.Delivery != "" {
+			t.Discussion = d.Digest
+		} else if err = observeDiscussion(dir, st, t, d); err != nil {
 			return "", err
 		}
 		reviews := d.Reviews
@@ -519,7 +578,7 @@ func (e *engine) dispatchSession(ctx context.Context, s service, dir string) err
 	if err != nil {
 		return err
 	}
-	ticket := sessionTicket{Assignment: st.Assignment, Thread: m.Thread, Resume: g.Resume}
+	ticket := sessionTicket{Assignment: st.Assignment, Thread: m.Thread, Resume: g.Resume, SourceDigest: m.Digest, SourceRevision: m.SourceRevision}
 	if g.Role == "author" && g.Scope == "team" {
 		if g.PR == 0 {
 			n, err := s.discoverAuthor(ctx, *g)
@@ -598,10 +657,14 @@ func (t sessionTicket) replaceable(dir string, p Policy, nextAssignment string) 
 	if g := t.Review; g != nil && (g.id(p) != t.Assignment || g.PR <= 0 || g.Head != t.Event || !sha.MatchString(g.Head)) {
 		return false
 	}
-	// Legacy tickets predate delivery checkpoints. A verified retry of the
-	// same assignment also needs no cross-assignment checkpoint comparison.
-	if t.Delivery == "" || t.Assignment == nextAssignment {
-		return true
+	if t.Delivery != "" {
+		a, err := t.localAttempt(dir)
+		if err == nil {
+			return a.State == localReserved || a.State == localRejected || a.State == localFinished || t.recoverLocal(dir, a)
+		}
+		if !os.IsNotExist(err) {
+			return false
+		}
 	}
 	var st SessionStatus
 	err := readPrivate(filepath.Join(dir, "sessions", t.Assignment+".json"), &st)
@@ -618,8 +681,12 @@ func (t sessionTicket) replaceable(dir string, p Policy, nextAssignment string) 
 		return false
 	}
 	switch st.State {
-	case "running", "interrupted", "launch-failed", "blocked", "waiting", "complete":
-		return st.Delivery == t.Delivery || st.Session != ""
+	case "running", "interrupted":
+		// Prior runtimes saved running before actual Start and had no receipt.
+		return t.Delivery != "" && st.Delivery != t.Delivery && st.Session != "" ||
+			st.State == "interrupted" && st.UnparsedExit && st.Session != ""
+	case "launch-failed", "blocked", "waiting", "complete":
+		return st.Delivery == t.Delivery || st.Session != "" || t.Assignment == nextAssignment
 	default:
 		return false
 	}
@@ -639,7 +706,7 @@ func (e *engine) deliverTicket(ctx context.Context, dir string, lock *os.File, t
 		return invalid
 	}
 	t.Delivery = key(t, time.Now().UTC())
-	if privatejson.WriteDurable(path, t, 0600) != nil {
+	if t.writeAttempt(dir, localAttempt{State: localReserved}) != nil || privatejson.WriteDurable(path, t, 0600) != nil {
 		return invalid
 	}
 	launch := e.launch
@@ -647,7 +714,7 @@ func (e *engine) deliverTicket(ctx context.Context, dir string, lock *os.File, t
 		launch = launchSession
 	}
 	if err := launch(dir, lock); err != nil {
-		if os.Remove(path) != nil {
+		if t.rejectLocal(dir, path, localAttempt{}) != nil {
 			return invalid
 		}
 		return err
@@ -693,12 +760,37 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	if readPrivate(path, &ticket) != nil {
 		return invalid
 	}
-	// No command has started before the first durable checkpoint. Release
-	// this slot on a known startup failure even if the PR is now closed.
-	checkpointed := false
+	if ticket.Delivery == "" {
+		// A ticket from an older runner cannot be resumed if that runner may
+		// have started. Adopt only a slot with no conflicting execution proof.
+		if !ticket.replaceable(dir, p, ticket.Assignment) {
+			return interrupted
+		}
+		ticket.Delivery = key(ticket, time.Now().UTC())
+		if ticket.writeAttempt(dir, localAttempt{State: localReserved}) != nil || privatejson.WriteDurable(path, ticket, 0600) != nil {
+			return invalid
+		}
+	}
+	attempt, err := ticket.localAttempt(dir)
+	if err != nil {
+		return interrupted
+	}
+	switch attempt.State {
+	case localFinished, localRejected:
+		return nil
+	case localReserved:
+	default:
+		if ticket.recoverLocal(dir, attempt) {
+			return nil
+		}
+		return interrupted
+	}
+	knownUnstarted := true
 	defer func() {
-		if !checkpointed && ticket.Delivery != "" && os.Remove(path) != nil {
-			result = invalid
+		if knownUnstarted {
+			if err := ticket.rejectLocal(dir, path, attempt); err != nil {
+				result = errors.Join(result, err)
+			}
 		}
 	}()
 	g, err := ticketGrant(dir, p, ticket)
@@ -714,6 +806,7 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 			return err
 		}
 	}
+	began := time.Now()
 	boot, err := g.boot(ctx, p)
 	if err != nil {
 		return err
@@ -721,22 +814,26 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	if !ticket.due(st, *g, boot) {
 		return nil
 	}
-	if ticket.Review != nil {
-		if err = ticket.verifyReview(ctx, dir, p); err != nil {
-			// The detached runner cannot write the supervisor journal. Hand
-			// observed removal back through its own durable session record.
-			if errors.Is(err, reviewerRemoved) {
-				st.RevokedAt = time.Now().UTC()
-				if privatejson.WriteDurable(filepath.Join(dir, "sessions", st.Assignment+".json"), st, 0600) != nil {
-					return invalid
-				}
-			}
-			return err
-		}
+	journal, mention, evidence, err := ticket.localEvidence(dir, p, *g)
+	if err != nil {
+		return err
 	}
-	current, err := ticketGrant(dir, p, ticket)
-	if err != nil || current == nil || *current != *g || g.paused(dir) {
-		return changed
+	if err = ticket.verifyLocal(ctx, dir, p, *g, journal, mention, st); err != nil {
+		if errors.Is(err, reviewerRemoved) {
+			gate, lockErr := authorizationGate(ctx, dir)
+			if lockErr != nil {
+				return lockErr
+			}
+			defer gate.Close()
+			if err := ticket.localReady(dir, p, *g, evidence, began); err != nil {
+				return err
+			}
+			st.RevokedAt = time.Now().UTC()
+			if privatejson.WriteDurable(filepath.Join(dir, "sessions", st.Assignment+".json"), st, 0600) != nil {
+				return invalid
+			}
+		}
+		return err
 	}
 	save := func() error {
 		st.Updated = time.Now().UTC()
@@ -746,13 +843,6 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		return invalid
 	}
 	promptGrant := *g
-	if g.Role == "author" && g.Scope == "team" && g.PR == 0 {
-		s := service{p, "guest", "guest", "guest", guestClient(dir, p.Guest)}
-		n, err := s.discoverAuthor(ctx, *g)
-		if err != nil || n != ticket.AuthorPR {
-			return changed
-		}
-	}
 	if ticket.AuthorPR > 0 {
 		if g.Role != "author" || g.Scope != "team" || g.PR != 0 && ticket.AuthorPR != g.PR {
 			return changed
@@ -792,6 +882,7 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	if err != nil {
 		return err
 	}
+	defer stdout.Close()
 	st.UnparsedExit = false
 	st.Delivery = ticket.Delivery
 	st.State, st.Event, st.Boot, st.Resume = "running", ticket.Event, boot, g.Resume
@@ -801,21 +892,56 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 	}
 	st.Started = time.Now().UTC()
 	st.Turns++
-	if err = save(); err != nil {
-		return invalid
+	gate, err := authorizationGate(ctx, dir)
+	if err != nil {
+		return err
 	}
-	checkpointed = true
+	if err = ticket.localReady(dir, p, *g, evidence, began); err != nil {
+		gate.Close()
+		return err
+	}
+	attempt.State, attempt.Boot = localStarting, boot
+	// A failing durable write may have reached disk. Keep the ticket once a
+	// starting checkpoint was attempted, unless we record a definite refusal.
+	knownUnstarted = false
+	if err = ticket.writeAttempt(dir, attempt); err != nil {
+		gate.Close()
+		return err
+	}
+	if ctx.Err() != nil || time.Since(began) >= launchWindow {
+		err = ticket.rejectLocal(dir, path, attempt)
+		gate.Close()
+		return errors.Join(changed, err)
+	}
 	if err = cmd.Start(); err != nil {
-		st.State = "launch-failed"
-		return save()
+		rejected := ticket.rejectLocal(dir, path, attempt)
+		gate.Close()
+		return errors.Join(failed, rejected)
+	}
+	attempt.State, attempt.PID = localStarted, cmd.Process.Pid
+	err = ticket.writeAttempt(dir, attempt)
+	if err == nil {
+		err = save()
+	}
+	gate.Close()
+	if err != nil {
+		// Losing local persistence must not stop or replace a possibly running
+		// guest. Retain the lifetime lock through process exit.
+		_, _ = io.Copy(io.Discard, stdout)
+		_ = cmd.Wait()
+		return err
 	}
 	var summary string
 	prior := st
-	state, err := sessionEvents(stdout, p.Runtime, &st, save, &summary)
+	state, err := sessionEvents(stdout, p.Runtime, &st, save, &summary, func(id string) error {
+		attempt.State, attempt.Native = localRunning, id
+		return ticket.writeAttempt(dir, attempt)
+	})
 	if err != nil {
 		_, _ = io.Copy(io.Discard, stdout)
 	}
-	if waitErr := cmd.Wait(); err != nil || waitErr != nil {
+	waitErr := cmd.Wait()
+	if err != nil || waitErr != nil {
 		// A clean exit with a final answer proves delivery, not completion.
 		// Only a distinct verified thread event may continue this session.
 		st.UnparsedExit = ticket.EventActor != "" && waitErr == nil && err == interrupted && strings.TrimSpace(summary) != "" && st.Session != ""
@@ -828,5 +954,12 @@ func runLockedSession(ctx context.Context, dir string, p Policy, lock *os.File) 
 		_ = privatejson.WriteDurable(filepath.Join(dir, "sessions", fmt.Sprintf("%s-%d.summary.json", st.Assignment, st.Turns)), summary, 0600)
 	}
 	st.State = state
-	return save()
+	if saveErr := save(); saveErr != nil {
+		return saveErr
+	}
+	if waitErr == nil && attempt.Native != "" && (err == nil || st.UnparsedExit) {
+		attempt.State = localFinished
+		return ticket.writeAttempt(dir, attempt)
+	}
+	return interrupted
 }

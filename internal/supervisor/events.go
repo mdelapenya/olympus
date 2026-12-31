@@ -30,8 +30,14 @@ func (c *reviewEnrollment) recoverEvent(p Policy, m *Mention) bool {
 }
 func eventGrant(dir string, p Policy, t sessionTicket) (*SessionGrant, error) {
 	c, err := reviewConfig(dir, p)
-	var cfg mentionConfig
-	if err != nil || !stamp.MatchString(t.Thread) || slackTime(t.Event).Before(slackTime(t.Thread)) || !c.accepts(p, t.EventActor, t.Event) || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !cfg.allowed(p, t.EventActor) || !slackTime(t.Event).After(slackTime(cfg.Since)) || t.Review != nil || t.AuthorPR != 0 || t.Resume != 0 {
+	if err != nil || slackTime(t.Thread).IsZero() || slackTime(t.Event).Before(slackTime(t.Thread)) || !c.accepts(p, t.EventActor, t.Event) || t.Review != nil || t.AuthorPR != 0 || t.Resume != 0 {
+		return nil, badHandoff
+	}
+	cfg, err := readMentionConfig(dir, p)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.allowed(p, t.EventActor) || !slackTime(t.Event).After(slackTime(cfg.Since)) {
 		return nil, badHandoff
 	}
 	anchor := t.Thread
@@ -104,7 +110,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 	sort.Slice(pending, func(i, j int) bool { return slackTime(pending[i].Request).Before(slackTime(pending[j].Request)) })
 	var problems error
 	for _, m := range pending {
-		ticket := sessionTicket{Event: m.Request, EventActor: m.Actor, Thread: m.Thread, Anchor: m.anchor()}
+		ticket := sessionTicket{Event: m.Request, EventActor: m.Actor, Thread: m.Thread, Anchor: m.anchor(), SourceDigest: m.Digest, SourceRevision: m.SourceRevision}
 		g, err := eventGrant(dir, s.Policy, ticket)
 		if err != nil {
 			problems = errors.Join(problems, err)
@@ -160,7 +166,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 			}
 			continue
 		}
-		if err = s.identity(ctx); err != nil {
+		if err = s.slackIdentity(ctx); err != nil {
 			return err
 		}
 		ticket.Assignment = st.Assignment
@@ -179,7 +185,7 @@ func (e *engine) dispatchEvents(ctx context.Context, s service, dir string) erro
 func (s service) eventPresent(ctx context.Context, m *Mention) (bool, error) {
 	matched := false
 	err := s.readMessages(ctx, newSnapshot(), m.Thread, &messageScan{oldest: "0", observe: func(msg message) {
-		if msg.Ts == m.Request && msg.User == m.Actor && addressed(msg, s.Bot) && key(msg.User, msg.Text) == m.Digest {
+		if m.Digest != "" && m.matchesSlack(s.Policy, msg) {
 			matched = true
 		}
 	}})
@@ -213,7 +219,7 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 			}
 			continue
 		}
-		t := sessionTicket{Event: st.Event, Thread: m.Thread, Anchor: thread, EventActor: m.Actor, Assignment: st.Assignment}
+		t := sessionTicket{Event: st.Event, Thread: m.Thread, Anchor: thread, EventActor: m.Actor, Assignment: st.Assignment, SourceDigest: m.Digest, SourceRevision: m.SourceRevision, ThreadPR: st.PR, ThreadIssue: st.Issue}
 		g, err := eventGrant(dir, s.Policy, t)
 		if err != nil || g.paused(dir) || g.id(s.Policy) != st.Assignment {
 			if targeted(ctx) {
@@ -245,6 +251,7 @@ func (e *engine) threadFeedback(ctx context.Context, s service, dir string, lock
 			if pr.Number != st.PR || pr.State != "open" || pr.User.Login != s.Reviewer || !sha.MatchString(pr.Head.SHA) {
 				continue
 			}
+			t.CheckoutHead = pr.Head.SHA
 			d, err = s.discussionSnapshot(ctx, st.PR, true, pr.User.Login)
 		}
 		if err != nil {

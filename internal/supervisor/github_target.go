@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -20,8 +19,9 @@ type dispatchKey struct{}
 // A successful scan can skip individual sessions without failing other work.
 // Share the deferrals across primary and secondary repository cycles.
 type githubPass struct {
-	deferred map[githubObject]bool
-	author   *Journal
+	deferred  map[githubObject]bool
+	confirmed map[githubObject]time.Time
+	author    *Journal
 }
 type githubObject struct {
 	repo      string
@@ -39,6 +39,23 @@ func (p *githubPass) hold(repo string, pr, issue int) {
 		p.deferred[githubObject{repo, 0, issue}] = true
 	}
 }
+func (p *githubPass) complete(o githubObject, started time.Time) {
+	if p.confirmed == nil {
+		p.confirmed = map[githubObject]time.Time{}
+	}
+	p.confirmed[o] = started
+}
+
+func (p *githubPass) positivelyObserved(w githubWork) bool {
+	o := githubObject{repo: w.Repository}
+	if w.Item.Kind == wake.Issue {
+		o.issue = w.Item.Number
+	} else {
+		o.pr = w.Item.Number
+	}
+	return p.confirmed[o].After(w.Deferred)
+}
+
 func (p *githubPass) held(w githubWork) bool {
 	if w.Item.Kind == wake.Issue {
 		return p.deferred[githubObject{w.Repository, 0, w.Item.Number}]
@@ -84,9 +101,6 @@ func (f *subscription) githubDeferred(n int) bool {
 }
 
 func (f *subscription) completeScheduled(started time.Time, mentions map[string]*Mention, pass githubPass) {
-	if f.discoveryPending(mentions) {
-		return
-	}
 	h := f.github
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -95,7 +109,7 @@ func (f *subscription) completeScheduled(started time.Time, mentions map[string]
 	}
 	dirty := false
 	for id, w := range h.state.Pending {
-		if w.Member != f.policy.Handle || !started.After(w.Deferred) || !f.consumed.After(w.Deferred) || !h.authorized(w) || pass.held(w) {
+		if w.Member != f.policy.Handle || !started.After(w.Deferred) || !pass.positivelyObserved(w) || !h.authorized(w) || pass.held(w) {
 			continue
 		}
 		// With optional reads disabled, only a successful baseline can
@@ -144,6 +158,9 @@ func (e *engine) consumeGithub(ctx context.Context, s service, f *subscription) 
 		return nil
 	}
 	h := f.github
+	if e.reconciliation != nil {
+		return e.consumeReconciledGithub(ctx, s, f, id, w)
+	}
 	r, _ := h.route(w.Item.Key)
 	p, err := f.repositoryPolicy(w.Repository)
 	if err != nil || e.paused() || disabled(f.dir) {
@@ -162,7 +179,11 @@ func (e *engine) consumeGithub(ctx context.Context, s service, f *subscription) 
 		if p.secondary {
 			state := e.Repositories[p.Repo]
 			if state == nil {
-				return nil
+				if e.Repositories == nil {
+					e.Repositories = map[string]*RepositoryReviews{}
+				}
+				state = newRepositoryReviews(p)
+				e.Repositories[p.Repo] = state
 			}
 			if e.routes[p.Repo] != p || state.Grant != key(p) || state.Receipts == nil || state.Jobs == nil || state.Writes == nil {
 				return changed
@@ -170,33 +191,16 @@ func (e *engine) consumeGithub(ctx context.Context, s service, f *subscription) 
 			if w.Item.Kind != wake.PR {
 				return nil
 			}
-			admitted := false
-			for _, receipt := range state.Receipts {
-				if receipt.PR == w.Item.Number {
-					admitted = true
-					break
-				}
-			}
-			if !admitted && state.Jobs[w.Item.Number] == nil {
-				return nil
-			}
 			s = service{p, "guest", "guest", "guest", slackwire.Client(&http.Client{Timeout: 30 * time.Second, Transport: providerBridge{path: filepath.Join(f.dir, "connect-provider"), guest: p.Guest, repo: p.Repo}})}
 			copy := *e
 			child = &copy
-			child.Journal = &Journal{Policy: p, native: e.native.secondary(p), Mentions: e.Mentions, ReviewSessions: state.ReviewSessions, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, launch: e.launch}
+			child.Journal = &Journal{Policy: p, primaryReviewPolicy: &e.Policy, native: e.native.secondary(p), Mentions: e.Mentions, ReviewSessions: state.ReviewSessions, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, launch: e.launch}
 			child.save = func() error { state.ReviewSessions = child.ReviewSessions; return e.save() }
 		}
-		var meta struct {
-			ID   int64
-			Name string `json:"full_name"`
-		}
-		if err := s.api(ctx, s.github, s.repoURL(), nil, &meta); err != nil {
+		if err := s.verifyWakeRepository(ctx, w); err != nil {
 			return err
 		}
-		if meta.ID != w.Item.RepositoryID || meta.Name != w.Repository {
-			return changed
-		}
-		if err := s.identity(ctx); err != nil {
+		if err := s.githubIdentity(ctx); err != nil {
 			return err
 		}
 		var err error
@@ -235,37 +239,50 @@ func (e *engine) targetGithub(ctx context.Context, s service, dir string, item w
 	g := e.session
 	configured := g != nil && g.Scope == "team" && (!pull && g.Issue == n || pull && g.PR == n)
 	scheduled := !pull && s.PlanInbox != ""
-	if pull && !s.PlansOnly {
-		var pr remotePR
-		if err := s.api(ctx, s.github, fmt.Sprintf("%s/%d", s.pulls(), n), nil, &pr); err != nil {
+	if !pull {
+		var row issue
+		if err := s.api(ctx, s.github, s.issueURLPath(uint64(n)), nil, &row); err != nil {
 			return false, err
 		}
-		p, err := s.convert(pr)
-		if err != nil || p.Number != n {
+		if row.Number != n || row.State != "open" && row.State != "closed" || len(row.Pull) != 0 {
 			return false, unavailable
 		}
-		if j := e.Jobs[n]; j != nil && j.Phase != "retired" && !j.Revoked && (!p.Open || !p.Assigned || s.senderFor(p.Author) == "") {
-			j.Revoked = true
-			j.RetiredAt = e.now().UTC()
-			if err = e.save(); err != nil {
-				return false, err
-			}
+	}
+	if pull && !s.PlansOnly {
+		snap := newSnapshot()
+		pr, err := s.pullFact(ctx, n, snap)
+		if err != nil {
+			return false, err
+		}
+		p := snap.Pulls[n]
+		if err = e.reconcilePulls(snap); err != nil {
+			return false, err
 		}
 		if g != nil && g.Scope == "team" && g.Role == "author" && g.PR == 0 && (g.ownsPull(s.Policy, pr) || e.linkedPR(*g) == n) {
 			configured = true
 			ctx = context.WithValue(ctx, targetPRKey{}, n)
 		}
 		if e.native != nil && e.nativePR(n) {
-			snap := newSnapshot()
-			snap.Pulls[n] = p
+			if p.Open && p.Assigned && s.senderFor(p.Author) != "" && e.nativeDetailInterest(n) {
+				if err = s.slackIdentity(ctx); err != nil {
+					return false, err
+				}
+			}
 			if err = e.nativeReviews(ctx, s, snap); err != nil {
 				return false, err
+			}
+			v := e.ReviewSessions[n]
+			if p.Open && p.Assigned && s.senderFor(p.Author) != "" && e.nativeDetailInterest(n) && (v.Request == "" || v.Head != p.Head || v.Status.Session == "") {
+				return false, interrupted
 			}
 		} else if !configured && p.Open && p.Assigned && s.senderFor(p.Author) != "" && (!s.NewPRsOnly || !pr.Created.Before(s.Since)) {
 			scheduled = true
 		}
 	}
 	if configured {
+		if err := s.slackIdentity(ctx); err != nil {
+			return false, err
+		}
 		if err := e.dispatchSession(ctx, s, dir); err != nil {
 			return false, err
 		}
@@ -286,4 +303,38 @@ func (e *engine) targetGithub(ctx context.Context, s service, dir string, item w
 		}
 	}
 	return scheduled, nil
+}
+
+func (f *subscription) pendingScheduledObjects(repo, kind string) []githubWork {
+	if f == nil || f.github == nil {
+		return nil
+	}
+	h := f.github
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []githubWork
+	for _, w := range h.state.Pending {
+		if w.Member != f.policy.Handle || w.Repository != repo || w.Item.Kind != kind || !h.authorized(w) {
+			continue
+		}
+		route, _ := h.route(w.Item.Key)
+		if w.Scheduled || h.limits[route.Readers[w.Member]] == 0 {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func (s service) verifyWakeRepository(ctx context.Context, w githubWork) error {
+	var meta struct {
+		ID   int64
+		Name string `json:"full_name"`
+	}
+	if err := s.api(ctx, s.github, s.repoURL(), nil, &meta); err != nil {
+		return err
+	}
+	if meta.ID != w.Item.RepositoryID || meta.Name != s.Repo || s.Repo != w.Repository {
+		return changed
+	}
+	return nil
 }

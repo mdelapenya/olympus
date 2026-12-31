@@ -153,8 +153,34 @@ func checkDetached(t *testing.T, role string) {
 		write("session.json", g)
 	}
 	ticket.Assignment = g.id(p)
-	write("session-ticket.json", ticket)
 	installSessionGuest(t, dir)
+	if role != "reviewer" {
+		m := &Mention{Job: Job{Request: "102.1", Thread: "102.1", Phase: "dispatched", Execution: key("mention", p.Workspace, p.Channel, p.Bot, "102.1")}, Actor: p.Sender}
+		text := "<@U2> implement https://github.com/sample/service/issues/42"
+		if role == "thread" {
+			m.Request, m.Thread, m.Phase = ticket.Event, ticket.Thread, "event"
+			m.Execution = key("mention", p.Workspace, p.Channel, p.Bot, m.Request)
+			text = "<@U2> Please look at the previous messages"
+		} else {
+			write("mentions.json", mentionConfig{Since: "10.0"})
+			ticket.Event = key(m.Request, "")
+		}
+		m.Digest = key(m.Actor, text)
+		write("journal.json", Journal{Policy: p, Mentions: map[string]*Mention{m.Request: m}, SessionRequests: map[string]string{g.id(p): m.Request}})
+		installReviewProvider(t, dir, "reader", head, text)
+		if role == "thread" {
+			path := filepath.Join(dir, "connect-provider")
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := strings.Replace(string(b), `"ts":"102.1","user":"U1"`, `"ts":"105.2","thread_ts":"102.1","user":"U1"`, 1)
+			if err = os.WriteFile(path, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write("session-ticket.json", ticket)
 	checkSessionRunner(t, dir, p, g)
 }
 
@@ -164,8 +190,11 @@ func installReviewProvider(t *testing.T, dir, reviewer, revision, text string) {
 IFS= read -r req || :
 case "$req" in
  *graphql*) body='{"data":{"viewer":{"login":"reader"}}}' ;;
+ *conversations.info*) body='{"ok":true,"channel":{"id":"C1","is_member":true}}' ;;
  *auth.test*) body='{"ok":true,"team_id":"T1","user_id":"U2"}' ;;
  *conversations.replies*) body='{"ok":true,"messages":[{"ts":"102.1","user":"U1","text":%q}]}' ;;
+ *issues/42/comments*|*issues/31/comments*|*pulls/31/reviews*|*pulls/31/comments*) body='[]' ;;
+ *issues/42*) body='{"number":42,"state":"open","labels":[{"name":"owner:reader"}]}' ;;
  *pulls/31*) body='{"number":31,"state":"open","user":{"login":"writer"},"body":"Reviewers: @%s","changed_files":1,"head":{"sha":%q},"base":{"sha":%q}}' ;;
  *) exit 1 ;;
 esac

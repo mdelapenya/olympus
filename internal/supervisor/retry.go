@@ -151,3 +151,23 @@ func (s *retrySchedule) next(base time.Duration, err error) time.Duration {
 	}
 	return retryDelay(base, s.failures)
 }
+
+// A failed scope keeps its own backoff. A coalesced wake interrupts the idle
+// interval after successful work but cannot bypass a failure cooldown.
+func runScopedRetry(ctx context.Context, every time.Duration, wake <-chan struct{}, pass func() error) {
+	var schedule retrySchedule
+	for ctx.Err() == nil {
+		err := pass()
+		activeWake := wake
+		if err != nil {
+			activeWake = nil
+		}
+		timer := time.NewTimer(min(75*time.Second, schedule.next(every, err)))
+		select {
+		case <-ctx.Done():
+		case <-activeWake:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+}

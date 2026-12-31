@@ -34,6 +34,23 @@ A planning assignment grants no authority to change repository files or
 open a PR. Implementation requires a separate assignment. The lifecycle
 mode binds the pair in policy. A handoff does not establish peer acceptance.
 
+The selected reconciliation runtime can retain and queue these assignments.
+Selected native team implementation review uses a verified enrolled guest
+envelope. Native team issue authors and plan authors and reviewers also use
+their verified enrolled guest envelope. Restricted profiles require their own
+enforced proofs; see [supervision](SUPERVISION.md#selected-reconciliation-store).
+A focused reviewer contribution requires independent authorization and review.
+A fresh head queues one eligible re-review. A push grants no approval or
+credit to an attempt without trusted evidence. The primary Slack roster is required even for
+secondary repository reviews. Migrated same-head completion remains suppressed
+when its base is first learned; a distinct eligible follow-up remains possible.
+A retired assignment requires a verified cutoff and fresh post-cutoff request.
+A linked implementation requires an independent plan decision, its own grant
+and exact Slack source; a direct implementation remains possible without a plan
+link. Review discussion requires a complete baseline before launch. A confirmed
+already authorized delivery can settle its exact receipt after supersession
+without restoring authority to advance the old revision.
+
 ## Acceptance requirements
 
 1. **Enrollment and availability.** Pin the team, repository, runtime,
@@ -64,7 +81,17 @@ mode binds the pair in policy. A handoff does not establish peer acceptance.
    deploy, change access or increase a budget as part of issue processing.
    An operator can stop automation without losing the underlying inbox.
 
+9. **Reconciliation.** Persist per-recipient dispositions before relay ACK.
+   Distinguish complete object evidence from partial or failed reads. Retain
+   verified review bindings beyond a worker turn and restart, fence retirement,
+   and converge duplicate head wakes without granting authority from a session.
+10. **Migration.** Rehearse offline import, isolated no-effect shadow and
+    rollback. After selected writes preserve authoritative state and hold
+    ambiguous starts until trusted evidence supports recovery. Remote effects
+    require positive verification and have no distributed exactly-once guarantee.
+
 ## Release evidence
+
 
 Run the root Go, race and JavaScript suites, the Slack emulator and both
 Dolt suites in [SUPERVISION.md](SUPERVISION.md). Test wrong actors, changed

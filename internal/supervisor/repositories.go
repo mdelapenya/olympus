@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mdelapenya/olympus/internal/slackwire"
+	"github.com/mdelapenya/olympus/internal/wake"
 )
 
 // PR numbers, receipts and write intents belong to a repository. The member
@@ -57,7 +58,7 @@ func reviewPolicies(dir string, primary Policy) (map[string]Policy, error) {
 	return routes, nil
 }
 
-func (j *Journal) routeReview(m message, thread string, now time.Time) (bool, error) {
+func (j *Journal) secondaryReview(m message, thread string, now time.Time) (Policy, Receipt, bool) {
 	for repo, p := range j.routes {
 		if m.User == "" || !addressed(m, p.Bot) {
 			continue
@@ -69,30 +70,45 @@ func (j *Journal) routeReview(m message, thread string, now time.Time) (bool, er
 			}
 		}
 		r, ok := p.request(m.User, m.Ts, thread, m.Text, now)
-		if !ok {
-			continue
+		if ok {
+			return j.routes[repo], r, true
 		}
-		if j.Repositories == nil {
-			j.Repositories = map[string]*RepositoryReviews{}
-		}
-		state := j.Repositories[repo]
-		if state == nil {
-			state = &RepositoryReviews{Grant: key(j.routes[repo]), Receipts: map[string]Receipt{}, Jobs: map[int]*Job{}, Writes: map[string]string{}}
-			j.Repositories[repo] = state
-		}
-		if state.Grant != key(j.routes[repo]) || state.Receipts == nil {
-			return false, changed
-		}
-		if _, exists := state.Receipts[r.ID]; !exists {
-			state.Receipts[r.ID] = r
-		}
-		return true, nil
 	}
-	return false, nil
+	return Policy{}, Receipt{}, false
+}
+
+func (j *Journal) routeReview(m message, thread string, now time.Time) (bool, error) {
+	p, r, ok := j.secondaryReview(m, thread, now)
+	if !ok {
+		return false, nil
+	}
+	if j.Repositories == nil {
+		j.Repositories = map[string]*RepositoryReviews{}
+	}
+	state := j.Repositories[p.Repo]
+	if state == nil {
+		state = newRepositoryReviews(p)
+		j.Repositories[p.Repo] = state
+	}
+	if state.Grant != key(p) || state.Receipts == nil {
+		return false, changed
+	}
+	if _, exists := state.Receipts[r.ID]; !exists {
+		state.Receipts[r.ID] = r
+	}
+	return true, nil
 }
 
 func (e *engine) reviewRepositories(ctx context.Context, dir string) error {
 	var names []string
+	for repo, p := range e.routes {
+		if e.Repositories[repo] == nil && len(e.feed.pendingScheduledObjects(repo, wake.PR)) > 0 {
+			if e.Repositories == nil {
+				e.Repositories = map[string]*RepositoryReviews{}
+			}
+			e.Repositories[repo] = newRepositoryReviews(p)
+		}
+	}
 	for repo := range e.Repositories {
 		if _, ok := e.routes[repo]; ok {
 			names = append(names, repo)
@@ -147,7 +163,7 @@ func (e *engine) repositoryCycle(ctx context.Context, state *RepositoryReviews, 
 	child := *e
 	child.source = svc
 	child.ready = ready
-	child.Journal = &Journal{native: e.native.secondary(svc.Policy), Mentions: e.Mentions, ReviewSessions: state.ReviewSessions, Policy: svc.Policy, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, History: e.History, Runs: e.Runs, Providers: e.Providers}
+	child.Journal = &Journal{feed: e.feed, primaryReviewPolicy: &e.Policy, native: e.native.secondary(svc.Policy), Mentions: e.Mentions, ReviewSessions: state.ReviewSessions, Policy: svc.Policy, Receipts: state.Receipts, Jobs: state.Jobs, Writes: state.Writes, History: e.History, Runs: e.Runs, Providers: e.Providers}
 	child.save = func() error {
 		state.ReviewSessions = child.ReviewSessions
 		state.LastScan = child.LastScan
@@ -155,4 +171,8 @@ func (e *engine) repositoryCycle(ctx context.Context, state *RepositoryReviews, 
 		return e.save()
 	}
 	return child.cycle(ctx)
+}
+
+func newRepositoryReviews(p Policy) *RepositoryReviews {
+	return &RepositoryReviews{Grant: key(p), Receipts: map[string]Receipt{}, Jobs: map[int]*Job{}, Writes: map[string]string{}}
 }

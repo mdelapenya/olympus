@@ -50,7 +50,10 @@ type feedback struct {
 	State, Body string
 	URL         string `json:"html_url"`
 	Commit      string `json:"commit_id"`
-	User        struct{ Login string }
+	User        struct {
+		Login string
+		ID    uint64
+	}
 }
 
 func (s service) repoURL() string { return github + "/repos/" + s.Repo }

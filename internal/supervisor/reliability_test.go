@@ -288,42 +288,69 @@ func TestFractionalSlackEnrollment(t *testing.T) {
 }
 
 func TestRemovalWithUnavailableSlack(t *testing.T) {
-	for _, fail := range []string{"blocked", "post", "inventory", "partial"} {
-		f := setup()
-		f.tick(t)
-		f.tick(t)
-		p := f.Pulls[1]
-		p.Assigned = false
-		f.Pulls[1] = p
-		if fail == "partial" {
-			delete(f.Pulls, 1)
-			f.excluded[1] = "reassigned"
-			f.failure = fail
-		} else if fail == "inventory" {
-			p.Assigned = true
+	for _, fail := range []string{"blocked-detail", "uncertain-post", "inventory", "partial-inventory"} {
+		t.Run(fail, func(t *testing.T) {
+			f := setup()
+			f.tick(t)
+			original := *f.tick(t).Jobs[1]
+			post := key(original.Execution, "retired")
+			p := original.Pull
+			p.Assigned = false
 			f.Pulls[1] = p
-			f.excluded[1] = "reassigned"
-			f.blocked[1] = unavailable
-		} else if fail == "blocked" {
-			f.blocked[1] = unavailable
-		} else {
-			f.failure = "post"
-		}
-		if f.restart().cycle(t.Context()) == nil {
-			t.Fatal("expected Slack failure")
-		}
-		delete(f.blocked, 1)
-		delete(f.excluded, 1)
-		f.failure = ""
-		p.Assigned = true
-		p.Head = base
-		f.Pulls[1] = p
-		f.Requests = nil
-		f.tick(t)
-		e := f.tick(t)
-		if e.Runs != 1 || e.Jobs[1].Phase != "retired" {
-			t.Fatal(e.Jobs[1])
-		}
+			switch fail {
+			case "blocked-detail":
+				f.details[1] = true
+				f.blocked[1] = unavailable
+			case "uncertain-post":
+				f.failure = "post"
+			case "inventory":
+				f.Pulls[1] = original.Pull
+				f.excluded[1] = "reassigned"
+				f.blocked[1] = unavailable
+			case "partial-inventory":
+				delete(f.Pulls, 1)
+				f.excluded[1] = "reassigned"
+				f.failure = "partial"
+			}
+			if f.restart().cycle(t.Context()) == nil {
+				t.Fatal("expected incomplete scan or notice")
+			}
+			persisted := f.restart()
+			if j := persisted.Jobs[1]; !j.Revoked || j.Execution != original.Execution || !j.RetiredAt.Equal(f.now) || persisted.Runs != 1 {
+				t.Fatalf("missing durable retirement: %+v", j)
+			}
+			if fail == "uncertain-post" && (persisted.Writes[post] != "posting" || !f.Posts[post]) {
+				t.Fatal("failed response lost the notice intent or delivery")
+			}
+			delete(f.blocked, 1)
+			delete(f.excluded, 1)
+			f.failure = ""
+			p = original.Pull
+			for _, revision := range []string{head, base} {
+				p.Head = revision
+				f.Pulls[1] = p
+				e := f.tick(t)
+				if j := e.Jobs[1]; e.Runs != 1 || j.Phase != "retired" || j.Execution != original.Execution {
+					t.Fatalf("old request restarted on %s: %+v", revision, j)
+				}
+			}
+			if len(f.Posts) != 3 || !f.Posts[post] {
+				t.Fatal("unexpected retirement notices", f.Posts)
+			}
+			f.now = f.now.Add(time.Second)
+			stamp := fmt.Sprintf("%d.1", f.now.Unix())
+			fresh, ok := policy().request("U1", stamp, stamp, "<@U2> Please review #1", f.now)
+			if !ok {
+				t.Fatal("fresh request fixture")
+			}
+			fresh.Head = base
+			f.Requests[fresh.ID] = fresh
+			f.tick(t)
+			e := f.tick(t)
+			if j := e.Jobs[1]; e.Runs != 2 || j.Generation != original.Generation+1 || j.Request != fresh.ID || j.Inherited || j.Execution == original.Execution {
+				t.Fatalf("fresh request did not start an independent generation: %+v", j)
+			}
+		})
 	}
 }
 

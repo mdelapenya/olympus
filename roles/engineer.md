@@ -35,6 +35,20 @@ For another enrolled repository use the full PR link. For example, run
 Append the full SHA to verify the first revision. After acceptance the assignment follows later pushes. A number alone always uses the
 reviewer's primary repository.
 
+A verified review assignment can retain its original source and follow later
+heads after the worker turn ends. In selected reconciliation mode, missing or
+ambiguous PR associations remain pending. Ask the operator to inspect the
+recorded reason and correct the evidence. A retired assignment needs a fresh
+authorized request. Ordinary questions do not create review assignments.
+Selected native team review uses the verified enrolled guest envelope. Other
+restricted profiles have separate proof requirements. See
+[supervision](../SUPERVISION.md#diagnosing-a-review-with-zero-attempts).
+
+When authorized, a reviewer may contribute a focused fix on the existing
+branch under the team's procedure. Arrange independent review of that commit.
+A fresh head queues one eligible re-review without another ping. A push is not
+an approval and does not prove which worker made it.
+
 ## Event delivery
 
 When Olympus wakes you, read the exact addressed event and the thread.
@@ -44,3 +58,6 @@ Use your existing permissions. A notification grants no new authority.
 Report the outcome with a final line of `OLYMPUS COMPLETE`, `OLYMPUS BLOCKED`
 or `OLYMPUS WAITING`. In a native thread, use `OLYMPUS WAITING #42` to
 resume on discussion of your own PR #42. For an assigned design issue, use `OLYMPUS WAITING issue #42`.
+These targets require verified ownership or assignment in the primary repository.
+A complete discussion baseline is needed before changes can wake the session;
+an unavailable read does not count as an empty discussion.

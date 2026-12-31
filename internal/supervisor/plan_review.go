@@ -330,8 +330,16 @@ func (e *engine) lockedReviewCycle(ctx context.Context, s service, dir string) e
 	if e.paused() {
 		return nil
 	}
+	if e.reconciliation != nil {
+		return e.reconciledReviewCycle(ctx, s, dir)
+	}
 	ctx = context.WithValue(ctx, authorPageKey{}, &authorPages{})
-	return e.withReviewConfig(ctx, dir, func() error { return e.scheduledCycle(ctx, s, dir) })
+	start := time.Now().UTC()
+	err := e.withReviewConfig(ctx, dir, func() error { return e.scheduledCycle(ctx, s, dir) })
+	if pass, ok := ctx.Value(passKey{}).(*githubPass); ok && e.feed != nil && e.feed.github != nil && !errors.Is(err, invalid) && !e.paused() && ctx.Err() == nil {
+		e.feed.completeScheduled(start, e.Mentions, *pass)
+	}
+	return err
 }
 
 func (e *engine) withReviewConfig(ctx context.Context, dir string, run func() error) error {

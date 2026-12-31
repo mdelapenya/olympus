@@ -19,7 +19,7 @@ import (
 
 func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 	if len(args) != 2 || !filepath.IsAbs(args[1]) {
-		fmt.Fprintln(diag, "usage: olympus team supervise start|inspect|dispatch|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain /absolute/private/directory")
+		fmt.Fprintln(diag, "usage: olympus team supervise start|inspect|dispatch|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain|reconcile-stage|reconcile-select|reconcile-activate|reconcile-delivery-only|reconcile-resolve-launch|reconcile-status|reconcile-export|reconcile-rollback-check|reconcile-restore-legacy|reconcile-stage-shadow|reconcile-select-shadow /absolute/private/directory")
 		return 2
 	}
 	if err := command(ctx, args[0], args[1], out); err != nil {
@@ -32,6 +32,9 @@ func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 var invalid = errors.New("check private directory, policy and journal version")
 
 func command(ctx context.Context, op, dir string, out io.Writer) error {
+	if strings.HasPrefix(op, "reconcile-") {
+		return runtimeCommand(ctx, op, dir, out)
+	}
 	return runMember(ctx, op, dir, out, nil)
 }
 func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscription) error {
@@ -39,11 +42,40 @@ func runMember(ctx context.Context, op, dir string, out io.Writer, feed *subscri
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return invalid
 	}
+	if op != "session-run" && op != "status" && op != "tasks" && op != "logs" && op != "verify" {
+		guard, err := cutoverLock(dir, false)
+		if err != nil {
+			return err
+		}
+		defer guard.Close()
+	}
+	if root, selected, err := selectedRoot(dir); err != nil {
+		return err
+	} else if selected {
+		switch op {
+		case "status", "tasks", "logs", "verify":
+			return inspectRuntime(ctx, "reconcile-status", dir, out)
+		case "resume", "resume-author", "resume-reviewer":
+			return resumeRuntimeMember(ctx, root, dir, op)
+		case "pause", "pause-author", "pause-reviewer", "drain":
+			// Emergency controls take the same gate as selected starts.
+		default:
+			return errSelected
+		}
+	}
 	path := filepath.Join(dir, "journal.json")
 	pause := filepath.Join(dir, "paused")
 	drain := filepath.Join(dir, "drain")
 	exists := func(path string) bool { _, err := os.Lstat(path); return !os.IsNotExist(err) }
 	paused := func() bool { return exists(pause) }
+	switch op {
+	case "pause", "drain", "resume", "pause-author", "pause-reviewer", "resume-author", "resume-reviewer":
+		gate, err := authorizationGate(ctx, dir)
+		if err != nil {
+			return err
+		}
+		defer gate.Close()
+	}
 	switch op {
 	case "pause":
 		return privatejson.WriteDurable(pause, true, 0600)

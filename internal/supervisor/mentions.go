@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
-
 	"strings"
 	"time"
+
+	"github.com/mdelapenya/olympus/internal/supervisor/observation"
 )
 
 // Mention retains the reference and digest, never the Slack conversation.
@@ -18,6 +18,9 @@ type Mention struct {
 	Subject        int    `json:",omitempty"`
 	Owner          string `json:",omitempty"`
 	Routing        string `json:",omitempty"`
+	SubjectRepo    string `json:",omitempty"`
+	SubjectKind    string `json:",omitempty"`
+	SourceRevision string `json:",omitempty"`
 	Operator       string `json:",omitempty"`
 	Implementation int    `json:",omitempty"`
 	Job
@@ -38,6 +41,8 @@ type mentionConfig struct {
 	Since        string
 	Senders      []string
 }
+
+type slackEnrollmentContext struct{}
 
 func (cfg mentionConfig) allowed(s Policy, user string) bool {
 	if user == "" || user == s.Bot {
@@ -68,30 +73,19 @@ func (r result) validFor(handle string) bool {
 }
 
 func (e *engine) mentions(ctx context.Context, s service, dir string) error {
-	path := filepath.Join(dir, "mentions.json")
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
+	if !s.GuestAPI {
 		return nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || !s.GuestAPI {
-		return invalid
-	}
-	raw, err := os.ReadFile(path)
-	var cfg mentionConfig
-	if err != nil || json.Unmarshal(raw, &cfg) != nil || !enrolled(cfg.Since, s.Since) {
-		return invalid
-	}
-	for _, sender := range cfg.Senders {
-		if !name.MatchString(sender) {
-			return invalid
-		}
+	cfg, err := readMentionConfig(dir, s.Policy)
+	if err != nil {
+		return err
 	}
 	if err = s.slackIdentity(ctx); err != nil {
 		return err
 	}
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, err = transport(check, filepath.Join(dir, "connect-inbox"), s.Guest).Output()
+	raw, err := transport(check, filepath.Join(dir, "connect-inbox"), s.Guest).Output()
 	var box inbox
 	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &box) != nil {
 		box = inbox{}
@@ -102,12 +96,13 @@ func (e *engine) mentions(ctx context.Context, s service, dir string) error {
 }
 
 func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box inbox) error {
+	ctx = context.WithValue(ctx, slackEnrollmentContext{}, cfg)
 	if e.Mentions == nil {
 		e.Mentions = map[string]*Mention{}
 	}
 	allowed := func(user string) bool { return cfg.allowed(s.Policy, user) }
 	queue := func(ts, root, user, via, digest string) {
-		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(user) || !stamp.MatchString(ts) || !stamp.MatchString(root) {
+		if !slackTime(ts).After(slackTime(cfg.Since)) || slackTime(root).IsZero() || slackTime(ts).Before(slackTime(root)) || user == "" || !allowed(user) && digest == "" {
 			return
 		}
 		// A socket reference has no text. Merge the history digest before
@@ -116,6 +111,7 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 			if prior.Phase == "waiting" {
 				if prior.Actor != user || prior.Thread != root || digest != "" && prior.Digest != "" && digest != prior.Digest {
 					prior.Phase = "retired"
+					prior.Routing = "slack-evidence-changed"
 				} else if prior.Digest == "" {
 					prior.Digest = digest
 				}
@@ -124,6 +120,10 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		}
 		id := key("mention", s.Workspace, s.Channel, s.Bot, ts)
 		e.Mentions[ts] = &Mention{Job: Job{Request: ts, Thread: root, Execution: id, Bead: "review-" + id, Phase: "waiting"}, Actor: user, Via: via, Digest: digest}
+		if !allowed(user) && e.reconciliation == nil {
+			e.Mentions[ts].Phase = "retired"
+			e.Mentions[ts].Routing = "sender-ineligible"
+		}
 	}
 	for _, ref := range box.Refs {
 		if ref.Channel == s.Channel {
@@ -131,12 +131,15 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		}
 	}
 	var err error
-	if e.feed != nil {
-		if cfg.SourceBranch != e.feed.config.SourceBranch || cfg.Since != e.feed.config.Since || !slices.Equal(cfg.Senders, e.feed.config.Senders) {
-			return invalid
-		}
+	if e.feed != nil && cfg.SourceBranch == e.feed.config.SourceBranch && cfg.Since == e.feed.config.Since && slices.Equal(cfg.Senders, e.feed.config.Senders) {
 		err = e.feed.deliver(queue)
 	} else {
+		scope := key(s.Workspace, s.Channel, s.Bot, cfg.Since, cfg.Senders)
+		if e.MentionScanScope != "" && e.MentionScanScope != scope {
+			e.MentionBacklog = SlackBacklog{}
+			e.ReplyCursors = nil
+		}
+		e.MentionScanScope = scope
 		err = e.scanMentions(ctx, s, cfg.Since, func(m message, via string) {
 			if addressed(m, s.Bot) {
 				queue(m.Ts, rootOf(m), m.User, via, key(m.User, m.Text))
@@ -171,11 +174,11 @@ func (e *engine) receive(ctx context.Context, s service, cfg mentionConfig, box 
 		if e.now().Before(j.RetryAt) || onlyRoute && j.Phase != "waiting" {
 			continue
 		}
-		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(j.Actor) {
+		if !slackTime(ts).After(slackTime(cfg.Since)) || !allowed(j.Actor) && e.reconciliation == nil {
 			continue
 		}
 		switch j.Phase {
-		case "queued", "retired", "event":
+		case "queued", "retired", "event", "typed":
 			continue
 		case "dispatched":
 			if !e.native.recoverReview(s.Policy, j) {
@@ -254,10 +257,10 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 			if m.Ts == j.Request {
 				input = m
 			}
-			if m.Ts <= j.Request && len(m.Text) <= 8000 && !sensitive.MatchString(m.Text) {
+			if !slackTime(m.Ts).After(slackTime(j.Request)) && len(m.Text) <= 8000 && !sensitive.MatchString(m.Text) {
 				// Posting our own reply changes the root's counters and may
 				// add thread_ts. Keep discovery metadata out of the checkpoint.
-				m.Replies, m.LatestReply = 0, ""
+				m.Replies, m.LatestReply, m.ReplyCountKnown = 0, "", false
 				if m.Thread == m.Ts {
 					m.Thread = ""
 				}
@@ -281,7 +284,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	if input.Ts == "" && !(rootSeen && (j.Phase == "starting" || j.Phase == "waiting")) {
 		return unavailable
 	}
-	if input.User != j.Actor || !addressed(input, s.Bot) || sensitive.MatchString(input.Text) || len(input.Text) > 8000 || j.Digest != "" && j.Digest != key(input.User, input.Text) {
+	if !j.matchesSlack(s.Policy, input) || sensitive.MatchString(input.Text) || len(input.Text) > 8000 {
 		if j.Phase == "starting" {
 			if err := e.store.close(work, j.Job, "mention withdrawn before release"); err != nil {
 				return err
@@ -290,11 +293,29 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 			return changed
 		}
 		j.Phase = "retired"
+		j.Routing = "slack-evidence-changed"
 		return e.save()
 	}
 	j.Digest = key(input.User, input.Text)
+	j.SourceRevision = slackMentionRevision(s.Policy, input)
+	if e.reconciliation != nil {
+		return e.reconcileSlackMessage(work, s, j, input)
+	}
 	if e.native.recoverReview(s.Policy, j) {
-		return e.adoptReview(work, s, j, snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request])
+		r := snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request]
+		if r.PR > 0 {
+			j.setSlackTarget(slackWorkTarget{s.Repo, "pull", r.PR})
+		}
+		err := e.adoptReview(work, s, j, r)
+		if err != nil {
+			_, reason := slackAssociation(s.Policy, input)
+			if reason == "" {
+				reason = "legacy-review-evidence-unverified"
+			}
+			j.Routing = reason
+			return errors.Join(err, e.save())
+		}
+		return nil
 	}
 	if (j.Phase == "waiting" || e.native.replay(j)) && enrolled(input.Ts, s.Since) {
 		if routed, err := e.routeLoop(work, s, j, input); err != nil || routed {
@@ -328,11 +349,27 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 			j.Implementation = e.authorGrant.Issue
 			return e.save()
 		}
+		route, candidate, recognized := e.secondaryReview(input, j.Thread, e.now().UTC())
+		if recognized && e.slackReviewFenced(route.Repo, candidate) {
+			j.setSlackTarget(slackWorkTarget{route.Repo, "pull", candidate.PR})
+			return e.ignoreSlack(j, "review-retired")
+		}
+		if recognized && e.native != nil {
+			j.setSlackTarget(slackWorkTarget{route.Repo, "pull", candidate.PR})
+			if !primaryNativeReviewSender(s.Policy, input.User) {
+				return e.ignoreSlack(j, "sender-ineligible")
+			}
+			if e.native.secondary(route) == nil {
+				j.Routing = "native-enrollment-missing"
+				return e.save()
+			}
+		}
 		routed, err := e.routeReview(input, j.Thread, e.now().UTC())
 		if err != nil {
 			return err
 		}
 		if routed {
+			j.setSlackTarget(slackWorkTarget{route.Repo, "pull", candidate.PR})
 			j.Phase = "complete"
 			j.Verdict = "REVIEW"
 			return e.save()
@@ -340,6 +377,10 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	}
 	// Review pings go directly to the existing assignment verifier.
 	if r, ok := snap.Requests[s.Workspace+"/"+s.Channel+"/"+j.Request]; ok && r.Actor == j.Actor && !s.PlansOnly {
+		j.setSlackTarget(slackWorkTarget{s.Repo, "pull", r.PR})
+		if e.slackReviewFenced(s.Repo, r) {
+			return e.ignoreSlack(j, "review-retired")
+		}
 		if e.Receipts == nil {
 			e.Receipts = map[string]Receipt{}
 		}
@@ -353,12 +394,27 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 	if (j.Phase == "waiting" || e.native.recoverEvent(s.Policy, j) && e.Writes[replyID] == "sent") && e.native.accepts(s.Policy, j.Actor, j.Request) {
 		e.refreshReviews(e.native.dir)
 		e.bindEvent(j, input.Text)
+		if target, reason := slackAssociation(s.Policy, input); reason != "" || target.number > 0 {
+			if target.number > 0 {
+				j.setSlackTarget(target)
+			}
+			if reason != "" || j.Owner == "" {
+				return e.ignoreSlack(j, e.unboundSlackReason(target, reason))
+			}
+			if target.kind != "issues" && e.slackReviewFenced(target.repo, Receipt{ID: s.Workspace + "/" + s.Channel + "/" + j.Request, PR: target.number}) {
+				return e.ignoreSlack(j, "review-retired")
+			}
+		}
 		j.Phase = "event"
 		j.Routing = ""
 		return e.save()
 	}
 	if ctx.Value(routingOnly{}) == true {
 		return nil
+	}
+	if target, reason := slackAssociation(s.Policy, input); reason != "" || target.number != 0 && target.kind != "issues" {
+		j.setSlackTarget(target)
+		return e.ignoreSlack(j, e.unboundSlackReason(target, reason))
 	}
 	// Pin the normalized context for both the release and publication checks.
 	originalThread := slices.Clone(thread)
@@ -417,7 +473,7 @@ func (e *engine) answer(ctx context.Context, s service, j *Mention, branch strin
 		if err := e.store.verify(work, j.Job); err != nil {
 			return err
 		}
-		if !slices.Equal(thread, originalThread) || input.Ts != j.Request || key(input.User, input.Text) != j.Digest || !addressed(input, s.Bot) || e.paused() {
+		if !slices.Equal(thread, originalThread) || !j.matchesSlack(s.Policy, input) || e.paused() {
 			return changed
 		}
 		return nil
@@ -472,9 +528,16 @@ func (j *Mention) finishReply() {
 // ReplyCursor is independent of channel pagination and Socket Mode. Through
 // advances only after a complete read. Latest comes from the root metadata.
 type ReplyCursor struct {
-	Latest, Through string
-	Count, Seen     int
-	Checked         time.Time
+	Latest, Through           string
+	Count, Seen               int
+	Checked, LastFull         time.Time
+	ZeroSamples, ReadFailures int
+	Evidence                  *observation.ThreadState `json:",omitempty"`
+}
+
+func (c ReplyCursor) discoveryDue(since string) bool {
+	return c.ZeroSamples == 1 || c.Count != c.Seen ||
+		slackTime(c.Latest).After(slackTime(laterStamp(since, c.Through)))
 }
 
 func rootOf(m message) string {
@@ -490,18 +553,49 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 	if e.ReplyCursors == nil {
 		e.ReplyCursors = map[string]ReplyCursor{}
 	}
+	roots := map[string]message{}
 	observe := func(m message) {
 		root := rootOf(m)
 		visit(m, "Slack history")
-		if root != m.Ts || m.Replies <= 0 || m.LatestReply != "" && (!stamp.MatchString(m.LatestReply) || !slackTime(m.LatestReply).After(slackTime(since))) {
+		if root != m.Ts || slackTime(root).IsZero() || !m.ReplyCountKnown || m.Replies < 0 ||
+			m.LatestReply != "" && (!slackTime(m.LatestReply).After(slackTime(root)) || m.Replies == 0) {
 			return
 		}
-		c := e.ReplyCursors[root]
-		c.Count = m.Replies
-		c.Latest = laterStamp(c.Latest, m.LatestReply)
-		e.ReplyCursors[root] = c
+		roots[root] = m
+	}
+	observeRoots := func() error {
+		for root, m := range roots {
+			c, known := e.ReplyCursors[root]
+			if !known && (m.Replies == 0 || m.LatestReply != "" && !slackTime(m.LatestReply).After(slackTime(since))) {
+				continue
+			}
+			scope, epoch := e.slackThreadScope(s, root)
+			if c.Evidence != nil && (c.Evidence.Scope != scope || c.Evidence.Epoch != epoch) {
+				c = ReplyCursor{}
+			}
+			if c.Count != m.Replies || c.Latest != m.LatestReply {
+				c.ReadFailures = 0
+			}
+			c.Count, c.Latest = m.Replies, m.LatestReply
+			evidence, err := c.rootEvidence(scope, epoch, m)
+			if err != nil {
+				return err
+			}
+			c.Evidence = &evidence
+			if m.Replies == 0 {
+				c.ZeroSamples = min(c.ZeroSamples+1, 2)
+				if evidence.Settled {
+					c.Seen, c.ReadFailures = 0, 0
+				}
+			} else {
+				c.ZeroSamples = 0
+			}
+			e.ReplyCursors[root] = c
+		}
+		return nil
 	}
 	var err error
+	e.slackHistoryIncomplete = false
 	batch := e.MentionBacklog
 	if batch.Latest != "" {
 		err = s.readMessages(ctx, newSnapshot(), "", &messageScan{oldest: "0", recent: true, observe: observe})
@@ -511,12 +605,19 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 	} else {
 		e.MentionBacklog = SlackBacklog{Latest: batch.Latest}
 	}
+	e.slackHistoryIncomplete = err != nil
+	if !e.slackHistoryIncomplete {
+		if err = observeRoots(); err != nil {
+			return err
+		}
+	}
 	var pending []string
 	for root, c := range e.ReplyCursors {
 		if !stamp.MatchString(root) || c.Latest != "" && !stamp.MatchString(c.Latest) || c.Through != "" && !stamp.MatchString(c.Through) {
 			return invalid
 		}
-		if slackTime(c.Latest).After(slackTime(laterStamp(since, c.Through))) || c.Count != c.Seen {
+		rotating := c.Count > 0 && !c.LastFull.IsZero() && e.now().Sub(c.LastFull) >= 15*time.Minute
+		if c.discoveryDue(since) || rotating {
 			pending = append(pending, root)
 		}
 	}
@@ -534,19 +635,46 @@ func (e *engine) scanMentions(ctx context.Context, s service, since string, visi
 		c := e.ReplyCursors[root]
 		c.Checked = e.now().UTC()
 		high := laterStamp(since, c.Through)
-		readErr := s.readMessages(ctx, newSnapshot(), root, &messageScan{oldest: high, observe: func(m message) {
+		oldest := high
+		if c.Count == 0 || c.Seen > c.Count || !c.LastFull.IsZero() && c.Checked.Sub(c.LastFull) >= 15*time.Minute {
+			oldest = "0"
+		}
+		var verifiedRoot message
+		var replies []message
+		var advertisedSeen bool
+		readErr := s.readMessages(ctx, newSnapshot(), root, &messageScan{oldest: oldest, observe: func(m message) {
 			if m.Ts == root {
+				verifiedRoot = m
 				return
 			}
+			replies = append(replies, m)
+			advertisedSeen = advertisedSeen || m.Ts == c.Latest
 			high = laterStamp(high, m.Ts)
 			m.Thread = root
-			visit(m, "Slack thread history")
 		}})
-		if readErr != nil {
-			err = errors.Join(err, readErr)
+		scope, epoch := e.slackThreadScope(s, root)
+		evidence, evidenceErr := c.replyEvidence(scope, epoch, verifiedRoot, replies, oldest, readErr == nil, c.Checked)
+		if evidenceErr == nil {
+			c.Evidence = &evidence
+			for _, m := range replies {
+				visit(m, "Slack thread history")
+			}
 		} else {
+			readErr = errors.Join(readErr, evidenceErr)
+		}
+		if readErr != nil {
+			c.ReadFailures = min(c.ReadFailures+1, 8)
+			err = errors.Join(err, readErr)
+		} else if c.Count == 0 && evidence.Settled {
+			c.ZeroSamples, c.Seen, c.ReadFailures = 2, 0, 0
+			c.LastFull = c.Checked
+		} else if c.Count > 0 && len(replies) > 0 && (c.Latest == "" || advertisedSeen) {
 			c.Through = high
 			c.Seen = c.Count
+			c.ReadFailures = 0
+			c.LastFull = c.Checked
+		} else {
+			c.ReadFailures = min(c.ReadFailures+1, 8)
 		}
 		e.ReplyCursors[root] = c
 		// Commit deduplicated receipts and the cursor in the same journal write.

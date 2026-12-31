@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mdelapenya/olympus/internal/supervisor/assignment"
 )
 
 type Policy struct {
@@ -112,6 +114,8 @@ func reviewDigest(body string) string { return key(strings.ReplaceAll(body, "\r\
 
 type Snapshot struct {
 	authorPR      int
+	wakeReady     map[int]bool
+	details       map[int]bool // Scope-verified exact detail for this pass.
 	excluded      map[int]string
 	blocked       map[int]error // Incomplete evidence for individual PRs in this pass.
 	Requests      map[string]Receipt
@@ -146,7 +150,7 @@ func (j *Job) freshRequest(r Receipt) bool {
 		return true
 	}
 	if j.RetiredAt.IsZero() {
-		return j.Phase != "retired"
+		return j.Phase != "retired" && !j.Revoked
 	}
 	if j.Phase == "retired" && r.ID == j.Request {
 		return false
@@ -155,19 +159,11 @@ func (j *Job) freshRequest(r Receipt) bool {
 	return slackTime(ts).After(j.RetiredAt)
 }
 func slackTime(ts string) time.Time {
-	seconds, fraction, _ := strings.Cut(ts, ".")
-	if !stamp.MatchString(ts) || len(fraction) > 9 {
-		return time.Time{}
-	}
-	sec, err := strconv.ParseInt(seconds, 10, 64)
-	if err != nil || sec > 253402300799 {
-		return time.Time{}
-	}
-	ns, err := strconv.ParseInt(fraction+strings.Repeat("0", 9-len(fraction)), 10, 64)
+	value, err := assignment.ParseSlackStamp(ts)
 	if err != nil {
 		return time.Time{}
 	}
-	return time.Unix(sec, ns).UTC()
+	return time.Unix(value.Sec, int64(value.Nsec)).UTC()
 }
 func enrolled(ts string, since time.Time) bool {
 	at := slackTime(ts)
@@ -181,37 +177,41 @@ func laterStamp(a, b string) string {
 }
 
 type Journal struct {
-	launch             func(string, *os.File) error
-	ThreadSessions     map[string]SessionStatus `json:",omitempty"`
-	AuthorAssignment   string                   `json:",omitempty"`
-	AuthorPR           int                      `json:",omitempty"`
-	native             *reviewEnrollment
-	ReviewSessions     map[int]ReviewSession `json:",omitempty"`
-	SessionRequests    map[string]string     `json:",omitempty"`
-	session            *SessionGrant
-	authorGrant        *implementationGrant
-	Implementations    map[int]*Job `json:",omitempty"`
-	routes             map[string]Policy
-	Repositories       map[string]*RepositoryReviews `json:",omitempty"`
-	Providers          retryBook                     `json:",omitempty"`
-	feed               *subscription                 // daemon only, never persisted
-	InboxRevision      string
-	Mentions           map[string]*Mention
-	MentionBacklog     SlackBacklog
-	ReplyCursors       map[string]ReplyCursor
-	Listener           bool
-	Plans              map[string]*PlanReview
-	Backlog            SlackBacklog
-	Issues             map[int]*Delivery
-	History            []RunRecord
-	Version            int
-	Policy             Policy
-	Receipts           map[string]Receipt
-	Jobs               map[int]*Job
-	Writes             map[string]string
-	Runs               int
-	LastScan, NextScan time.Time
-	Problem            string
+	reconciliation         *reconciliationOwner
+	slackHistoryIncomplete bool
+	primaryReviewPolicy    *Policy
+	launch                 func(string, *os.File) error
+	ThreadSessions         map[string]SessionStatus `json:",omitempty"`
+	AuthorAssignment       string                   `json:",omitempty"`
+	AuthorPR               int                      `json:",omitempty"`
+	native                 *reviewEnrollment
+	ReviewSessions         map[int]ReviewSession `json:",omitempty"`
+	SessionRequests        map[string]string     `json:",omitempty"`
+	session                *SessionGrant
+	authorGrant            *implementationGrant
+	Implementations        map[int]*Job `json:",omitempty"`
+	routes                 map[string]Policy
+	Repositories           map[string]*RepositoryReviews `json:",omitempty"`
+	Providers              retryBook                     `json:",omitempty"`
+	feed                   *subscription                 // daemon only, never persisted
+	InboxRevision          string
+	Mentions               map[string]*Mention
+	MentionBacklog         SlackBacklog
+	MentionScanScope       string `json:",omitempty"`
+	ReplyCursors           map[string]ReplyCursor
+	Listener               bool
+	Plans                  map[string]*PlanReview
+	Backlog                SlackBacklog
+	Issues                 map[int]*Delivery
+	History                []RunRecord
+	Version                int
+	Policy                 Policy
+	Receipts               map[string]Receipt
+	Jobs                   map[int]*Job
+	Writes                 map[string]string
+	Runs                   int
+	LastScan, NextScan     time.Time
+	Problem                string
 }
 
 // Read-only compatibility with version 1 journals created before reply finalization.
@@ -265,14 +265,8 @@ var shortReview = regexp.MustCompile(`(?i)^(?:please +)?review +(?:pr +)?#([1-9]
 var slackRecipient = regexp.MustCompile(`^<@[UW][A-Z0-9]+>,?$`)
 
 func sharedReview(text, bot string) (string, bool) {
-	fields := strings.Fields(text)
-	found := false
-	for len(fields) > 0 && slackRecipient.MatchString(fields[0]) {
-		found = found || strings.TrimSuffix(fields[0], ",") == "<@"+bot+">"
-		fields = fields[1:]
-	}
-	body := strings.Join(fields, " ")
-	if !found || strings.Contains(body, "<@") || !(strings.HasPrefix(strings.ToLower(body), "review ") || strings.HasPrefix(strings.ToLower(body), "please review ")) {
+	body, addressed := slackDirectedBody(text, bot)
+	if !addressed || !slackReviewAsk.MatchString(body) {
 		return "", false
 	}
 	return "<@" + bot + "> " + body, true
@@ -280,7 +274,7 @@ func sharedReview(text, bot string) (string, bool) {
 
 // Normalize only the request parser's input. Evidence uses the full message.
 func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt, bool) {
-	if actor != p.Sender || !stamp.MatchString(ts) || !stamp.MatchString(thread) {
+	if actor != p.Sender || slackTime(ts).IsZero() || slackTime(thread).IsZero() {
 		return Receipt{}, false
 	}
 	shared := !p.Lifecycle.Enabled && strings.Count(text, "<@") > 1
@@ -292,6 +286,12 @@ func (p Policy) request(actor, ts, thread, text string, now time.Time) (Receipt,
 	}
 	fields := strings.Fields(text)
 	r := Receipt{ID: p.Workspace + "/" + p.Channel + "/" + ts, Actor: actor, Thread: thread, Seen: now.UTC()}
+	if body, addressed := slackDirectedBody(text, p.Bot); !p.Lifecycle.Enabled && addressed {
+		if n, head, ok := p.naturalReview(body); ok {
+			r.PR, r.Head = n, head
+			return r, true
+		}
+	}
 	if p.secondary {
 		// Secondary repositories always require a canonical, explicitly addressed PR.
 		if len(fields) < 3 || strings.TrimSuffix(fields[0], ",") != "<@"+p.Bot+">" {

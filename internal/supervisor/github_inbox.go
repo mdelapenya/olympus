@@ -21,6 +21,8 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/privatejson"
 	"github.com/mdelapenya/olympus/internal/slackwire"
+	"github.com/mdelapenya/olympus/internal/supervisor/assignment"
+	"github.com/mdelapenya/olympus/internal/supervisor/reconstore"
 	"github.com/mdelapenya/olympus/internal/wake"
 )
 
@@ -62,14 +64,15 @@ type githubState struct {
 // Only the daemon holding the root lock opens this file. The mutex also
 // serializes member completions and quota reservations with relay commits.
 type githubInbox struct {
-	mu      sync.Mutex
-	config  githubConfig
-	path    string
-	client  *http.Client
-	members map[string]*subscription
-	limits  map[int64]int
-	state   githubState
-	stopped bool
+	reconciliation *reconciliationOwner
+	mu             sync.Mutex
+	config         githubConfig
+	path           string
+	client         *http.Client
+	members        map[string]*subscription
+	limits         map[int64]int
+	state          githubState
+	stopped        bool
 }
 
 var epochPattern = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -77,6 +80,37 @@ var observerPattern = regexp.MustCompile("^[a-z0-9_-]{1,48}$")
 var inboxUnavailable = errors.New("GitHub wake unavailable, check private configuration, relay and inbox")
 
 func openGithubInbox(root string, groups map[string]*channelGroup) (*githubInbox, error) {
+	h, err := loadGithubInbox(root, groups)
+	if err != nil || h == nil {
+		return h, err
+	}
+	// Rebuild the legacy fan-out for newly enrolled members while an
+	// object still has pending subscribers.
+	for _, w := range h.state.Pending {
+		if r, ok := h.route(w.Item.Key); ok && r.Repository == w.Repository {
+			for _, m := range r.Members {
+				next := key(m, w.Item.Key)
+				if _, present := h.state.Pending[next]; !present && h.state.High[next] == 0 {
+					copy := w
+					copy.Member, copy.Scheduled = m, false
+					h.state.Pending[next] = copy
+					if w.Epoch == h.state.Epoch {
+						h.state.High[next] = w.Item.Generation
+					}
+				}
+			}
+		}
+	}
+	if h.state.Epoch != "" && h.save() != nil {
+		return nil, inboxUnavailable
+	}
+	h.attach()
+	return h, nil
+}
+
+// Load and validate the checkpoint without rewriting it or attaching a
+// consumer. Selected recovery keeps the exact historical recipients.
+func loadGithubInbox(root string, groups map[string]*channelGroup) (*githubInbox, error) {
 	var c githubConfig
 	err := readPrivate(filepath.Join(root, "github-wake.json"), &c)
 	if os.IsNotExist(err) || err == nil && !c.Enabled {
@@ -144,35 +178,20 @@ func openGithubInbox(root string, groups map[string]*channelGroup) (*githubInbox
 	} else if err != nil || h.state.Version != 1 || h.state.Pending == nil || h.state.High == nil || h.state.Usage == nil || !epochPattern.MatchString(h.state.Epoch) {
 		return nil, inboxUnavailable
 	}
-	// Preserve removed routes in quarantine. Rebuild fan-out for newly enrolled
-	// members while an object still has pending subscribers.
 	for id, w := range h.state.Pending {
 		if id != key(w.Member, w.Item.Key) || !validItem(w.Item) || w.Deferred.IsZero() || !epochPattern.MatchString(w.Epoch) || (w.Epoch == h.state.Epoch && h.state.High[id] != w.Item.Generation) {
 			return nil, inboxUnavailable
 		}
-		if r, ok := h.route(w.Item.Key); ok && r.Repository == w.Repository {
-			for _, m := range r.Members {
-				next := key(m, w.Item.Key)
-				if _, present := h.state.Pending[next]; !present && h.state.High[next] == 0 {
-					copy := w
-					copy.Member, copy.Scheduled = m, false
-					h.state.Pending[next] = copy
-					if w.Epoch == h.state.Epoch {
-						h.state.High[next] = w.Item.Generation
-					}
-				}
-			}
-		}
 	}
-	if h.state.Epoch != "" && h.save() != nil {
-		return nil, inboxUnavailable
-	}
+	return h, nil
+}
+
+func (h *githubInbox) attach() {
 	for _, f := range h.members {
 		f.github = h
 		f.githubWake = make(chan struct{}, 1)
 	}
 	h.signal()
-	return h, nil
 }
 func (f *subscription) repositoryPolicy(repo string) (Policy, error) {
 	var p Policy
@@ -220,6 +239,9 @@ func (h *githubInbox) signal() {
 	}
 }
 func (h *githubInbox) accept(b wake.Batch) error {
+	return h.acceptContext(context.Background(), b)
+}
+func (h *githubInbox) acceptContext(ctx context.Context, b wake.Batch) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopped || b.Version != wake.Version || !epochPattern.MatchString(b.Epoch) || len(b.Items) > wake.PageSize || b.Items == nil {
@@ -228,6 +250,14 @@ func (h *githubInbox) accept(b wake.Batch) error {
 	for _, i := range b.Items {
 		if _, ok := h.route(i.Key); !ok || !validItem(i) {
 			return inboxUnavailable
+		}
+	}
+	var addressed map[wake.Item][]string
+	if h.reconciliation != nil {
+		var err error
+		addressed, err = h.reconciliation.relayFanout(ctx, b, h.route)
+		if err != nil {
+			return err
 		}
 	}
 	reset := h.state.Epoch != b.Epoch
@@ -240,7 +270,11 @@ func (h *githubInbox) accept(b wake.Batch) error {
 	}
 	for _, i := range b.Items {
 		r, _ := h.route(i.Key)
-		for _, m := range r.Members {
+		members := r.Members
+		if addressed != nil {
+			members = addressed[i]
+		}
+		for _, m := range members {
 			id := key(m, i.Key)
 			if h.state.High[id] >= i.Generation {
 				continue
@@ -284,7 +318,7 @@ func (h *githubInbox) poll(ctx context.Context, after string) (string, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if resp.StatusCode != http.StatusOK || dec.Decode(&b) != nil || dec.Decode(new(any)) != io.EOF || h.accept(b) != nil {
+	if resp.StatusCode != http.StatusOK || dec.Decode(&b) != nil || dec.Decode(new(any)) != io.EOF || h.acceptContext(ctx, b) != nil {
 		return "", inboxUnavailable
 	}
 	if len(b.Items) == 0 {
@@ -354,4 +388,76 @@ func (h *githubInbox) run(ctx context.Context, report func(error)) {
 func (h *githubInbox) authorized(w githubWork) bool {
 	r, ok := h.route(w.Item.Key)
 	return ok && r.Repository == w.Repository && slices.Contains(r.Members, w.Member)
+}
+
+// A scheduled selected pass can finish a wake even when its optional
+// targeted budget is exhausted. Prune only the compatibility entry whose
+// exact typed recipient reached a terminal disposition.
+func (h *githubInbox) completeSelected(ctx context.Context, member, repo string) error {
+	if h.reconciliation == nil {
+		return invalid
+	}
+	h.mu.Lock()
+	pending := map[string]githubWork{}
+	for id, work := range h.state.Pending {
+		if work.Member == member && work.Repository == repo && h.authorized(work) {
+			pending[id] = work
+		}
+	}
+	h.mu.Unlock()
+	if len(pending) == 0 {
+		return nil
+	}
+	owner := h.reconciliation
+	state, _, err := owner.writer.Snapshot(ctx, reconstore.Scope{Members: []assignment.MemberKey{owner.member(member)}})
+	if err != nil {
+		return err
+	}
+	complete := make([]string, 0, len(pending))
+	for id, work := range pending {
+		recipient := owner.relayRecipient(work)
+		if row, ok := state.Records[recipient.Key()].Value.(reconstore.Recipient); ok && terminalRelayRecipient(row) {
+			complete = append(complete, id)
+		}
+	}
+	if len(complete) == 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped {
+		return inboxUnavailable
+	}
+	changed := false
+	for _, id := range complete {
+		if h.state.Pending[id] == pending[id] {
+			delete(h.state.Pending, id)
+			changed = true
+		}
+	}
+	if changed {
+		return h.save()
+	}
+	return nil
+}
+
+func terminalRelayRecipient(row reconstore.Recipient) bool {
+	return row.State == assignment.EventDelivered || row.State == assignment.EventRejected
+}
+
+func (h *githubInbox) checkpointSelected(id string, work githubWork, row reconstore.Recipient) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopped || h.state.Pending[id] != work {
+		return nil
+	}
+	if terminalRelayRecipient(row) {
+		delete(h.state.Pending, id)
+	} else {
+		// The typed recipient remains pending. Scheduled reconciliation owns
+		// subsequent reads even if the relay does not send another hint.
+		work.Scheduled = true
+		h.state.Pending[id] = work
+	}
+	return h.save()
 }

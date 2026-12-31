@@ -7,37 +7,27 @@ roster and policy outside the factory repository.
 
 ## Components and trust boundaries
 
-With direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It revisits older roots, follows reply pagination and saves each thread’s progress with its receipts. Socket events and replay share one message key. A short review request or an explicit revision goes to the assignment verifier. An explicitly enrolled assignment can instead transfer ownership to a native [engineer session](SUPERVISION.md#native-engineer-sessions). A question or other handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Publication requires a separate authorized review or author workflow or a team-scoped session.
+On the legacy path with direct mentions enabled, Slack is an independent entry point. The host checks the guest inbox and recent channel history before GitHub discovery. It revisits older roots, follows reply pagination and saves each thread’s progress with its receipts. Socket events and replay share one message key. A short review request or an explicit revision goes to the assignment verifier. An explicitly enrolled assignment can instead transfer ownership to a native [engineer session](SUPERVISION.md#native-engineer-sessions). A question or other handoff starts a bounded conversation in the recipient’s sandbox, even during a GitHub outage. The chat worker can propose one reply. Publication requires a separate authorized review or author workflow or a team-scoped session.
 
 ```mermaid
 flowchart LR
-  H -->|Verified assignment and durable ticket| D[Detached host runner]
-  D -->|sbx run| N[Native agent in isolated checkout]
-  N -->|Session ID and turn status| D
-  S[Slack] -->|Socket Mode| R[Single guest receiver]
-  R --> I[Private inbox and cursor]
-  G[GitHub] -->|PR discovery| W[Team watcher]
-  W --> I
-  I -->|Addressed Slack references| H
-  S -->|Paginated history| Q[Channel scanner]
-  Q -->|Durable references by recipient| H[Per-engineer loop in host daemon]
-  H -->|Verify selected thread| S
-  G -->|Issue, PR and evidence| H
-  T[Reviewed roster and operator grant] --> H
-  H <--> J[Private journal]
-  H <--> D[Beads and Dolt server]
-  H -->|Pinned bridge| B[Guest broker]
-  B -->|Bounded input| M[Headless model]
-  M -->|Proposed result| B
-  B --> C[Isolated checker]
-  H -->|Sanitized report| O[Observatory]
-  H -->|Verified effects| G
-  H -->|Status| S
-  B -->|Directed author mode only| G
-  B -->|Directed author mode only| S
+  S[Slack] -->|Addressed messages and history| H[Host supervisor]
+  G[GitHub] -->|Object observations| H
+  G -->|Webhooks| L[Relay and separate relay store]
+  L -->|Hints| H
+  H -->|ACK after durable fan-out| L
+  P[Private enrollment and grants] --> H
+  H <--> J[Legacy JSON state]
+  H <--> K[Selected supervisor Dolt state]
+  H <--> B[Separate Beads task graph]
+  H -->|Verified scoped release| R[Sandbox runtime]
+  R -->|Attempt and outcome evidence| H
+  H -->|Authorized effects| G
+  H -->|Authorized status| S
+  H -->|Sanitized summary| O[Observatory]
 ```
 
-The host daemon groups explicitly enrolled recipients by workspace and
+On the legacy path, the host daemon groups explicitly enrolled recipients by workspace and
 channel. Each group persists its channel cursor, independent reply cursors
 and recipient references in one atomic checkpoint. A buffered wake signal
 is only a hint. Each worker reads its own references on startup and on its
@@ -46,7 +36,7 @@ the scanner prunes delivery records. A slow model never holds the scanner
 or another member's execution lock. Only the addressed member can authorize
 a review. Each sandbox keeps its own provider credentials and socket.
 
-The graph shows logical data flow. In directed mode the guest broker makes
+The graph shows logical data flow. The selected and legacy stores are alternative authority paths. In directed mode the guest broker makes
 the authenticated provider calls on behalf of the host. A managed SSH
 connection can use the existing sandbox bindings without exporting a token.
 The host owns the grant, lease and transition decisions. The broker owns
@@ -58,13 +48,105 @@ runtime home, tools, network and credentials from untrusted content.
 | --- | --- | --- |
 | Enrollment and CLI | `cmd/olympus`, `cmd/olympus-agent`, `internal/factory` | Team registry and pinned sandbox identity |
 | Delivery | `internal/automation`, `internal/slacklisten`, `internal/teamwatch` | Message references, cursors and replaceable GitHub snapshot |
-| Reconciliation | `internal/supervisor/engine.go`, `routing.go`, `provider.go` | Receipts, thread references, jobs, deadlines and write intents |
+| Reconciliation | `internal/supervisor/reconciliation_provider.go`, `runtime_reconcile*.go` | Typed assignments, recipient dispositions, observations and effects in the selected store |
 | Issue processing | `lifecycle.go`, `forge.go`, `change.go`, `worker.go` | Issue and round IDs, checked trees, review and merge evidence |
 | Directed author | `dispatch.go`, `assignment_guest.go` | One approved assignment, host progress and guest checkpoints |
 | Ownership | `store.go`, `internal/privatejson` | Beads graph, lease, revision and atomic JSON checkpoints |
 | Monitoring | `report.go`, `observatory` | Allowlisted summary only, never raw model output |
 
-## When a listener is absent
+## Reconciliation modes
+
+The default retains the existing JSON journals and execution paths. An operator
+can select the Dolt-backed reconciliation store after offline staging. It is
+separate from the relay database and Beads. Polling, targeted wakes and startup
+reconcile typed observations and durable recipient dispositions. A complete
+object read can establish a change. A partial or failed read cannot establish
+closure. Relay hints carry no authority. The selected owner commits recipient
+fan-out before acknowledging a relay generation.
+For native thread wakes, a complete provider read binds each captured relay
+recipient and generation to its exact set of wake effects, in the same
+version-checked commit as newly observed effects. Several captured hints may
+share an effect when that read covers them. Settlement uses each binding's
+obligations: an unresolved effect holds the recipient, a proven cancellation
+rejects it, and confirmed effects deliver it. An identical later discussion
+does not inherit an earlier generation's outcome. Legacy unassociated wake
+receipts stay pending until independent evidence can settle them.
+During migration, activation verifies frozen pending relay entries against their
+routes, recorded members and selected repository and reader pins before marking
+the selector dirty. Startup restores those recorded recipients durably before
+selected loops and relay ACKs. Unverified carryover blocks activation; repeated
+delivery converges on the same dispositions without adding historical recipients.
+
+Selected routing holds an addressed reply while an earlier candidate in the same
+member and thread may establish an assignment. A verified binding routes the
+reply to that assignment; unrelated threads can still progress. For review
+launches, a complete discussion baseline is required before reservation; a
+known empty baseline is distinct from an unavailable read.
+
+A verified review assignment retains its member, repository, PR, role, source
+and grant after a worker turn ends. A new eligible head can queue one review
+without another Slack message, even when hints repeat. Retirement fences old
+work. Ordinary Slack conversations do not create review bindings. Sessions and
+receipts alone do not confer authority. Selected native team implementation
+review uses the enrolled guest envelope after verifying the source, assignment,
+repository, checkout and current head. It does not attest an effective capability
+mask. Restricted profiles retain their separate proof requirements. An uncertain
+start without a trusted guest receipt remains held. See
+[selection and recovery](SUPERVISION.md#selected-reconciliation-store).
+
+Cancellation or a new revision fences future progress, while positive evidence
+can still settle the exact event of an already authorized attempt. An ambiguous
+start stays held rather than being replayed. A linked implementation keeps the
+plan decision, original implementer grant and later trigger as separate evidence.
+Within a member's execution pass, a durably settled no-start can leave its
+event retryable while independent eligible work proceeds. An unresolved write,
+possibly started process or other uncertain launch holds the member for
+recovery; transport acknowledgment does not prove execution.
+
+### Review subscription across turns
+
+```mermaid
+sequenceDiagram
+  participant S as Slack
+  participant R as Reconciler
+  participant D as Selected store
+  participant G as GitHub
+  participant W as Worker
+  S->>R: Addressed review request
+  R->>G: Verify PR and reviewer
+  R->>D: Persist verified assignment and subscription
+  R->>W: Release eligible first review
+  W-->>R: Completed turn and provider evidence
+  R->>D: Record completion; retain assignment
+  Note over R,D: Restart restores the retained subscription
+  G-->>R: New head observation or hint
+  R->>G: Verify current PR and reviewer
+  alt Active assignment and eligible new head
+    R->>D: Queue one re-review for the head
+    Note over R,D: Duplicate observations and hints do not queue another
+  else Retired assignment or insufficient evidence
+    R->>D: Fence or hold work
+  end
+```
+
+This subscription is tied to the verified member, repository, PR, role,
+source and grant, not merely to a completed session or receipt. A confirmed
+retirement fences the old assignment; restoring reviewer membership alone
+does not revive it. Partial or failed reads cannot establish retirement. A
+fresh authorized request must establish new work after retirement. The
+new-head transition durably queues a re-review; a launch still requires
+current execution authorization. Queueing alone does not establish a launch. A migrated completed review is not
+repeated on the same recorded head when its base is first learned. Addressed
+thread replies and eligible same-head author discussion can instead create
+distinct follow-up events, subject to current authority. A verified retirement
+cutoff and a fresh post-cutoff request are required for a new generation.
+A native team reviewer may make a focused contribution if independently
+authorized by the operator and team. A changed head queues one eligible
+re-review. The contribution needs independent review and does not imply
+approval or attribution to the worker. These flows are illustrated by
+synthetic fixtures and are not a claim of live verification.
+
+## Legacy directed handoff when a listener is absent
 
 A delivery cursor cannot wake a model. A host operator or service manager
 can dispatch a specific pending author request by its channel and timestamp.
@@ -100,6 +182,7 @@ sequenceDiagram
   B->>S: Mention the peer once with the comment link
   B-->>H: Evidence references
   H->>D: Close author handoff task
+  Note over H,G: Plan approval is evidence, not implementation authority
 ```
 
 The selected reviewer must be in the operator-approved roster and distinct
@@ -146,7 +229,7 @@ status. No follow-up ping is needed.
 
 ## Failure model
 
-The host journal and Beads serve different purposes. A receipt says what
+Legacy journals, selected supervisor state and Beads serve different purposes. A receipt says what
 arrived. A claim says who owns the task. An acceptance says which process
 started. A verified remote marker says which effect took place. There is
 no distributed transaction across them. Kernel locks exclude local writers,

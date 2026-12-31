@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,11 +65,18 @@ func TestMentionRoutesWithoutGitHub(t *testing.T) {
 				if err := e.receive(t.Context(), svc, mentionConfig{Since: "100.0"}, box); err != nil {
 					t.Fatal(err)
 				}
-				want := "complete"
-				if (e.Mentions[ping.Ts].Routing != "") != (verdict != "ANSWER") {
-					t.Fatal(e.Mentions[ping.Ts])
+				routed := e.Mentions[ping.Ts]
+				if routed == nil || routed.Phase != "complete" || (routed.Routing != "") != (verdict != "ANSWER") {
+					t.Fatal(routed)
 				}
-				if len(e.Mentions) != 1 || e.Mentions[ping.Ts].Phase != want || len(e.Jobs) != 0 || len(f.Posts) != 1 || worker.calls != 1 || strings.Contains(string(f.disk), "please take over") {
+				for _, ts := range []string{"107.1", "108.1"} {
+					denied := e.Mentions[ts]
+					if denied == nil || denied.Phase != "retired" || denied.Routing != "sender-ineligible" {
+						t.Fatalf("missing terminal disposition for %s: %+v", ts, denied)
+					}
+				}
+				if len(e.Mentions) != 3 || e.Mentions["109.1"] != nil || len(e.Jobs) != 0 || len(f.Posts) != 1 || worker.calls != 1 ||
+					!slices.Equal(f.events, []string{"claim", "post:" + root.Ts, "close"}) || strings.Contains(string(f.disk), "please take over") {
 					t.Fatal(e.Mentions, f.events)
 				}
 			}

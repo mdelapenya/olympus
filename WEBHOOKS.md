@@ -29,7 +29,26 @@ Configure a dedicated observer App per trust domain with read access to metadata
 - The private listener requires a verified client certificate and an enrolled fingerprint. GET `/v1/dirty` returns JSON with `version` 1, `epoch`, `items` and `next`. Each item carries `observer`, `installation_id`, `repository_id`, `kind` (issue or pr), `number`, `generation` and UTC `first_pending`. Persist all items durably before acknowledging. URL-escape the opaque nonempty continuation as `?after=...`. Start from the beginning on reconnect or empty continuation. An empty tail wraps immediately. An empty initial page waits up to five seconds.
 - POST the entire received batch of at most 100 items to `/v1/ack`. The relay checks the current binding and every route before deleting by host, object key and exact generation. A stale generation or duplicate ACK is harmless and returns 204. Retry after uncertain commits. Stop and investigate 403 for denied credentials, epoch or route. Check the batch on 400 and retry storage failures on 503. There is no host selector.
 
+In selected reconciliation mode the supervisor store is separate from this
+relay database and from Beads. The host commits recipient fan-out before ACK.
+At activation, pending legacy entries must match the frozen count, routes and
+recorded members, and repository and reader pins must match selected enrollment.
+An unresolved mismatch blocks activation. Startup restores the recorded
+recipients durably before selected loops or relay ACK; it does not add current
+route members to an old event. A failed restore is retried.
+A crash before ACK can redeliver the generation and must converge on the same
+dispositions. A hint triggers a fresh authorized object read. Partial or failed
+reads do not prove closure. Duplicate hints do not authorize a second review
+of the same eligible head. First learning the base of a migrated completed
+review does not replay its recorded head; eligible same-head discussion
+follow-up is a separate event. A verified new head can queue one re-review, including
+after a reviewer contribution. A hint or head change proves neither push
+attribution nor approval. The isolated reconciliation shadow issues no relay
+ACK or other outbound effect. Relay restore and credential fencing below still
+apply independently.
+
 ## Rotation, restore and removal
+
 
 1. Generate client keys on each host outside guest mounts. Verify enrollment through an authenticated operator channel. Issue 30-day certificates and renew on day 20. Maintain an independent enrollment register to detect reuse.
 2. Before changing configuration, stop ingress, send SIGTERM and wait for complete process exit. Never overlap relay processes. Shutdown fences waiting polls and further ACKs. Replace configuration atomically. Issue a new certificate, fingerprint and epoch on re-enrollment, ACL changes or certificate rotation. Preserve host names and unchanged routes so pending work carries forward.

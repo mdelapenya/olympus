@@ -24,6 +24,7 @@ type providerRequest struct {
 type providerResponse struct {
 	Remaining, Reset string
 	RetryAfter       string
+	SlackDate        string
 	Status           int
 	Body             json.RawMessage
 }
@@ -65,6 +66,9 @@ func (b providerBridge) RoundTrip(req *http.Request) (*http.Response, error) {
 	if at := retryAfter(reply.RetryAfter, time.Now()); !at.IsZero() {
 		header.Set("Retry-After", at.UTC().Format(http.TimeFormat))
 	}
+	if req.URL.String() == slack+"auth.test" && reply.SlackDate != "" {
+		header.Set("Date", reply.SlackDate)
+	}
 	return &http.Response{StatusCode: reply.Status, Body: io.NopCloser(bytes.NewReader(reply.Body)), Header: header, Request: req}, nil
 }
 
@@ -82,6 +86,8 @@ func (r providerRequest) allowed(u *url.URL, repo, channel string) bool {
 		switch u.Path {
 		case "/api/auth.test":
 			return r.Method == "GET" && u.RawQuery == ""
+		case "/api/conversations.info":
+			return r.Method == "GET" && u.RawQuery == url.Values{"channel": {channel}}.Encode()
 		case "/api/conversations.history", "/api/conversations.replies":
 			return r.Method == "GET" && len(u.Query()["channel"]) == 1 && u.Query().Get("channel") == channel
 		case "/api/chat.postMessage":
@@ -124,7 +130,11 @@ func ReviewAPI(ctx context.Context, repo, channel, githubToken, bot string, in i
 	} else if err != nil || !json.Valid(data) {
 		return unavailable
 	}
-	return json.NewEncoder(out).Encode(providerResponse{Remaining: resp.Header.Get("X-RateLimit-Remaining"), Reset: resp.Header.Get("X-RateLimit-Reset"), RetryAfter: resp.Header.Get("Retry-After"), Status: resp.StatusCode, Body: data})
+	date := ""
+	if r.URL == slack+"auth.test" && resp.StatusCode == http.StatusOK {
+		date = slackOriginDate(resp.Header)
+	}
+	return json.NewEncoder(out).Encode(providerResponse{SlackDate: date, Remaining: resp.Header.Get("X-RateLimit-Remaining"), Reset: resp.Header.Get("X-RateLimit-Reset"), RetryAfter: resp.Header.Get("Retry-After"), Status: resp.StatusCode, Body: data})
 }
 
 // Validate and authenticate the exact request that will be sent.
@@ -148,4 +158,18 @@ func (r providerRequest) authorizedRequest(ctx context.Context, repo, channel, g
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	return req, nil
+}
+
+// The bridge forwards one bounded auth.test origin Date and no cache headers.
+func slackOriginDate(header http.Header) string {
+	dates := header.Values("Date")
+	if len(dates) != 1 || len(dates[0]) != len("Mon, 02 Jan 2006 15:04:05 GMT") || len(header.Values("Age")) != 0 || len(header.Values("Warning")) != 0 ||
+		strings.Contains(strings.ToLower(header.Get("X-Cache")), "hit") {
+		return ""
+	}
+	at, err := http.ParseTime(dates[0])
+	if err != nil || at.UTC().Format(http.TimeFormat) != dates[0] {
+		return ""
+	}
+	return dates[0]
 }

@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"context"
-	"path/filepath"
 	"regexp"
 	"strconv"
 )
@@ -150,8 +149,11 @@ func (e *engine) alert(ctx context.Context, s service, owner string, st SessionS
 	if next == nil {
 		return nil
 	}
-	var cfg mentionConfig
-	if readPrivate(filepath.Join(e.native.dir, "mentions.json"), &cfg) != nil || !cfg.allowed(s.Policy, next.Actor) || !e.native.accepts(s.Policy, next.Actor, next.Request) || !slackTime(next.Request).After(slackTime(cfg.Since)) {
+	cfg, err := readMentionConfig(e.native.dir, s.Policy)
+	if err != nil {
+		return err
+	}
+	if !cfg.allowed(s.Policy, next.Actor) || !e.native.accepts(s.Policy, next.Actor, next.Request) || !slackTime(next.Request).After(slackTime(cfg.Since)) {
 		return badHandoff
 	}
 	ok, err := s.eventPresent(ctx, next)

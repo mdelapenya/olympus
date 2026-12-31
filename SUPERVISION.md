@@ -2,13 +2,13 @@
 
 ## Ownership and failure model
 
-Delivery-only enrollment stays unchanged. The sandbox automation process owns
+On the legacy path, delivery-only enrollment stays unchanged. The sandbox automation process owns
 the Socket Mode connection and writes mention references before advancing its
 cursor. The GitHub scan replaces a snapshot. Neither proves acceptance.
 A host supervisor independently reconciles authoritative observations, including
 thread replies. It never uses the transport cursor as a task checkpoint.
 
-Use one private operator directory per repository and agent pair on one host. A kernel lock excludes
+On the legacy path, use one private operator directory per repository and agent pair on one host. A kernel lock excludes
 a competing publisher. Keep normalized receipts and external write intents in
 private atomically replaced JSON, separate from the Beads graph. Write the
 receipt before creating a deterministic bead. A retry can recover a bead created
@@ -17,6 +17,159 @@ before progress. Never replay a possibly successful write just because a read
 came back empty. In review and lifecycle mode the host publishes. In directed mode the
 trusted guest broker publishes. Keep publication credentials out of model input.
 An interrupted worker cannot be replaced on heartbeat expiry alone.
+
+## Selected reconciliation store
+
+The legacy JSON path remains the default. Selection uses a separate supervisor
+Dolt store, distinct from Beads and the webhook relay. Keep its configuration,
+snapshots and exports private. `reconciliation-migration.json` supplies the
+installation, epoch and independently verified inventory, including any exact
+legacy review proofs. `reconciliation-config.json` pins members, repositories
+and readers. It contains `Shadow`, `Repositories`, `ClockProfiles` and
+`Members`. Member pins include enrollment epoch, Slack and sandbox identities,
+primary repository and reader App and installation identifiers. The bridge
+verifies the viewer and repository identity. Its live credential installation
+number is an operator pin, not a bridge attestation.
+`reconciliation-sql.json` contains the private store connection.
+Status and export use `reconciliation-inspect-sql.json` with a read-only
+account. A repository grant does not replace the primary Slack roster.
+
+With the daemon drained, use `olympus team supervise reconcile-stage ROOT` to
+capture and stage the frozen sources. Repeat staging on synthetic data and
+compare the report. `reconcile-select ROOT` verifies the frozen sources and
+store and selects delivery-only mode. `reconcile-activate ROOT` requires clean
+staging without quarantines or uncertain writes. Pending legacy relay work can
+carry over only when its frozen count, routes and recorded members match and
+the configured repository and reader pins agree with selected enrollment.
+Unverified carryover blocks activation; reconcile it before retrying. Activation
+marks authority dirty before selected writes. On startup the supervisor restores
+the recorded recipients durably before starting selected loops or acknowledging
+relay work; a failed restore is retried. It does not add members from a current
+route to a historical event. Duplicate delivery converges on the same recipient
+dispositions. Validate the runtime's execution
+proofs separately before any activation. For isolated shadow comparison use
+`reconcile-stage-shadow ROOT` and `reconcile-select-shadow ROOT` on an
+independent cloned private root, a distinct installation and isolated `reconciliation-shadow-sql.json` store with `Shadow` enabled. Shadow has no
+live socket, relay ACK, model launch, claim or publication authority.
+
+Each native wake recipient is settled against the exact generation and effects
+bound by its complete provider read. Pending or uncertain obligations hold that
+recipient even if a sibling effect succeeded. A later hint with the same
+discussion does not inherit an old refusal or success. Older unassociated wake
+receipts remain pending while the object is open; independent terminal evidence
+can settle them. Inspect the affected recipient and provider evidence rather
+than assuming a repeated snapshot proves its outcome.
+
+A durable, proven no-start permits other eligible work for the same member to
+proceed; the original event may remain queued for retry. An unknown settlement,
+unresolved reservation or possibly started process holds the member. Preserve
+the evidence and use the exact launch recovery procedure below before releasing
+that capacity. Other members and independent provider retry scopes continue.
+
+`reconcile-status ROOT` reports mode, epoch, availability, dirty state,
+observed, pending, queued, delivered, rejected, completed, retired and work
+acknowledgment counts, plus hashed association scopes, states and reasons.
+A store outage can leave only mode, epoch and unavailable status visible.
+The selected store remains authoritative when unavailable. Resolve the outage
+before resuming work rather than switching back to stale journals.
+`reconcile-export ROOT` writes a private store archive. Check permissions before preserving it.
+`reconcile-delivery-only ROOT` disables selected effects while retaining the
+selected authority. `reconcile-rollback-check ROOT` permits legacy restore
+only with unchanged sources and matching clean staging. After selected writes,
+preserve and export the selected store. A writable legacy conversion is not
+supported. Keep delivery-only and repair forward unless an independently
+validated compatible recovery is available. `reconcile-restore-legacy ROOT`
+removes only a verified clean selector.
+
+To reactivate a dirty selected store after an authorized repair, stop the
+delivery-only daemon and finish the repair first. Export the selected store,
+then invoke `reconcile-activate ROOT` with the unchanged protected
+`reconciliation-export.json` in place. Activation drains members and
+structurally validates a fresh archive against that exact export. A missing,
+stale or mismatched export blocks activation. The selector remains dirty and
+the same store retains queued, terminal, inhibited and uncertain work; do not
+clear the dirty marker or fall back to legacy journals.
+
+### Diagnosing a review with zero attempts
+
+Inspect selected status and association reasons first. Check that the exact
+addressed source, sender, primary roster, repository grant, reviewer assignment,
+open PR and current head are independently verified. Missing or ambiguous
+references remain held. Check retired and rejected counts, provider read errors,
+queued work and the member's pause or drain controls. A completed worker turn
+is distinct from a retained assignment. A new head invalidates queued work
+for the old revision while the authorized assignment remains active. A verified binding follows a new head
+without another ping and duplicate wakes converge. A session alone cannot
+restore authority. Legacy adoption requires the exact independent review proof
+and an unambiguous source. The migration report records missing or ambiguous
+legacy associations. Never revive retired work from session history.
+The selected runtime retries Slack, GitHub repository and execution scopes
+independently. Correct the affected evidence and inspect the next status. Do not start a second worker or infer a launch from a missing attempt.
+
+If Slack was handled but a GitHub-only review update does not wake the
+reviewer, check the review association as well as enrollment. Enrollment and
+the primary mention roster establish the member and eligible senders; they do
+not by themselves pair a GitHub author with a Slack sender. The primary
+`policy.json` uses `Author` and `Sender`, with further pairs in
+`AdditionalAuthors`. An additional repository instead needs its explicit
+author pairs in `review-repositories.json` and the same primary roster
+eligibility. A native review receipt must associate the exact addressed Slack
+request with that repository and PR; GitHub assignment alone does not create
+that association. `missing-review-association` means the wake remains pending
+without the required active association; `review-membership-ended` records a
+verified ended review membership and rejects that wake. Inspect the specific
+reason and provider evidence before correcting a grant or requesting fresh
+authorized work. Preserve the existing journal and its receipts and retirement
+evidence; do not reset it to force a wake.
+
+Selected native team implementation review can release using its verified
+enrolled guest envelope. The stock transport does not attest effective capability
+isolation. Native team issue authors and team plan authors and reviewers can
+also use their verified enrolled guest envelope. Restricted profiles require
+their own enforced proofs and unsupported releases hold safely. After an ambiguous start, the current guest receipt lookup
+returns `native-receipt-lookup-unsupported` and retains capacity. A timeout,
+missing process or reboot does not prove that the guest did not start. Preserve
+the attempt and seek trusted receipt evidence before recovery. Provider calls
+remain bounded. The native model path has no arbitrary inference deadline.
+
+For an audited resolution, drain the selected member and stop the daemon.
+`reconcile-resolve-launch ROOT` reads the owner-only
+`reconciliation-resolve-launch.json` from the absolute selected root. It
+requires a dirty active or delivery-only selector, private ownership and the
+member drain and exclusive locks. Supply the exact selected launch identity,
+version, binding and verified evidence; an identical request is idempotent.
+Supported actions record a verified start or finish, confirm a proven no-start,
+or retire an uncertain launch. No-start rejects the original work rather than
+replaying it. Retiring uncertainty preserves the fence and holds capacity; it
+does not prove exit or publication. The stock guest lookup remains unsupported.
+A PID, reboot, elapsed time or operator assertion is not a receipt.
+
+Before any live rollout, compare shadow and existing decisions on the same
+recorded observations. Investigate unexplained differences and rehearse both
+clean restore and dirty delivery-only recovery. A live canary requires its own
+authorization and verification of the applicable execution boundary.
+
+Native team plan review can use an exact issue-comment URL in the addressed
+request. A linked implementation requires the independent reviewer's exact
+plan decision, the implementer's own current grant and a separate exact Slack
+source. Approval alone grants no implementation authority. A team implementation
+grant can set the optional `PlanReviewer` field to the independent reviewer's
+member handle. When omitted, one reciprocal private plan-review grant for the
+same issue and base can identify the link; if none exists, the grant admits
+direct implementation. Ambiguous or unreadable matching evidence holds the
+request. Existing grants may omit the field; set it explicitly when migrating a
+linked workflow to pin the intended reviewer. `PlanReviewer` is valid only for
+a team implementation author and must identify another member in the same
+repository. Native unbound Slack
+conversations require current primary mention and sender enrollment and exact
+Slack evidence; a resumed turn must match its recorded lineage and execution
+context. A native marker proves neither role completion nor publication.
+
+The owner serializes the final local authorization check and process start
+against accepted retirement and pause controls. Preparation and provider reads
+occur outside the short gate. A remote change after the final read remains an
+external race. A finished native marker alone does not establish a verified
+review or other role outcome.
 
 ## One daemon per host
 
@@ -177,12 +330,20 @@ If the request was edited or deleted, a fresh verified request can replace it.
 A provider failure leaves delivery pending. A confirmed removal revokes
 the old request even if the reviewer returns on the same head.
 
-For a reassigned review, the author sends a fresh request after retirement.
+On the legacy path, for a reassigned review, the author sends a fresh request after retirement.
 Olympus checks its Slack timestamp and the current GitHub assignment,
 then starts a new review without inheriting the old thread. If an older
 journal lacks a retirement time, wait for the first scan of the renewed
 assignment before sending the request. Managed lifecycle jobs retain their
 original retirement evidence for manual merge verification.
+
+In selected mode, a clean verified historical retirement is a scoped hold,
+not an installation-wide quarantine. A new generation requires a verified
+same-workspace cutoff, a fresh request strictly after that cutoff and current
+exact PR and review authority. Missing or incomparable clock evidence and
+provider failures hold the affected work. The retirement and cutoff remain
+durable; unrelated eligible assignments can progress. Uncertain historical
+writes or attempts still block clean activation.
 
 The host journals the request, claims its bead and starts the guest process.
 The guest fetches the exact objects and checks out the head in a temporary
@@ -872,6 +1033,11 @@ the two exact descriptions from older prompts, `OLYMPUS WAITING for another even
 and `OLYMPUS BLOCKED for a concrete blocker`.
 
 An agent can end with `OLYMPUS WAITING #42` for its own PR or `OLYMPUS WAITING issue #42` for an assigned issue in the primary repository. The supervisor checks ownership and compares complete paginated snapshots of peer comments, formal reviews and inline replies. An edit or removal changes the digest. Failed reads leave the previous baseline intact.
+In selected mode the target and complete discussion baseline persist across
+restart. If the initial read fails, a later complete read establishes a baseline
+without treating unknown-age discussion as a new event. For native reviews, an
+unavailable pre-start discussion baseline holds launch; a complete empty
+inventory is valid.
 The review wakes the agent without prescribing its response. A plain
 `OLYMPUS WAITING` subscribes to further addressed thread events. An
 unrecognized final line or failed process is never treated as success.
@@ -916,7 +1082,7 @@ the intended issue yourself before binding an existing message. Olympus checks
 the sender and message digest, open issue and exclusive owner label for authors,
 or reviewer assignment for reviews. The configured issue controls the target.
 
-The host hands off a durable ticket under a per-member lock and goes back to
+On the legacy path, the host hands off a durable ticket under a per-member lock and goes back to
 listening. A detached runner checks enrollment and checkout ancestry, then runs
 `sbx run` with native agent arguments after `--`. The sandbox supplies permission
 settings. There is no Olympus inference timeout or turn budget on this path.
@@ -925,7 +1091,7 @@ writes. This is a prompt restriction. Enforce hard boundaries through sandbox
 credentials and network policy. Team scope allows the enrolled agent to follow
 normal publication rules. The model owns phase progression and verification.
 
-Inspect Session in `olympus team supervise status DIR` and the private
+On the legacy path, inspect Session in `olympus team supervise status DIR` and the private
 `sessions/` records. A final marker reports complete, waiting or blocked.
 Completion is self-reported. Verify the evidence before accepting it. Waiting
 resumes the same native ID on new addressed sender replies, eligible issue
@@ -960,10 +1126,31 @@ NewPRsOnly still applies to discovery without a directed request. Olympus checks
 the original message digest, sender, live author, open PR, reviewer header and
 current head. A short request follows new revisions while the assignment
 remains active. An explicit SHA verifies the initial delivery. Once a native reviewer accepts that receipt, later pushes use the live head without another ping.
-The runner accepts requested drafts, checks out the exact PR head in a
-dedicated directory, and starts the reviewer through the native session path.
-The reviewer follows team instructions and publishes evidence using their own
-identity. A busy member finishes the active session before the next release.
+On the legacy path, the runner accepts requested drafts, checks out the exact
+PR head in a dedicated directory and starts the reviewer through the native
+session path. Selected mode verifies the source, enrollment, assignment,
+repository, exact checkout and head before release through the native team
+envelope described above. Secondary repositories require their own grant. The member's primary Slack roster remains
+required for every repository. A harmless unrelated roster addition does not
+invalidate an active review; current sender, role, author and repository grant
+checks still apply, and an opaque divergent legacy grant remains held. A
+fork or missing head ref leaves the review context unavailable. Shadow and
+delivery-only modes do not launch workers.
+
+The reviewer follows applicable team instructions and uses their own identity.
+When independently authorized, a reviewer may contribute a focused fix on
+the existing branch under the team's procedure. That contribution requires
+independent review. A new head queues one eligible re-review without another
+ping. A push does not itself establish approval, attribute the push to an
+attempt, or grant author or merge authority. The stock transport cannot
+attest effective capability isolation, attribute a push to an attempt, or
+resolve an ambiguous start with an exact guest receipt. A decisive review
+requires current grant and source validation and new exact-head provider
+evidence. Direct guest publication lies outside the supervisor's local fence. A busy member finishes the active session before the next release. Addressed replies in a retained current
+Slack thread and eligible same-head author discussion can trigger follow-up
+without duplicating the original head delivery. Relevant unavailable discussion
+remains pending. A native resume uses a verified waiting turn only when its
+generation, grant, source, revision and execution context still match.
 
 In the primary repository a reviewer can receive a message such as
 `@reader please review https://github.com/sample/service/pull/42 at <full-sha>. This implements issue #37.`
@@ -971,7 +1158,7 @@ Use the actual 40-character commit ID. Sentence punctuation does not become
 part of the SHA. The linked PR is the review target. A bare issue number in
 the explanation does not create another assignment.
 
-For an older ping dispatched as an ordinary thread, set `RecoverReview` in
+On the legacy path, for an older ping dispatched as an ordinary thread, set `RecoverReview` in
 the reviewer enrollment to the original Slack timestamp. Use this only
 after the first turn has finished and the PR has advanced. Olympus checks
 the original message and recorded session, verifies the reviewer submitted

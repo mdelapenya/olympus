@@ -56,31 +56,27 @@ func (e *engine) cycle(ctx context.Context) error {
 	if e.paused() {
 		return nil
 	}
-	s, err := e.source.scan(ctx, e.Journal)
-	if err != nil {
-		if saveErr := e.retireNative(s); saveErr != nil {
-			return errors.Join(err, saveErr)
+	if e.reconciliation != nil {
+		svc, ok := e.source.(service)
+		if !ok {
+			return invalid
 		}
+		return e.reconciliation.scanPulls(ctx, svc)
 	}
+	started := time.Now().UTC()
+	s, err := e.source.scan(ctx, e.Journal)
+	authorNumber := 0
 	if e.session != nil && e.session.PR > 0 {
+		if s.wakeReady[e.session.PR] {
+			authorNumber = e.session.PR
+			delete(s.wakeReady, authorNumber)
+		}
 		delete(s.Pulls, e.session.PR)
+		delete(s.excluded, e.session.PR)
 	}
 	now := e.now().UTC()
-	// Record GitHub evidence even if Slack fails or a different PR runs first.
-	revoked := false
-	for n, j := range e.Jobs {
-		p, observed := s.Pulls[n]
-		if j != nil && !j.Revoked && j.Phase != "retired" && (s.excluded[n] == "reassigned" || observed && (!p.Open || !p.Assigned || e.Policy.senderFor(p.Author) == "")) {
-			j.Revoked = true
-			j.RetiredAt = now
-			revoked = true
-		}
-	}
-	if err != nil {
-		if revoked {
-			return errors.Join(err, e.save())
-		}
-		return err
+	if applyErr := e.reconcilePulls(s); applyErr != nil || err != nil {
+		return errors.Join(err, applyErr)
 	}
 	if e.session != nil && e.session.Role == "author" && e.session.Scope == "team" {
 		e.AuthorAssignment = e.session.id(e.Policy)
@@ -110,9 +106,15 @@ func (e *engine) cycle(ctx context.Context) error {
 	if err = e.save(); err != nil {
 		return err
 	}
+	if authorNumber > 0 {
+		if pass, ok := ctx.Value(passKey{}).(*githubPass); ok {
+			pass.complete(githubObject{repo: e.Policy.Repo, pr: authorNumber}, started)
+		}
+	}
+	defer e.recordScheduledPulls(ctx, s, started)
 	ids := make([]int, 0, len(s.Pulls))
 	for n := range s.Pulls {
-		if e.nativePR(n) {
+		if e.nativePR(n) && !e.Jobs[n].pendingPublication() {
 			continue
 		}
 		ids = append(ids, n)
@@ -120,8 +122,8 @@ func (e *engine) cycle(ctx context.Context) error {
 	sort.Ints(ids)
 	first := nativeErr
 	// Record all isolated read failures even if an earlier PR uses this pass's worker.
-	for _, n := range ids {
-		if problem := s.blocked[n]; problem != nil {
+	for n, problem := range s.blocked {
+		if problem != nil {
 			first = errors.Join(first, fmt.Errorf("PR #%d: %w", n, problem))
 		}
 	}
@@ -171,7 +173,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 		}
 		fresh := false
 		for _, r := range s.Requests {
-			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.senderFor(p.Author) && j.freshRequest(r) {
+			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.senderFor(p.Author) && e.freshReviewRequest(r) {
 				fresh = true
 				break
 			}
@@ -317,7 +319,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	if j.Thread == "" {
 		for id, r := range s.Requests {
-			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.Sender && j.freshRequest(r) && (j.Request == "" || id < j.Request) {
+			if r.PR == p.Number && r.Head == p.Head && r.Actor == cfg.Sender && e.freshReviewRequest(r) && (j.Request == "" || id < j.Request) {
 				j.Request, j.Thread = id, r.Thread
 			}
 		}
@@ -339,7 +341,7 @@ func (e *engine) step(ctx context.Context, s Snapshot, p Pull, now time.Time) er
 	}
 	// Only associate requests revalidated for this exact generation.
 	for id, r := range s.Requests {
-		if r.PR == p.Number && r.Head == p.Head && r.Actor == sender && j.freshRequest(r) {
+		if r.PR == p.Number && r.Head == p.Head && r.Actor == sender && e.freshReviewRequest(r) {
 			saved := e.Receipts[id]
 			if saved.ID != "" && saved.Coverage == "" {
 				saved.Coverage = j.Execution

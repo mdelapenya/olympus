@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	reconpolicy "github.com/mdelapenya/olympus/internal/supervisor/policy"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -26,10 +28,11 @@ type reviewEnrollment struct {
 	dir                                string
 }
 type ReviewSession struct {
-	RetiredAt     time.Time `json:",omitzero"`
-	Previous      string    `json:",omitempty"`
-	Request, Head string
-	Status        SessionStatus
+	PresentAfterRetirement bool      `json:",omitempty"`
+	RetiredAt              time.Time `json:",omitzero"`
+	Previous               string    `json:",omitempty"`
+	Request, Head          string
+	Status                 SessionStatus
 }
 
 func reviewConfig(dir string, p Policy) (*reviewEnrollment, error) {
@@ -85,7 +88,7 @@ func (j *Journal) nativeRequest(r Receipt) *Mention {
 	if !slackTime(ts).After(j.ReviewSessions[r.PR].RetiredAt) {
 		return nil
 	}
-	if prior := j.Jobs[r.PR]; prior != nil && prior.Phase == "retired" && !prior.freshRequest(r) && j.ReviewSessions[r.PR].Request != r.ID {
+	if prior := j.Jobs[r.PR]; prior != nil && (prior.Revoked || prior.Phase == "retired") && !prior.freshRequest(r) && (prior.Revoked || j.ReviewSessions[r.PR].Request != r.ID) {
 		return nil
 	}
 	return m
@@ -134,7 +137,7 @@ func (s service) reviewEvidence(ctx context.Context, r Receipt, m *Mention, c *r
 	snap := newSnapshot()
 	snap.Pulls[p.Number] = p
 	err = s.readMessages(ctx, snap, r.Thread, &messageScan{oldest: "0", observe: func(msg message) {
-		if msg.Ts == m.Request && msg.User == m.Actor && addressed(msg, s.Bot) && key(msg.User, msg.Text) == m.Digest {
+		if m.matchesSlack(s.Policy, msg) {
 			matched = !operator || c.operatorPing(s.Policy, msg) == r.PR
 		}
 	}})
@@ -171,32 +174,10 @@ func (e *engine) retireNative(snap Snapshot) error {
 	if e.native == nil {
 		return nil
 	}
-	// A busy worker can defer the first dispatch past an entire assignment.
-	pending := map[int]bool{}
-	for _, r := range e.Receipts {
-		if _, ok := snap.Pulls[r.PR]; ok && e.nativeRequest(r) != nil {
-			pending[r.PR] = true
-		}
+	for n := range snap.Pulls {
+		snap.details[n] = true
 	}
-	dirty := false
-	for n, p := range snap.Pulls {
-		if snap.blocked[n] != nil || p.Open && p.Assigned && e.Policy.senderFor(p.Author) != "" {
-			continue
-		}
-		if e.ReviewSessions[n].Request == "" && !pending[n] {
-			continue
-		}
-		if e.ReviewSessions == nil {
-			e.ReviewSessions = map[int]ReviewSession{}
-		}
-		e.ReviewSessions[n] = ReviewSession{RetiredAt: e.now().UTC()}
-		e.retireReviewAlerts(n)
-		dirty = true
-	}
-	if dirty {
-		return e.save()
-	}
-	return nil
+	return e.reconcilePulls(snap)
 }
 
 func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) error {
@@ -204,14 +185,14 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 	if c == nil {
 		return nil
 	}
-	if err := e.retireNative(snap); err != nil {
+	if err := e.reconcilePulls(snap); err != nil {
 		return err
 	}
 	e.refreshReviews(c.dir)
 	var ids []string
 	candidates := map[int]int{}
 	for id, r := range e.Receipts {
-		if req := e.nativeRequest(r); req != nil {
+		if req := e.nativeRequest(r); req != nil && snap.blocked[r.PR] == nil {
 			p := snap.Pulls[r.PR]
 			if !p.Open || !p.Assigned || s.senderFor(p.Author) == "" || req.Operator == "" && s.senderFor(p.Author) != r.Actor {
 				continue
@@ -237,9 +218,13 @@ func (e *engine) nativeReviews(ctx context.Context, s service, snap Snapshot) er
 }
 
 func (e *engine) dispatchCandidates(ctx context.Context, s service, snap Snapshot, ids []string, candidates map[int]int) error {
-	var cfg mentionConfig
-	if readPrivate(filepath.Join(e.native.dir, "mentions.json"), &cfg) != nil {
-		return badHandoff
+	primary := e.Policy
+	if e.primaryReviewPolicy != nil {
+		primary = *e.primaryReviewPolicy
+	}
+	cfg, err := readMentionConfig(e.native.dir, primary)
+	if err != nil {
+		return err
 	}
 	var problems error
 	seen := map[int]bool{}
@@ -247,10 +232,15 @@ func (e *engine) dispatchCandidates(ctx context.Context, s service, snap Snapsho
 		r := e.Receipts[id]
 		m := e.nativeRequest(r)
 		// A previous dispatch can refresh a detached revocation under session.lock.
-		if m == nil || seen[r.PR] || !cfg.allowed(s.Policy, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
+		if m == nil || seen[r.PR] || !nativeReviewSenderAllowed(primary, s.Policy, cfg, m) || !slackTime(m.Request).After(slackTime(cfg.Since)) || e.session != nil && e.session.PR == r.PR {
 			continue
 		}
 		err := e.dispatchReview(ctx, s, r, m, snap.Pulls[r.PR], candidates[r.PR] > 1)
+		if err != nil {
+			if pass, ok := ctx.Value(passKey{}).(*githubPass); ok {
+				pass.hold(s.Repo, r.PR, 0)
+			}
+		}
 		if errors.Is(err, noReviewEvidence) {
 			continue
 		}
@@ -343,6 +333,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 	if errors.Is(err, reviewerRemoved) {
 		snap := newSnapshot()
 		snap.Pulls[p.Number] = p
+		snap.details[p.Number] = true
 		return e.retireNative(snap)
 	}
 	if err != nil {
@@ -371,7 +362,7 @@ func (e *engine) dispatchReview(ctx context.Context, s service, r Receipt, m *Me
 		}
 	}
 	e.ReviewSessions[p.Number] = record
-	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, SourceDigest: m.Digest, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
+	ticket := sessionTicket{Assignment: st.Assignment, Event: p.Head, Thread: m.Thread, SourceDigest: m.Digest, SourceRevision: m.SourceRevision, Review: &g, Author: p.Author, Operator: m.Operator, Previous: record.Previous}
 	if notice.Alert != "" {
 		ticket.Alert = notice.Alert
 		ticket.Thread = notice.Thread
@@ -468,6 +459,7 @@ func (t sessionTicket) verifyReview(ctx context.Context, dir string, p Policy) e
 	if err != nil || c == nil {
 		return changed
 	}
+	primary := p
 	repo := ""
 	if g.Repo != p.Repo {
 		routes, err := reviewPolicies(dir, p)
@@ -488,14 +480,24 @@ func (t sessionTicket) verifyReview(ctx context.Context, dir string, p Policy) e
 	if m == nil || m.Digest != t.SourceDigest || m.Operator != t.Operator || r.ID != id || r.PR != g.PR || r.Actor != g.Sender || prior.Request != id || prior.Head != g.Head || prior.Status.Assignment != t.Assignment {
 		return changed
 	}
-	var cfg mentionConfig
-	if readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !cfg.allowed(p, m.Actor) || !slackTime(m.Request).After(slackTime(cfg.Since)) {
+	cfg, err := readMentionConfig(dir, primary)
+	if err != nil {
+		return err
+	}
+	if !nativeReviewSenderAllowed(primary, p, cfg, m) || !slackTime(m.Request).After(slackTime(cfg.Since)) {
 		return changed
 	}
 	svc := service{p, "guest", "guest", "guest", repositoryClient(dir, p.Guest, repo)}
 	ctx = withSlackGate(withRetries(ctx, retryBook{}), &subscription{dir: dir})
-	if err = svc.identity(ctx); err != nil {
+	if err = svc.githubIdentity(ctx); err != nil {
 		return err
+	}
+	membership, err := svc.slackMembership(ctx)
+	if err != nil {
+		return err
+	}
+	if membership != reconpolicy.Verified {
+		return changed
 	}
 	if t.Alert != "" {
 		a := journal.Mentions[t.Alert]
@@ -566,8 +568,14 @@ func (c *reviewEnrollment) recoverReview(p Policy, m *Mention) bool {
 // and current head before each launch. Never repeat the original review.
 func (e *engine) adoptReview(ctx context.Context, s service, m *Mention, r Receipt) error {
 	c := e.native
-	if !c.recoverReview(s.Policy, m) || r.PR <= 0 || !sha.MatchString(r.Head) || r.Actor != m.Actor || r.Thread != m.Thread || r.ID != s.Workspace+"/"+s.Channel+"/"+m.Request || e.nativePR(r.PR) {
+	if r.PR <= 0 {
+		return fmt.Errorf("%w: legacy review target missing or ambiguous", badHandoff)
+	}
+	if !c.recoverReview(s.Policy, m) || !sha.MatchString(r.Head) || r.Actor != m.Actor || r.Thread != m.Thread || r.ID != s.Workspace+"/"+s.Channel+"/"+m.Request || e.nativePR(r.PR) || !e.ReviewSessions[r.PR].RetiredAt.IsZero() {
 		return badHandoff
+	}
+	if old := e.Jobs[r.PR]; old != nil && (old.Revoked || old.Phase == "retired" || old.Phase == "starting" || old.Phase == "running" || old.Phase == "publishing") {
+		return fmt.Errorf("%w: legacy review fenced by bounded work", badHandoff)
 	}
 	lock, err := sessionLock(c.dir)
 	if errors.Is(err, unix.EWOULDBLOCK) {
@@ -582,7 +590,7 @@ func (e *engine) adoptReview(ctx context.Context, s service, m *Mention, r Recei
 	if err != nil {
 		return err
 	}
-	if st.Event != m.Request || st.Session == "" || st.State != "waiting" || st.Turns != 1 ||
+	if st.Event != m.Request || st.Session == "" || st.State != "waiting" && st.State != "complete" || st.Turns != 1 ||
 		st.PR != 0 || st.Issue != 0 || st.Started.IsZero() || st.Updated.Before(st.Started) || g.paused(c.dir) {
 		return badHandoff
 	}
@@ -601,7 +609,7 @@ func (e *engine) adoptReview(ctx context.Context, s service, m *Mention, r Recei
 		}
 	}
 	if !verified {
-		return badHandoff
+		return fmt.Errorf("%w: exact old-head review unverified", badHandoff)
 	}
 	prior := ReviewSession{Request: r.ID, Head: r.Head, Previous: st.Session}
 	p, err := s.reviewEvidence(ctx, r, m, c, prior)

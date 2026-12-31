@@ -25,6 +25,7 @@ type wakeFixture struct {
 	grant                               SessionGrant
 	batch                               wake.Batch
 	rows                                []remotePR
+	extraDetails                        map[string]remotePR
 	pageFailure, pages, calls, launches int
 	wrongRepo, wrongIdentity            bool
 	text                                string
@@ -134,6 +135,9 @@ func (x *wakeFixture) request(req *http.Request) (*http.Response, error) {
 	case "/repos/sample/service/issues/31/comments", "/repos/sample/service/issues/42/comments", "/repos/sample/service/pulls/31/comments":
 		return response("[]"), nil
 	default:
+		if row, ok := x.extraDetails[req.URL.Path]; ok {
+			return encode(row)
+		}
 		x.t.Fatalf("unexpected broad or unrelated read %s", req.URL)
 	}
 	return nil, unavailable
@@ -349,6 +353,9 @@ func TestGithubAbandonedTicketFence(t *testing.T) {
 	}
 	defer lock.Close()
 	prior := x.ticket
+	if err = os.Remove(prior.attemptPath(dir)); err != nil {
+		t.Fatal(err)
+	}
 	for _, st := range []SessionStatus{
 		{Assignment: "wrong", Delivery: prior.Delivery},
 		{Assignment: prior.Assignment, State: "running"},
@@ -361,6 +368,41 @@ func TestGithubAbandonedTicketFence(t *testing.T) {
 		if err := x.deliverTicket(t.Context(), dir, lock, sessionTicket{Assignment: key("other")}); !errors.Is(err, interrupted) || x.launches != 1 {
 			t.Fatal(err, st)
 		}
+	}
+}
+
+func TestGithubAbandonedTicketFenceExactReceipt(t *testing.T) {
+	for _, state := range []string{localRejected, localStarting, "different-ticket"} {
+		t.Run(state, func(t *testing.T) {
+			x := newWakeFixture(t, "review")
+			if err := x.run(); !errors.Is(err, interrupted) || x.launches != 1 {
+				t.Fatal(err, x.launches)
+			}
+			dir := x.f.dir
+			prior := x.ticket
+			x.write("sessions/"+prior.Assignment+".json", SessionStatus{Assignment: "malformed-legacy-status"})
+			if state == "different-ticket" {
+				prior.Thread = "999.1"
+				if err := prior.writeAttempt(dir, localAttempt{State: localRejected}); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := prior.writeAttempt(dir, localAttempt{State: state}); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := sessionLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			err = x.deliverTicket(t.Context(), dir, lock, sessionTicket{Assignment: key("independent")})
+			if state == localRejected {
+				if err != nil || x.launches != 2 || x.ticket.Delivery == prior.Delivery {
+					t.Fatal(err, x.launches, x.ticket.Delivery)
+				}
+			} else if !errors.Is(err, interrupted) || x.launches != 1 || x.ticket.Delivery != prior.Delivery {
+				t.Fatal(err, x.launches, x.ticket.Delivery)
+			}
+		})
 	}
 }
 
@@ -465,6 +507,9 @@ func TestGithubBaselinePending(t *testing.T) {
 	}
 	other := x.batch.Items[0]
 	other.Number = 33
+	closed := x.rows[0]
+	closed.Number, closed.State = 33, "closed"
+	x.extraDetails = map[string]remotePR{"/repos/sample/service/pulls/33": closed}
 	x.batch.Items = append(x.batch.Items, other)
 	if err := h.accept(x.batch); err != nil {
 		t.Fatal(err)
@@ -841,8 +886,8 @@ func TestGithubMissingRequestFence(t *testing.T) {
 					t.Fatal(job, world.Posts)
 				}
 				x.f.completeScheduled(time.Now(), nil, githubPass{})
-				if len(x.f.github.state.Pending) != 0 {
-					t.Fatal("scheduled work retained")
+				if len(x.f.github.state.Pending) != 1 {
+					t.Fatal("scheduled work completed without exact evidence")
 				}
 			})
 		}

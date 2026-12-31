@@ -205,6 +205,7 @@ func TestNativeReassignmentRequiresNewRequest(t *testing.T) {
 					t.Fatal(err)
 				}
 				snap.Pulls[p.Number] = p
+				snap.details[p.Number] = true
 				if err = x.nativeReviews(t.Context(), x.svc, snap); err != nil {
 					t.Fatal(err)
 				}
@@ -289,6 +290,7 @@ func TestRemovalBeforeFirstReview(t *testing.T) {
 			t.Fatal(err)
 		}
 		snap.Pulls[31] = p
+		snap.details[31] = true
 		dispatch := func() {
 			t.Helper()
 			if err := x.nativeReviews(t.Context(), x.svc, snap); err != nil {

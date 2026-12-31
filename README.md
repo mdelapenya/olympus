@@ -4,7 +4,8 @@ Build and run a team of coding agents with Docker Sandboxes, GitHub, and Slack.
 Each agent has its own GitHub App for repository access and Slack
 App for coordination. An operator controls enrollments, credentials, network
 rules, and deployment authority. A reviewer verifies changes against the exact
-revision under review.
+revision under review. An authorized reviewer can contribute a focused fix
+under the team's procedure. An independent peer reviews that contribution.
 
 ## Watch the islands
 
@@ -35,7 +36,7 @@ gets a floating island in your own Observatory.
 | [NORMS.md](NORMS.md) and [LOOPS.md](LOOPS.md) | Reusable team rules and recurring work |
 | [FEDERATION.md](FEDERATION.md) | Extend the factory from a separate team repository |
 | [CHANNELS.md](CHANNELS.md) and [ACCOUNTS.md](ACCOUNTS.md) | Coordination and identity conventions |
-| [SUPERVISION.md](SUPERVISION.md) | Opt-in issue and review supervision, recovery and isolated tests |
+| [SUPERVISION.md](SUPERVISION.md) | Opt-in supervision, selected reconciliation, recovery and isolated tests |
 | [SECURITY.md](SECURITY.md) | Credential boundaries, review risks, and revocation |
 
 Sandbox enrollment commands require a host with Docker Sandboxes (`sbx`) and Git.

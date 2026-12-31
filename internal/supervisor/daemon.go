@@ -15,8 +15,8 @@ import (
 
 	"github.com/mdelapenya/olympus/internal/privatejson"
 	"github.com/mdelapenya/olympus/internal/slackwire"
+	"github.com/mdelapenya/olympus/internal/supervisor/assignment"
 	"github.com/mdelapenya/olympus/internal/teamlan"
-	"golang.org/x/sys/unix"
 )
 
 func guestClient(dir, guest string) *http.Client {
@@ -41,15 +41,17 @@ type channelState struct {
 	Pending    map[string]map[string]channelRef
 }
 type subscription struct {
-	github     *githubInbox
-	githubWake chan struct{}
-	consumed   time.Time // member loop only
-	cursor     string
-	slackMu    sync.Mutex
-	policy     Policy
-	dir, path  string
-	config     mentionConfig
-	wake       chan struct{}
+	github               *githubInbox
+	githubWake           chan struct{}
+	slackRecipientCursor assignment.Digest
+	consumed             time.Time // member loop only
+	cursor               string
+	slackMu              sync.Mutex
+	policy               Policy
+	audience             []Policy
+	dir, path            string
+	config               mentionConfig
+	wake                 chan struct{}
 }
 type channelGroup struct {
 	members     []*subscription
@@ -104,10 +106,12 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 		dir := filepath.Join(root, handle)
 		info, err := os.Lstat(dir)
 		var p Policy
-		var cfg mentionConfig
-		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || readPrivate(filepath.Join(dir, "policy.json"), &p) != nil || !p.valid() || p.Handle != handle || !p.GuestAPI || readPrivate(filepath.Join(dir, "mentions.json"), &cfg) != nil || !enrolled(cfg.Since, p.Since) {
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || readPrivate(filepath.Join(dir, "policy.json"), &p) != nil || !p.valid() || p.Handle != handle || !p.GuestAPI {
 			return nil, invalid
 		}
+		// The member pass reports its enrollment error. Other readers in
+		// the same channel keep their own history and delivery eligibility.
+		cfg, _ := readMentionConfig(dir, p)
 		id := key(p.Workspace, p.Bot)
 		if seen[id] {
 			return nil, invalid
@@ -119,7 +123,7 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 			g = &channelGroup{since: cfg.Since}
 			groups[k] = g
 		}
-		if slackTime(cfg.Since).Before(slackTime(g.since)) {
+		if cfg.Since != "" && (g.since == "" || slackTime(cfg.Since).Before(slackTime(g.since))) {
 			g.since = cfg.Since
 		}
 		g.members = append(g.members, &subscription{policy: p, dir: dir, config: cfg, wake: make(chan struct{}, 1)})
@@ -127,12 +131,15 @@ func loadGroups(root string) (map[string]*channelGroup, error) {
 	for k, g := range groups {
 		// A changed audience must rediscover older threads from its own cutoffs.
 		var audience []string
+		var policies []Policy
 		for _, f := range g.members {
 			audience = append(audience, f.policy.Bot, key(f.config))
+			policies = append(policies, f.policy)
 		}
 		g.path = filepath.Join(root, "channel-"+key(k, audience)+".json")
 		for _, f := range g.members {
 			f.path = g.path
+			f.audience = policies
 		}
 	}
 	return groups, nil
@@ -170,7 +177,7 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 	err := e.scanMentions(ctx, s, g.since, func(m message, via string) {
 		for _, f := range g.members {
 			bot := f.policy.Bot
-			if !slackTime(m.Ts).After(slackTime(f.config.Since)) || accepted(journals[bot][m.Ts]) || !addressed(m, bot) || !f.config.allowed(f.policy, m.User) {
+			if !slackTime(m.Ts).After(slackTime(f.config.Since)) || accepted(journals[bot][m.Ts]) || !addressed(m, bot) || !slackRosterID.MatchString(m.User) {
 				continue
 			}
 			refs := st.Pending[bot]
@@ -188,8 +195,8 @@ func (g *channelGroup) scan(ctx context.Context, s service) error {
 		return errors.Join(err, ctx.Err())
 	}
 	st.Backlog, st.Replies = e.MentionBacklog, e.ReplyCursors
-	st.Incomplete = err != nil
-	if err == nil {
+	st.Incomplete = e.slackHistoryIncomplete
+	if !st.Incomplete {
 		st.Started = started
 		st.LastScan = time.Now().UTC()
 		st.Reader = s.Handle
@@ -210,6 +217,9 @@ func (g *channelGroup) reconcile(ctx context.Context) error {
 	for _, f := range g.members {
 		p := f.policy
 		if disabled(f.dir) || p.ready(ctx) != nil {
+			continue
+		}
+		if _, err := readMentionConfig(f.dir, p); err != nil {
 			continue
 		}
 		s := service{p, "guest", "guest", "guest", guestClient(f.dir, p.Guest)}
@@ -245,17 +255,20 @@ func Daemon(ctx context.Context, args []string, diag io.Writer) int {
 }
 
 func serveDaemon(ctx context.Context, root string, diag io.Writer) error {
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return invalid
-	}
-	lock, err := os.Open(root)
+	lock, err := lockRuntimeRoot(root)
 	if err != nil {
-		return invalid
+		return err
 	}
 	defer lock.Close()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
-		return errors.New("daemon already running or lock unavailable")
+	selector, selected, err := readRuntimeSelector(root)
+	if err != nil {
+		return err
+	}
+	if selected {
+		return serveSelectedDaemon(ctx, root, selector, diag)
+	}
+	if _, parentSelected, err := selectedRoot(root); err != nil || parentSelected {
+		return errors.Join(errSelected, err)
 	}
 	groups, err := loadGroups(root)
 	if err != nil {
@@ -353,7 +366,7 @@ func (f *subscription) discoveryPending(mentions map[string]*Mention) bool {
 		return true
 	}
 	for _, c := range st.Replies {
-		if c.Count != c.Seen || slackTime(c.Latest).After(slackTime(laterStamp(f.config.Since, c.Through))) {
+		if c.ReadFailures < 2 && c.discoveryDue(f.config.Since) {
 			return true
 		}
 	}
