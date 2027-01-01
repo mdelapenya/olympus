@@ -584,16 +584,75 @@ li time {
 }
 #supervision {
   align-self: center;
-  background: #f1f8ff;
-  border-radius: 12px;
-  max-width: min(94vw, 46rem);
-  max-height: 15rem;
-  overflow: auto;
-  padding: 10px 16px;
-  margin: 8px 0;
-  line-height: 1.6;
+  width: min(94vw, 1060px);
+  border-radius: 20px;
+  color: #153556;
+  background: #f5fbfffa;
+  box-shadow: 0 8px 26px #0e3c682b;
+  overflow-wrap: anywhere;
 }
 #supervision summary {
   cursor: pointer;
+  padding: 14px 20px;
+  background: #123961;
+  border-radius: 18px;
+  color: #fff;
+  font-weight: 650;
+}
+#supervision[open] summary { border-radius: 18px 18px 0 0; }
+#work-health { float: right; color: #a7f2db; font-size: 14px; }
+.attention #work-health { color: #ffda90; }
+#steps, #scene, #signals, #tasks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+#steps {
+  padding: 12px 16px 0;
+  gap: 4px;
+  counter-reset: stage;
+}
+#steps button, #play {
+  background: #e0edf7;
+  padding: 8px 12px;
+  border-radius: 24px;
+  font-size: 14px;
   font-weight: 600;
+}
+#steps button { flex: 1 0 auto; counter-increment: stage; }
+#steps button::before { content: counter(stage) '  '; opacity: .75; }
+#steps button:hover, #play:hover { background: #ffdc8a; }
+#steps [aria-current='step'] { color: white; background: #14597a; }
+#scene { padding: 14px 20px; }
+#scene div { flex: 1 1 32rem; }
+#scene h2 { margin: 0 0 4px; font: bold 22px Georgia, serif; }
+#scene p { margin: 0; line-height: 1.45; }
+#signals:not(:empty) {
+  padding: 10px 20px;
+  background: #dfedf6;
+  font-size: 13px;
+  font-weight: 550;
+  justify-content: space-between;
+}
+#tasks { list-style: none; margin: 0; padding: 0; max-height: 32vh; overflow: auto; }
+#tasks li { padding: 12px 20px; font-size: 14px; }
+#tasks li + li { border-top: 1px solid #d5e1ed; }
+#tasks li span:first-of-type { flex: 1 1 10rem; }
+#tasks em {
+  padding: 4px 12px;
+  border-radius: 16px;
+  background: #d3efe9;
+  color: #115b50;
+  font-style: normal;
+  font-weight: 650;
+}
+#tasks [data-phase='blocked'] em, #tasks [data-phase='failed'] em {
+  background: #ffe4c1;
+  color: #833600;
+}
+@media (max-width: 720px) {
+  #work-health { float: none; display: block; margin-top: 4px; }
+  #steps button, #play { padding: 8px; font-size: 13px; }
+  #steps, #scene, #signals:not(:empty), #tasks li { padding-inline: 12px; }
 }
