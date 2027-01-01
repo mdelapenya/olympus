@@ -5,7 +5,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func TestExportLegacyParity(t *testing.T) {
@@ -76,5 +79,53 @@ func TestExportCLI(t *testing.T) {
 	data, err := os.ReadFile(private)
 	if err != nil || string(data) != "preserve" {
 		t.Fatalf("private file changed: %q, %v", data, err)
+	}
+}
+
+func TestExportCacheGeneration(t *testing.T) {
+	dir := t.TempDir()
+	source := fstest.MapFS{}
+	for _, name := range exportAssets {
+		if name == ".nojekyll" {
+			continue
+		}
+		data, err := embeddedWeb.ReadFile("web/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source["web/"+name] = &fstest.MapFile{Data: data}
+	}
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	version := func() string {
+		if err := exportDemo(source, dir); err != nil {
+			t.Fatal(err)
+		}
+		html := read("index.html")
+		match := regexp.MustCompile(`app\.js\?v=([0-9a-f]{16})"`).FindStringSubmatch(html)
+		if match == nil || !strings.Contains(html, "style.css?v="+match[1]) {
+			t.Fatal("unversioned or mismatched assets")
+		}
+		for _, file := range []string{"browse.js", "demo.js"} {
+			if !strings.Contains(read("app.js"), file+"?v="+match[1]) {
+				t.Fatal(file, "uses a different generation")
+			}
+		}
+		return match[1]
+	}
+	before := version()
+	for _, file := range []string{"style.css", "index.html", "demo.js"} {
+		asset := source["web/"+file]
+		asset.Data = append(asset.Data, ' ')
+		after := version()
+		if after == before {
+			t.Fatal(file, "did not invalidate cached assets")
+		}
+		before = after
 	}
 }

@@ -24,13 +24,16 @@ func exportDemo(source fs.FS, dest string) error {
 		assets[name] = data
 	}
 	hash := sha256.New()
-	for _, name := range []string{"app.js", "browse.js", "demo.js"} {
+	// Keep the HTML, stylesheet and module graph on one cache generation.
+	for _, name := range []string{"index.html", "style.css", "app.js", "browse.js", "demo.js"} {
+		fmt.Fprintf(hash, "%s:%d:", name, len(assets[name]))
 		hash.Write(assets[name])
 	}
 	version := fmt.Sprintf("%x", hash.Sum(nil)[:8])
 	assets["app.js"] = bytes.ReplaceAll(assets["app.js"], []byte(".js'"), []byte(".js?v="+version+"'"))
 	html := assets["index.html"]
 	for _, replacement := range [][2]string{
+		{"./style.css", "./style.css?v=" + version},
 		{"./app.js", "./app.js?v=" + version},
 		{">Connecting</span>", ">Starting village…</span>"},
 		{`<html lang="en">`, `<html lang="en" data-demo>`},
