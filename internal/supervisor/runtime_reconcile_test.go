@@ -251,9 +251,18 @@ func TestRuntimeReconcileShadowAndOutage(t *testing.T) {
 	if err := command(ctx, "status", x.f.dir, &out); err != nil {
 		t.Fatal(err)
 	}
-	var report selectedReport
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Available || report.Mode != "active" || !report.Dirty {
+	var dashboard Report
+	status := out.String()
+	out.Reset()
+	if err := command(ctx, "reconcile-report", x.f.dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &dashboard); err != nil || dashboard.Reconciliation == nil || dashboard.Reconciliation.Available || !dashboard.Degraded || len(dashboard.Work) != 0 {
 		t.Fatal(out.String(), err)
+	}
+	var report selectedReport
+	if err := json.Unmarshal([]byte(status), &report); err != nil || report.Available || report.Mode != "active" || !report.Dirty {
+		t.Fatal(status, err)
 	}
 }
 
@@ -360,6 +369,10 @@ func TestRuntimeReconcileMigrationCLI(t *testing.T) {
 	var report selectedReport
 	if err := json.Unmarshal([]byte(run("reconcile-status")), &report); err != nil || !report.Dirty || !report.Available || report.Mode != "delivery-only" {
 		t.Fatalf("selected report unavailable or stale: %+v %v", report, err)
+	}
+	var dashboard Report
+	if err := json.Unmarshal([]byte(run("reconcile-report")), &dashboard); err != nil || dashboard.Reconciliation == nil || !dashboard.Reconciliation.Available || dashboard.Reconciliation.Mode != "delivery-only" {
+		t.Fatalf("dashboard did not reflect the selected store: %+v %v", dashboard, err)
 	}
 	if err := os.Remove(filepath.Join(root, "reconciliation-sql.json")); err != nil {
 		t.Fatal(err)

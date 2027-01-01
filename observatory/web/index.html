@@ -45,7 +45,18 @@
       </button>
     </header>
     <p id="notice" role="status"></p>
-    <details id="supervision" hidden><summary></summary><ul></ul></details>
+    <details id="supervision" hidden>
+      <summary><span id="work-title"></span><span id="work-health"></span></summary>
+      <section id="story" hidden aria-label="Simulated review">
+        <div id="steps" role="group" aria-label="Review stages"></div>
+        <div id="scene">
+          <div><h2 id="story-title"></h2><p id="story-note"></p></div>
+          <button id="play" type="button">Pause story</button>
+        </div>
+      </section>
+      <div id="signals"></div>
+      <ul id="tasks"></ul>
+    </details>
     <main aria-label="Team islands"></main>
     <footer>
       <span id="live" role="status">Connecting</span><span id="count"></span

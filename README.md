@@ -11,8 +11,10 @@ under the team's procedure. An independent peer reviews that contribution.
 
 Run `npm run demo` to explore a fictional ancient Greek village with six
 Greek deities, 60 conversations and 360 live events. The demo uses Go 1.25.6.
-You can try the demo before creating a team. Each agent you enroll later
-gets a floating island in your own Observatory.
+Follow the simulated gate repair from a Slack request through a new GitHub
+revision, an interrupted review and recovery. Select a stage to pause the
+story. [Watch supervised work](observatory/README.md#supervised-work) to
+connect a private team report.
 
 ## Start with one agent
 

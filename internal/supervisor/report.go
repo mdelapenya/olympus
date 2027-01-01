@@ -15,16 +15,19 @@ import (
 // Report is the only supervisor data exposed to Observatory. Never serialize
 // the private journal, provider payloads, worker output or transport paths.
 type Report struct {
-	At        time.Time       `json:"at"`
-	LastScan  time.Time       `json:"lastScan"`
-	NextScan  time.Time       `json:"nextScan"`
-	Paused    bool            `json:"paused"`
-	Degraded  bool            `json:"degraded"`
-	Providers retryBook       `json:"providers,omitempty"`
-	Requests  []RequestStatus `json:"requests,omitempty"`
-	Work      []Summary       `json:"work"`
+	Reconciliation *ReconciliationSummary `json:"reconciliation,omitempty"`
+	At             time.Time              `json:"at"`
+	LastScan       time.Time              `json:"lastScan"`
+	NextScan       time.Time              `json:"nextScan"`
+	Paused         bool                   `json:"paused"`
+	Degraded       bool                   `json:"degraded"`
+	Providers      retryBook              `json:"providers,omitempty"`
+	Requests       []RequestStatus        `json:"requests,omitempty"`
+	Work           []Summary              `json:"work"`
 }
 type Summary struct {
+	Role     string `json:"role,omitempty"`
+	Stage    string `json:"stage,omitempty"`
 	Repo     string `json:"repo,omitempty"`
 	Owner    string `json:"owner"`
 	Phase    string `json:"phase"`
@@ -150,6 +153,9 @@ func ReadReport(path string) *Report {
 	if err != nil || json.Unmarshal(data, &r) != nil || r.At.IsZero() || len(r.Work) > 100 {
 		return nil
 	}
+	if x := r.Reconciliation; x != nil && x.Mode != "active" && x.Mode != "shadow" && x.Mode != "delivery-only" {
+		return nil
+	}
 	for provider, h := range r.Providers {
 		if provider != "slack" && provider != "github" {
 			return nil
@@ -179,8 +185,12 @@ func ReadReport(path string) *Report {
 		if !validRepo(item.Repo) || !name.MatchString(item.Owner) || item.Head != "" && !sha.MatchString(item.Head) || item.Issue < 0 || item.PR < 0 {
 			return nil
 		}
+		if item.Role != "" && item.Role != "author" && item.Role != "reviewer" ||
+			item.Stage != "" && item.Stage != "implementation" && item.Stage != "plan" {
+			return nil
+		}
 		switch item.Phase {
-		case "event", "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
+		case "finished", "event", "dispatched", "queued", "implement", "author-running", "staged", "pushed", "opening", "verification", "request", "review", "merging", "cleanup", "closing", "complete", "blocked", "failed", "cancelled", "waiting", "starting", "running", "publishing", "verified", "superseded", "covered", "retired":
 		default:
 			return nil
 		}

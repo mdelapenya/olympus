@@ -70,6 +70,10 @@ that capacity. Other members and independent provider retry scopes continue.
 observed, pending, queued, delivered, rejected, completed, retired and work
 acknowledgment counts, plus hashed association scopes, states and reasons.
 A store outage can leave only mode, epoch and unavailable status visible.
+For [Observatory](observatory/README.md#supervised-work), run
+`reconcile-report ROOT` with the same inspection configuration. It writes
+a dashboard summary to standard output. Use a member directory to narrow
+the snapshot. Keep the report private and separate from the store archive.
 The selected store remains authoritative when unavailable. Resolve the outage
 before resuming work rather than switching back to stale journals.
 `reconcile-export ROOT` writes a private store archive. Check permissions before preserving it.
@@ -691,7 +695,7 @@ Logs returns structured run history with unknown costs represented by null.
 Per-role pauses survive a global resume. A paused reviewer also prevents
 the author from advancing through the merge gate.
 
-Status reads the local journal only. It reports the owner, worker phase,
+In legacy mode, status reads the local journal only. It reports the owner, worker phase,
 generation, attempts, last and next scan, deadlines, evidence and problems.
 For [Observatory](observatory/README.md), export only report.json.
 A separate reader builds this view from the latest committed journal.
