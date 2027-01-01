@@ -1,5 +1,5 @@
-import { browse, follow, login } from './browse.js?v=6f22f4cc7996c031';
-import { createVillage, villageLabels, reviewStory, reviewFrame } from './demo.js?v=6f22f4cc7996c031';
+import { browse, follow, login } from './browse.js?v=65de077a551b2fb9';
+import { createVillage, villageLabels, reviewStory, reviewFrame } from './demo.js?v=65de077a551b2fb9';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 if (!village && location.hash.startsWith('#login=')) {
   const ticket = location.hash.slice(7);
