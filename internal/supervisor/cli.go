@@ -19,7 +19,7 @@ import (
 
 func Run(ctx context.Context, args []string, out, diag io.Writer) int {
 	if len(args) != 2 || !filepath.IsAbs(args[1]) {
-		fmt.Fprintln(diag, "usage: olympus team supervise start|inspect|dispatch|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain|reconcile-stage|reconcile-select|reconcile-activate|reconcile-delivery-only|reconcile-resolve-launch|reconcile-status|reconcile-export|reconcile-rollback-check|reconcile-restore-legacy|reconcile-stage-shadow|reconcile-select-shadow /absolute/private/directory")
+		fmt.Fprintln(diag, "usage: olympus team supervise start|inspect|dispatch|verify|status|tasks|logs|pause|resume|pause-author|resume-author|pause-reviewer|resume-reviewer|drain|reconcile-stage|reconcile-select|reconcile-activate|reconcile-delivery-only|reconcile-resolve-launch|reconcile-status|reconcile-report|reconcile-export|reconcile-rollback-check|reconcile-restore-legacy|reconcile-stage-shadow|reconcile-select-shadow /absolute/private/directory")
 		return 2
 	}
 	if err := command(ctx, args[0], args[1], out); err != nil {

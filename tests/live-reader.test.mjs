@@ -106,3 +106,17 @@ test('village history starts full, advances, and leads to nested errands', async
   assert.equal(village.snapshot().events[0].id, before + 1);
   assert.equal(events.length, 360);
 });
+
+test('the simulated review keeps the PR and recovers without a third launch', async () => {
+  const { reviewFrame, reviewStory } = await import('../observatory/web/demo.js');
+  const frames = reviewStory.map((_, i) => reviewFrame(i, 100000000));
+  const rows = frames.map((frame) => frame.work[0]);
+  assert.deepEqual(rows.map((row) => row.attempts), [0, 1, 1, 2, 2, 2, 2]);
+  assert.ok(rows.every((row) => row.owner === 'Atenea' && row.pr === 42 && row.issue === 17));
+  assert.notEqual(rows[1].head, rows[2].head);
+  assert.equal(rows[3].phase, 'blocked');
+  assert.equal(rows[4].head, rows[3].head);
+  assert.equal(rows[4].phase, 'running');
+  assert.equal(frames[5].reconciliation.WorkAcks, 1);
+  assert.equal(frames.at(-1).reconciliation.Retired, 1);
+});

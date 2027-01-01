@@ -45,10 +45,17 @@ func inspectRuntime(ctx context.Context, op, dir string, out io.Writer) error {
 	if !scope.All {
 		scope.Members = []assignment.MemberKey{member}
 	}
+	var state reconstore.State
+	encode := func() error {
+		if op == "reconcile-report" {
+			return json.NewEncoder(out).Encode(report.observatory(state))
+		}
+		return json.NewEncoder(out).Encode(report)
+	}
 	store, err := openRuntimeStore(ctx, root, "reconciliation-inspect-sql.json", s.Metadata)
 	if err != nil {
 		if op != "reconcile-export" {
-			return json.NewEncoder(out).Encode(report)
+			return encode()
 		}
 		return err
 	}
@@ -58,7 +65,7 @@ func inspectRuntime(ctx context.Context, op, dir string, out io.Writer) error {
 		if op == "reconcile-export" {
 			return errStore
 		}
-		return json.NewEncoder(out).Encode(report)
+		return encode()
 	}
 	if op == "reconcile-export" {
 		if !scope.All {
@@ -70,12 +77,12 @@ func inspectRuntime(ctx context.Context, op, dir string, out io.Writer) error {
 		}
 		return privatejson.WriteDurable(filepath.Join(root, "reconciliation-export.json"), json.RawMessage(archive), 0600)
 	}
-	state, _, err := reader.Snapshot(ctx, scope)
+	state, _, err = reader.Snapshot(ctx, scope)
 	if err == nil {
 		report.Available = true
 		report.add(state)
 	}
-	return json.NewEncoder(out).Encode(report)
+	return encode()
 }
 
 func (r *selectedReport) add(state reconstore.State) {

@@ -24,8 +24,16 @@ flowchart LR
   R -->|Attempt and outcome evidence| H
   H -->|Authorized effects| G
   H -->|Authorized status| S
-  H -->|Sanitized summary| O[Observatory]
+  H -->|Legacy report.json| O[Observatory]
+  K -->|Read-only snapshot| I[reconcile-report]
+  I -->|Bounded assignment summary| O
 ```
+
+[Observatory](observatory/README.md#supervised-work) reads one operator-selected
+report per instance. The inspection command projects the selected store into
+delivery counts and assignment rows. It omits association identifiers, raw
+events, credentials and worker output. The public demo generates a fictional
+review in the browser and has no access to this feed.
 
 On the legacy path, the host daemon groups explicitly enrolled recipients by workspace and
 channel. Each group persists its channel cursor, independent reply cursors

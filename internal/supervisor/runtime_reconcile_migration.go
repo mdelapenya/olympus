@@ -27,7 +27,7 @@ type runtimeMigrationSpec struct {
 
 func runtimeCommand(ctx context.Context, op, root string, out io.Writer) error {
 	switch op {
-	case "reconcile-status", "reconcile-export":
+	case "reconcile-status", "reconcile-report", "reconcile-export":
 		return inspectRuntime(ctx, op, root, out)
 	}
 	lock, err := lockRuntimeRoot(root)

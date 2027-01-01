@@ -1,5 +1,5 @@
 import { browse, follow, login } from './browse.js';
-import { createVillage, villageLabels } from './demo.js';
+import { createVillage, villageLabels, reviewStory, reviewFrame } from './demo.js';
 const village = document.documentElement.hasAttribute('data-demo') ? createVillage() : null;
 if (!village && location.hash.startsWith('#login=')) {
   const ticket = location.hash.slice(7);
@@ -67,27 +67,120 @@ function coverage(a) {
   if (village) return a.place;
   return a.at ? a.checked + ' of ' + a.total + ' worktrees checked' : 'No observation yet';
 }
+const workPanel = $('#supervision');
+const storyFrames = village && reviewStory.map((_, i) => reviewFrame(i));
+let step = 0;
+let playing = false;
+let timer;
+
+function playStory(enabled) {
+  playing = enabled;
+  clearInterval(timer);
+  $('#play').textContent = enabled ? 'Pause story' : 'Play story';
+  if (enabled) timer = setInterval(() => {
+    step = (step + 1) % reviewStory.length;
+    render();
+  }, 8000);
+}
+
+function setupStory() {
+  workPanel.open = true;
+  $('#story').hidden = false;
+  reviewStory.forEach(([label], i) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = () => {
+      playStory(false);
+      step = i;
+      render();
+    };
+    $('#steps').append(button);
+  });
+  $('#play').onclick = () => playStory(!playing);
+  workPanel.ontoggle = () => {
+    if (!workPanel.open) playStory(false);
+  };
+  playStory(!document.body.classList.contains('paused'));
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+let displayedReport;
 function showWork(report) {
-  const panel = $('#supervision');
-  if (!panel) return;
-  panel.hidden = !report;
-  if (!report) return;
-  const stale = Date.now() > Date.parse(report.nextScan) + 300000;
-  const status = report.paused ? 'Paused' : stale ? 'Stale' : report.degraded ? 'Needs attention' : 'Active';
-  panel.querySelector('summary').textContent = 'Supervisor · ' + status + ' · ' + new Date(report.at).toLocaleTimeString();
-  panel.querySelector('ul').replaceChildren(...(report.work || []).map((item) => {
+  workPanel.hidden = !report;
+  if (!report) {
+    displayedReport = null;
+    $('#signals').replaceChildren();
+    $('#tasks').replaceChildren();
+    return;
+  }
+  if (village) {
+    const [, title, note] = reviewStory[step];
+    $('#story-title').textContent = title;
+    $('#story-note').textContent = note;
+    Array.from($('#steps').children).forEach((button, i) => {
+      button.setAttribute('aria-current', i === step ? 'step' : 'false');
+    });
+  }
+  const x = report.reconciliation;
+  const work = report.work || [];
+  const stale = !village && Date.now() > Date.parse(x ? report.at : report.nextScan) + 300000;
+  const alerts = [];
+  if (!online) alerts.push('Disconnected');
+  if (report.paused) alerts.push('Paused');
+  if (stale) alerts.push('Stale');
+  if (x && !x.Available) alerts.push('Store unavailable');
+  else if (report.degraded || work.some((w) => w.phase === 'blocked')) alerts.push('Needs attention');
+  workPanel.classList.toggle('attention', alerts.length > 0);
+  $('#work-title').textContent = village ? 'Simulated review · The village gate'
+    : x ? 'Reconciliation · ' + x.Mode + ' · Epoch ' + x.Epoch : 'Supervised work';
+  $('#work-health').textContent = [
+    alerts.join(' · ') || (village ? 'Step ' + (step + 1) + ' of ' + reviewStory.length : 'Report received'),
+    village ? reviewStory[step][0] : time(report.at),
+  ].join(' · ');
+  if (displayedReport === report) return;
+  displayedReport = report;
+  const signals = [];
+  if (x?.Available) {
+    signals.push('Events observed · ' + x.Observed,
+      'Recipients · ' + x.Pending + ' pending / ' + x.Queued + ' queued / ' + x.Delivered + ' delivered / ' + x.Rejected + ' rejected',
+      'Work acknowledgements · ' + x.WorkAcks);
+    if (!village) signals.push('Assignments · ' + x.Assignments + ' total / ' + x.Completed + ' finished / ' + x.Retired + ' retired');
+  }
+  for (const [provider, health] of Object.entries(report.providers || {})) {
+    signals.push(provider + ' · ' + health.Reason + ' · Retry ' + time(health.RetryAt));
+  }
+  if (x?.Assignments > work.length) signals.push('Showing ' + work.length + ' of ' + x.Assignments);
+  $('#signals').replaceChildren(...signals.map((signal) => element('span', signal)));
+  const rows = work.map((item) => {
+    const target = [item.issue && 'Issue #' + item.issue, item.pr && 'PR #' + item.pr].filter(Boolean).join(' → ');
     const row = document.createElement('li');
-    const target = item.issue ? 'Issue #' + item.issue : item.pr ? (item.repo || 'PR ') + '#' + item.pr : 'Mention';
-    row.textContent = [target, item.owner, item.phase, item.head?.slice(0, 10), 'Attempts ' + item.attempts].filter(Boolean).join(' · ');
+    row.dataset.phase = item.phase;
+    row.append(element('b', [item.owner, item.role, item.stage].filter(Boolean).join(' · ')),
+      element('span', [item.repo, target || 'Mention'].filter(Boolean).join(' · ')),
+      element('code', item.head?.slice(0, 10) || '—'),
+      element('span', item.attempts + (item.attempts === 1 ? ' attempt' : ' attempts')),
+      element('em', item.phase));
     return row;
-  }));
+  });
+  for (const q of report.requests || []) {
+    const row = document.createElement('li');
+    row.append(element('b', (q.Repo || 'PR') + ' #' + q.PR), element('span', q.Action), element('em', q.State));
+    rows.push(row);
+  }
+  if (!rows.length && (!x || x.Available)) rows.push(element('li', 'No work reported'));
+  $('#tasks').replaceChildren(...rows);
 }
 function render() {
   $('#live').textContent = !online ? 'Reconnecting' : snapshot.demo ? 'Simulated demo' : 'Live feed';
   $('#live').classList.toggle('on', online);
   if (!snapshot) return;
   const { agents, problem, events } = snapshot;
-  showWork(snapshot.supervision);
+  showWork(village ? storyFrames[step] : snapshot.supervision);
   $('#notice').textContent = problem || (!agents.length ? 'Waiting for the first enrollment' : '');
   $('#count').textContent =
     agents.length + (village ? ' deities' : agents.length === 1 ? ' agent' : ' agents');
@@ -268,11 +361,13 @@ for (const view of ['list', 'map']) {
   };
 }
 function motion(paused) {
+  if (paused && village) playStory(false);
   document.body.classList.toggle('paused', paused);
   $('#motion').textContent = paused ? 'Enable motion' : 'Pause motion';
 }
 motion(matchMedia('(prefers-reduced-motion: reduce)').matches);
 $('#motion').onclick = () => motion(!document.body.classList.contains('paused'));
 $('#archive').onclick = () => browse(selected, 'threads', 0, village, snapshot.linkOnly);
+if (village) setupStory();
 start();
 setInterval(render, 2000);

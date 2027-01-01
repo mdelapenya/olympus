@@ -173,7 +173,14 @@ responses over 8 MiB may be unavailable. Git observations have no transcript.
 
 ## Village demo
 
-Run `npm run demo` and open Village life. Follow a messenger on an errand,
+Run `npm run demo`. The simulated review follows Atenea as she reviews
+Hefesto’s repair to the village gate. Select a numbered stage to pause and
+inspect the issue, PR, revision and attempts. Compare Recover and Re-review
+to see the same launch resume. Play story advances every eight seconds.
+Reduced motion starts the story paused. The public export runs the same
+simulation entirely in the browser.
+
+Open Village life. Follow a messenger on an errand,
 open a workshop record, or visit an island’s chronicles. The browser builds
 60 fictional conversations with 360 events and adds another event every
 four seconds. No sandbox connection, credentials or profile data are used.
@@ -264,10 +271,51 @@ sample restores the current version.
 
 ## Supervised work
 
-In team mode, set `OLYMPUS_SUPERVISOR_REPORT` to an absolute path to the
-[supervisor](../SUPERVISION.md) report.json. Use an operator-owned copy
+In team mode, set `OLYMPUS_SUPERVISOR_REPORT` to an absolute path.
+All dashboard viewers can see the chosen report. Limit access to the team.
+For the legacy [supervisor](../SUPERVISION.md), use a member’s `report.json`. Use an operator-owned copy
 with mode 0600 if the dashboard runs separately. Never share the journal
 or mount the operator directory. The read-only panel shows scan freshness,
 pause or degraded state, ownership, issue or PR, phase, revision and attempts
 for up to 100 entries. Missing or invalid reports hide the panel. Demo mode
 ignores this setting. The dashboard cannot start workers or change ownership.
+
+### Selected reconciliation runtime
+
+Use the inspection configuration from [Supervision](../SUPERVISION.md).
+In a private operator shell, set `root` to the selected supervisor root or
+a member directory. Refresh a separate file with an atomic rename. Stop
+the loop with Ctrl+C.
+
+```sh
+umask 077
+dir="$HOME/.local/state/olympus/dashboard"
+mkdir -p "$dir"
+while true; do
+  tmp=$(mktemp "$dir/report.XXXXXX") || exit 1
+  if olympus team supervise reconcile-report "$root" > "$tmp"; then
+    mv "$tmp" "$dir/report.json" || exit 1
+  else
+    rm -f "$tmp"
+  fi
+  sleep 30
+done
+```
+
+In a second shell, start the viewer with the matching enrollment.
+
+```sh
+OLYMPUS_SUPERVISOR_REPORT="$HOME/.local/state/olympus/dashboard/report.json" \
+  olympus serve --team ../example-team
+```
+
+Expand Reconciliation to see the mode, epoch and report time. A snapshot
+older than five minutes is stale. An unavailable store hides the work rows.
+The timestamp records inspection time, independent of provider health.
+An event may have several recipients. A delivered event and a work
+acknowledgement measure different steps. A finished turn can still belong to
+a subscribed assignment. Retirement ends that assignment.
+
+Rows show up to 100 assignments, with blocked work first. Attempts include
+earlier revisions. The report omits repository names on this path, so use
+private inspection to disambiguate matching PR numbers across repositories.

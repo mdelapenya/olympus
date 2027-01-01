@@ -239,3 +239,35 @@ export function createVillage(start = Date.now()) {
     },
   };
 }
+
+// A self-contained walkthrough. No event here is a command or a live receipt.
+export const reviewStory = [
+  ['Assign', 'Slack links the work', 'Hermes asks Atenea to review Hefesto’s gate repair. Olympus checks her grant and keeps PR #42 linked to the thread for issue #17.', 'waiting', 0],
+  ['Review', 'Atenea checks the first revision', 'The assignment reserves one attempt for this revision. Atenea finds that the hinge sticks under load and requests a change.', 'running', 1],
+  ['Update', 'GitHub reports a new commit', 'Hefesto moves the hinge. Olympus matches the new head to the existing review and queues a follow-up without another Slack ping.', 'waiting', 1],
+  ['Recover', 'The connection drops', 'The second launch may have started. Olympus holds the assignment while it checks the saved execution record. A timeout alone cannot authorize a duplicate worker.', 'blocked', 2],
+  ['Re-review', 'The same review resumes', 'The checkpoint confirms the launch. Atenea tests the new hinge in the original session. The attempt count stays at two.', 'running', 2],
+  ['Verify', 'GitHub confirms the review', 'Atenea approves the corrected revision. Olympus checks the review against the current head and records the acknowledgement.', 'finished', 2],
+  ['Retire', 'The gate is ready', 'The team merges PR #42. Olympus retires the assignment and keeps its receipts so a delayed notification cannot reopen it.', 'retired', 2],
+];
+
+export function reviewFrame(index, now = Date.now()) {
+  const [, , , phase, attempts] = reviewStory[index];
+  const pending = index === 0;
+  const queued = index === 2 || index === 3;
+  const observed = index < 2 ? 1 : 2;
+  return {
+    at: new Date(now).toISOString(),
+    degraded: phase === 'blocked',
+    reconciliation: {
+      Mode: 'active', Available: true, Epoch: 1, Observed: observed,
+      Pending: Number(pending), Queued: Number(queued), Delivered: observed - pending - queued,
+      Rejected: 0, WorkAcks: Number(index >= 5), Assignments: 1,
+      Completed: Number(index >= 5), Retired: Number(index === 6),
+    },
+    work: [{
+      owner: 'Atenea', role: 'reviewer', stage: 'implementation', issue: 17, pr: 42,
+      head: index < 2 ? 'ac01473c19' : 'be2765a813', phase, attempts,
+    }],
+  };
+}
