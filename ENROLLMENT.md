@@ -1,5 +1,7 @@
 # Enroll an agent
 
+For guided setup in Codex or Claude Code, use the [setup skill](README.md#set-up-olympus-with-your-coding-assistant).
+
 Use this guide to give one coding agent a real checkout and its own GitHub
 and Slack identities. To try the CLI without external accounts, start with
 the [local preview](README.md#try-the-cli-without-accounts). Already have a

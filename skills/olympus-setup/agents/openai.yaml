@@ -1,0 +1,4 @@
+interface:
+  display_name: "Olympus Setup"
+  short_description: "Try Olympus or enroll your first coding agent"
+  default_prompt: "Use $olympus-setup to help me try Olympus or continue setting up my team."
