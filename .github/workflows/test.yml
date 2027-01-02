@@ -23,6 +23,7 @@ jobs:
         with:
           node-version: '22'
       - run: go mod download
+      - run: node --test tests/olympus-setup.test.mjs
       - name: Check host shell consumers without sandbox credentials
         run: |
           bash -n scripts/sandbox-smoke.sh

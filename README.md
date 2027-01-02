@@ -13,9 +13,39 @@ You decide who can push, merge or deploy.
 
 | I want to… | Start here | What I need |
 | --- | --- | --- |
+| Let my assistant guide setup | [Use the setup skill](#set-up-olympus-with-your-coding-assistant) | Codex or Claude Code in the Olympus checkout |
 | Try the CLI on my laptop | [Preview an agent](#try-the-cli-without-accounts) | Git, Go and a shell |
 | Give an agent a real task | [Start with one agent](#start-with-one-agent) | Docker Sandboxes, a coding runtime, GitHub and Slack |
 | See a review recover after a disconnect | [Open the interactive demo](https://mdelapenya.xyz/olympus/) | A browser. The team and events are fictional. |
+
+## Set up Olympus with your coding assistant
+
+Clone Olympus and open the checkout in Codex or Claude Code on your host.
+
+```sh
+git clone https://github.com/mdelapenya/olympus.git
+cd olympus
+```
+
+| Assistant | Try this in the chat |
+| --- | --- |
+| Codex | `$olympus-setup Show me the local preview without creating accounts.` |
+| Claude Code | `/olympus-setup Show me the local preview without creating accounts.` |
+
+The [setup skill](skills/olympus-setup/SKILL.md) runs the CLI in temporary
+repositories, shows the rules and permissions for a sample engineer and
+cleans up. This preview needs Git and Go 1.25.6. Your coding assistant uses
+its usual login. To try the CLI without an assistant, use the manual steps below.
+
+Ready for a real project? Ask the skill to **set up one engineer for my
+repository and let me review its first change**. It checks the host, helps
+you choose a team and guides you through GitHub and Slack approvals.
+Keep tokens in private files on your host. If setup stops, invoke the same
+skill with your team directory and agent handle to continue.
+
+If the skill is missing, start a new session in the trusted checkout.
+The repository includes both discovery paths. You can also ask the assistant
+to read `skills/olympus-setup/SKILL.md` directly.
 
 ## Try the CLI without accounts
 
