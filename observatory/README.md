@@ -29,6 +29,8 @@ build/olympus/olympus serve --team ../example-team
 
 Open [127.0.0.1:7777](http://127.0.0.1:7777) and select `builder`. Git
 observation needs batch SSH access to the sandbox's `<sandbox>.sbx` alias.
+After the first sample, try the [local README task](../WORKFLOWS.md#your-first-task)
+and watch for a changed file.
 If the lamp stays amber, check [probe coverage](#what-the-lamps-mean).
 
 ### Choose private preferences
