@@ -16,14 +16,15 @@ const canonicalUsage = `Usage: olympus COMMAND
   doctor
   init TEAM (--github-org ORG | --github-user LOGIN) --slack-workspace T... --slack-channel C...
   agent enroll NAME --team DIR [options]
-    --sandbox NAME [--sandbox-id ID] | --host --workspace PATH
+    --sandbox NAME [--sandbox-id ID] | --host --workspace PATH [--github-app SLUG]
     --runtime codex|claude --role ROLE --mapping FILE --apply
     New sandbox: --repo REPO --workspace CHECKOUT [enrollment options]
   agent list --team DIR [--format human|tsv]
   agent prepare NAME --team DIR
   agent verify NAME --team DIR [--ready]
-  agent run|inspect NAME --team DIR
-  agent status [NAME] --team DIR
+  agent run NAME --team DIR
+  agent inspect [NAME] --team DIR [--mapping FILE [--sample]]
+  agent status [NAME] --team DIR [--mapping FILE [--sample]]
   agent discover --team DIR [--mapping FILE] [--format human|json]
   agent provision NAME --team DIR --env-file FILE
   agent provision github|slack|env NAME --team DIR [options]
@@ -99,7 +100,7 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	}
 	allowed := map[string]string{
 		"enroll": "--sandbox --sandbox-id --host --workspace --runtime --role --mapping --apply --repo --github-app --credentials-dir --app-id --installation-id --key --slack-app-token-file --slack-bot-token-file --slack-bot-user",
-		"list":   "--format", "verify": "--ready", "prepare": "", "run": "", "inspect": "", "status": "", "discover": "--mapping --format",
+		"list":   "--format", "verify": "--ready", "prepare": "", "run": "", "inspect": "--mapping --sample", "status": "--mapping --sample", "discover": "--mapping --format",
 		"provision": "--env-file",
 	}
 	switch legacy[command] {
@@ -114,12 +115,13 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 	if !known {
 		return fail(fmt.Errorf("Unknown agent command %q; see olympus --help.", command))
 	}
-	positional, values, parseErr := canonicalOptions(rest, "--team "+options, map[string]bool{"--apply": true, "--host": true, "--ready": true})
+	positional, values, parseErr := canonicalOptions(rest, "--team "+options, map[string]bool{"--apply": true, "--host": true, "--ready": true, "--sample": true})
 	if parseErr != nil {
 		return fail(parseErr)
 	}
-	nameRequired := command != "list" && command != "discover" && command != "status"
-	if (nameRequired && len(positional) != 1) || (!nameRequired && (len(positional) > 1 || command != "status" && len(positional) > 0)) {
+	teamOnly := command == "list" || command == "discover"
+	optionalName := command == "status" || command == "inspect"
+	if len(positional) > 1 || len(positional) == 1 && (teamOnly || positional[0] == "") || len(positional) == 0 && !teamOnly && !optionalName {
 		return fail(fmt.Errorf("Check command operands and --team DIR."))
 	}
 	name := ""
@@ -173,10 +175,14 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 			mapping := values["--mapping"]
 			delete(values, "--mapping")
 			result, e = service.Discover(ctx, team, mapping)
-		case "inspect":
-			result, e = service.InspectAgent(ctx, team, name)
-		case "status":
-			result, e = service.AgentStatus(ctx, team, name)
+		case "inspect", "status":
+			mapping, sample := values["--mapping"], values["--sample"] != ""
+			if sample && mapping == "" {
+				return fail(fmt.Errorf("--sample requires --mapping FILE."))
+			}
+			delete(values, "--mapping")
+			delete(values, "--sample")
+			result, e = service.agentStatus(ctx, team, name, mapping, sample)
 		}
 		if len(values) > 0 {
 			return fail(fmt.Errorf("Unknown option."))
@@ -212,6 +218,13 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 			return fail(fmt.Errorf("Choose --host or a nonempty --sandbox NAME."))
 		}
 		input := AdoptInput{Sandbox: values["--sandbox"], SandboxID: values["--sandbox-id"], Workspace: values["--workspace"], Runtime: values["--runtime"], Role: values["--role"], Mapping: values["--mapping"], Host: values["--host"] != ""}
+		if app, set := values["--github-app"]; set && input.Host {
+			if app == "" {
+				return fail(fmt.Errorf("Supply a GitHub App slug."))
+			}
+			input.GitHubApp = app
+			delete(values, "--github-app")
+		}
 		apply := values["--apply"] != ""
 		for _, k := range []string{"--sandbox", "--sandbox-id", "--workspace", "--runtime", "--role", "--mapping", "--host", "--apply"} {
 			delete(values, k)
@@ -268,7 +281,7 @@ func RunCanonical(ctx context.Context, args []string, stdin io.Reader, out, erro
 		if len(values) != 0 {
 			return fail(fmt.Errorf("Unknown option."))
 		}
-		roster, e := service.Roster(ctx, team)
+		roster, e := service.roster(ctx, team, true)
 		if e != nil {
 			return fail(e)
 		}

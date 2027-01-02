@@ -184,6 +184,10 @@ func ReadAgents(checkout *os.File) (map[string]json.RawMessage, error) {
 }
 
 func (s Service) Roster(ctx context.Context, directory string) (string, error) {
+	return s.roster(ctx, directory, false)
+}
+
+func (s Service) roster(ctx context.Context, directory string, human bool) (string, error) {
 	root, err := s.openTeamRoot(ctx, directory)
 	if err != nil {
 		return "", err
@@ -205,33 +209,20 @@ func (s Service) Roster(ctx context.Context, directory string) (string, error) {
 	for _, name := range names {
 		var item map[string]any
 		_ = json.Unmarshal(agents[name], &item)
-		app := appString(item["githubApp"])
+		app, valid := item["githubApp"].(string)
+		if host, ok := item["host"].(string); ok && filepath.IsAbs(host) && item["sandbox"] == nil && item["sandboxId"] == nil {
+			_, present := item["githubApp"]
+			if handle.MatchString(name) && (!present || valid && app == "") {
+				if human {
+					fmt.Fprintf(&result, "\n%s\t(unconfigured)", name)
+				}
+				continue
+			}
+		}
 		if !handle.MatchString(name) || !githubName.MatchString(app) {
 			return "", errors.New("Invalid GitHub roster metadata.")
 		}
 		fmt.Fprintf(&result, "\n%s\t%s", name, app)
 	}
 	return result.String(), nil
-}
-
-// RegExp.test in the legacy command coerces metadata values to strings.
-func appString(value any) string {
-	switch value := value.(type) {
-	case nil:
-		return ""
-	case []any:
-		items := make([]string, len(value))
-		for i, item := range value {
-			items[i] = appString(item)
-		}
-		return strings.Join(items, ",")
-	case float64:
-		number, _ := json.Marshal(value)
-		if value == 0 {
-			return "0"
-		}
-		return string(number)
-	default:
-		return fmt.Sprint(value)
-	}
 }

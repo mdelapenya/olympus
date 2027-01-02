@@ -17,16 +17,22 @@ func (c Collection) teamRoster() ([]Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	var mapping []byte
+	if c.Mapping != "" {
+		mapping, err = readRoster(c.Mapping)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return JoinTeamInventory(raw, mapping)
+}
+
+// JoinTeamInventory resolves observation targets from captured team and private data.
+// A nil mapping leaves every host unauthorized.
+func JoinTeamInventory(raw, mapping []byte) ([]Agent, error) {
 	agents, err := Inventory(raw, false)
-	if err != nil {
-		return nil, err
-	}
-	if c.Mapping == "" {
-		return agents, nil
-	}
-	mapping, err := readRoster(c.Mapping)
-	if err != nil {
-		return nil, err
+	if err != nil || mapping == nil {
+		return agents, err
 	}
 	// Inventory permits preference-only overrides after targets are supplied.
 	overrides, err := mappingRows(mapping)
