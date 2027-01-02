@@ -214,3 +214,14 @@ func (p Probe) Observe(ctx context.Context, workspace string, limit int, t3 bool
 	}
 	return result, nil
 }
+
+// SampleCheckout samples only the authorized root, excluding other worktrees
+// and runtime history. A directory inside another checkout is not a root.
+func (p Probe) SampleCheckout(ctx context.Context, root string) error {
+	top, err := p.git(ctx, root, "rev-parse", "--show-toplevel")
+	if err != nil || strings.TrimSuffix(string(top), "\n") != root {
+		return errProbe
+	}
+	_, err = p.sampleTree(ctx, root)
+	return err
+}

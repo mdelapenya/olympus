@@ -500,3 +500,69 @@ Review the path before repeating the command with `--apply`. Host enrollment
 records the checkout without launching a runtime. Host verification and
 execution are unavailable. To authorize observation, include the same
 `host` path in your [private mapping](observatory/README.md#choose-private-preferences).
+
+### List a host and check its health
+
+A host can join without a GitHub App. `olympus agent list --team ../example-team`
+shows `(unconfigured)` for that host. If you have an App, add
+`--github-app example-observer` to the host enrollment command, preview it
+and apply it. Use the lowercase slug without `[bot]`. Olympus records the
+slug you supply and preserves it when you reapply without the flag.
+It never infers an App from the agent name. Resolve an existing, different
+slug before applying. Recording a slug does not install or authenticate an App.
+
+The [PR watcher](scripts/pr-watch.md) needs actual identities. Both
+`agent list --format tsv` and `factory roster` skip hosts without an App.
+Configured rows retain the `member` and `app` columns, a single tab between
+them and the same member order. A header alone means there is nobody to
+watch. Malformed App values still fail the listing.
+
+To check the host, save a private file outside the team checkout, for example
+`$HOME/.config/olympus/team.json`, with mode `0600`. Use the exact path
+from enrollment and keep any other private entries you already have.
+
+```json
+{"observer":{"host":"/absolute/canonical/checkout"}}
+```
+
+```sh
+mapping="$HOME/.config/olympus/team.json"
+olympus agent status observer --team ../example-team
+olympus agent inspect observer --team ../example-team --mapping "$mapping"
+olympus agent status observer --team ../example-team --mapping "$mapping" --sample
+```
+
+The first command reports enrollment without accessing the host checkout.
+The second checks authorization and path availability. The third takes a
+fresh Git sample of that checkout only. It reads no runtime history and
+starts no agent. Omit the name on either command to inspect every member.
+With `--sample` this samples each authorized host. Sandbox verification
+continues to use the pinned sandbox identity.
+
+Host entries add a `capabilities` object to the existing JSON. For example,
+after a successful sample you should see these fields.
+
+```json
+{
+  "status": "unavailable",
+  "verified": false,
+  "capabilities": {
+    "enrolled": true,
+    "observation": "authorized",
+    "health": "healthy",
+    "execution": "unsupported"
+  }
+}
+```
+
+| Field | How to interpret it |
+| --- | --- |
+| `enrolled` | The host appears in team inventory. |
+| `observation` | `unauthorized` without an explicit matching host entry, `authorized` with one, or `conflict` if Observatory cannot join the mapping and inventory. Fix conflicting targets or unknown handles before retrying. |
+| `health` | `not_sampled` until checked, `missing` for an absent path, `unavailable` for an inaccessible or redirected path, `probe_failed` for a failed Git sample, or `healthy` after a successful sample in this invocation. |
+| `execution` | Always `unsupported` for hosts. The legacy `status` and `verified` fields still describe runtime verification. |
+
+For a whole team, read each entry under `agents`. The top-level `status`
+describes the report. An unreadable or insufficiently private mapping
+fails the command. A mapping conflict prevents all host sampling, as in
+Observatory. A missing `capabilities` object supplies no host health evidence.

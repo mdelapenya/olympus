@@ -19,6 +19,7 @@ import (
 )
 
 type AdoptInput struct {
+	GitHubApp string `json:"githubApp,omitempty"`
 	Sandbox   string `json:"sandbox,omitempty"`
 	SandboxID string `json:"sandboxId,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
@@ -55,12 +56,13 @@ type DiscoveryReport struct {
 	Issues []string       `json:"issues,omitempty"`
 }
 type AgentInspection struct {
-	Name        string            `json:"name,omitempty"`
-	Record      EnrollmentRecord  `json:"record"`
-	Status      string            `json:"status"`
-	Verified    bool              `json:"verified"`
-	Diagnostics []string          `json:"diagnostics,omitempty"`
-	Agents      []AgentInspection `json:"agents,omitempty"`
+	Capabilities *HostCapabilities `json:"capabilities,omitempty"`
+	Name         string            `json:"name,omitempty"`
+	Record       EnrollmentRecord  `json:"record"`
+	Status       string            `json:"status"`
+	Verified     bool              `json:"verified"`
+	Diagnostics  []string          `json:"diagnostics,omitempty"`
+	Agents       []AgentInspection `json:"agents,omitempty"`
 }
 
 func adoptionRecord(m Metadata) EnrollmentRecord {
@@ -75,6 +77,9 @@ func adoptionDigest(v any) string {
 func (p AdoptionPlan) signature() string {
 	return adoptionDigest([]any{p.Root, p.Name, p.Record, p.Fingerprint, p.Input, p.proposed})
 }
+
+// Host App slugs must also be usable in the team watcher.
+var hostApp = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // Match sbx sandboxlib validation; engineer handles use their separate grammar.
 var sandboxName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]+$`)
@@ -190,7 +195,22 @@ func (s Service) PlanAdoption(ctx context.Context, directory, name string, input
 	if (input.Runtime != "codex" && input.Runtime != "claude") || !enrollmentRole.MatchString(input.Role) {
 		return AdoptionPlan{}, errors.New("Use runtime codex or claude and a valid role.")
 	}
+	if input.GitHubApp != "" && (!input.Host || !hostApp.MatchString(input.GitHubApp)) {
+		return p, errors.New("Supply a lowercase GitHub App slug for a host.")
+	}
 	if input.Host {
+		if raw, ok := proposed["githubApp"]; ok {
+			var existing *string
+			if json.Unmarshal(raw, &existing) != nil || existing == nil || *existing != "" && !githubName.MatchString(*existing) {
+				return p, errors.New("Invalid GitHub App in host enrollment.")
+			}
+			if input.GitHubApp != "" && *existing != "" && *existing != input.GitHubApp {
+				return p, errors.New("Reconcile the existing GitHub App before host enrollment.")
+			}
+		}
+		if input.GitHubApp != "" {
+			proposed["githubApp"] = jsonString(input.GitHubApp)
+		}
 		if input.Workspace == "" {
 			return AdoptionPlan{}, errors.New("Host adoption requires --workspace PATH.")
 		}
@@ -257,7 +277,7 @@ func (s Service) PlanAdoption(ctx context.Context, directory, name string, input
 
 // Mapping supplies corroborating target evidence, never authority to replace a
 // pinned enrollment or execute a command obtained from tracked metadata.
-func readAdoptionMapping(path string) (Metadata, error) {
+func readPrivateMapping(path string) ([]byte, error) {
 	absolute, absErr := filepath.Abs(path)
 	canonical, canonicalErr := canonicalPath(path)
 	if absErr != nil || canonicalErr != nil || absolute != canonical {
@@ -266,6 +286,13 @@ func readAdoptionMapping(path string) (Metadata, error) {
 	data, err := readEnrollmentFile(canonical, true)
 	if err != nil {
 		return nil, errors.New("Use a regular owner-only private mapping file.")
+	}
+	return data, nil
+}
+func readAdoptionMapping(path string) (Metadata, error) {
+	data, err := readPrivateMapping(path)
+	if err != nil {
+		return nil, err
 	}
 	var mapping Metadata
 	if json.Unmarshal(data, &mapping) != nil || mapping == nil {
@@ -453,19 +480,13 @@ func writeAdoptedInventory(root *os.File, inventory Metadata) error {
 }
 
 func (s Service) InspectAgent(ctx context.Context, directory, name string) (AgentInspection, error) {
-	root, err := s.openTeamRoot(ctx, directory)
-	if err != nil {
-		return AgentInspection{Name: name}, err
+	if name == "" {
+		return AgentInspection{}, errors.New("Supply an agent name.")
 	}
-	defer root.Close()
-	snapshot, err := captureVerification(root)
-	if err != nil {
-		return AgentInspection{Name: name}, err
-	}
-	return s.inspectCapturedAgent(ctx, root, name, snapshot)
+	return s.agentStatus(ctx, directory, name, "", false)
 }
 
-func (s Service) inspectCapturedAgent(ctx context.Context, root *os.File, name string, snapshot verificationSnapshot) (AgentInspection, error) {
+func (s Service) inspectCapturedAgent(ctx context.Context, root *os.File, name string, snapshot verificationSnapshot, hosts hostObservation) (AgentInspection, error) {
 	result := AgentInspection{Name: name, Status: "unavailable"}
 	raw, ok := snapshot.inventory[name]
 	if !ok || !handle.MatchString(name) {
@@ -473,7 +494,7 @@ func (s Service) inspectCapturedAgent(ctx context.Context, root *os.File, name s
 	}
 	result.Record = adoptionRecord(metadataObject(raw))
 	if result.Record.Host != "" {
-		result.Diagnostics = []string{"Host enrollment recorded. Local runtime execution is unavailable; explicitly authorize observation with a private mapping."}
+		hosts.inspect(ctx, &result)
 		return result, nil
 	}
 	if err := s.verifyCapturedRecord(ctx, root, name, snapshot); err != nil {
@@ -486,9 +507,9 @@ func (s Service) inspectCapturedAgent(ctx context.Context, root *os.File, name s
 }
 
 func (s Service) AgentStatus(ctx context.Context, directory, name string) (AgentInspection, error) {
-	if name != "" {
-		return s.InspectAgent(ctx, directory, name)
-	}
+	return s.agentStatus(ctx, directory, name, "", false)
+}
+func (s Service) agentStatus(ctx context.Context, directory, name, mapping string, sample bool) (AgentInspection, error) {
 	result := AgentInspection{Status: "ok", Agents: []AgentInspection{}}
 	root, err := s.openTeamRoot(ctx, directory)
 	if err != nil {
@@ -499,13 +520,26 @@ func (s Service) AgentStatus(ctx context.Context, directory, name string) (Agent
 	if err != nil {
 		return result, err
 	}
+	hosts, err := resolveHosts(snapshot.inventory, mapping, sample)
+	if err != nil {
+		return result, err
+	}
+	if name != "" {
+		r, err := s.inspectCapturedAgent(ctx, root, name, snapshot, hosts)
+		if err == nil && r.Capabilities != nil {
+			if err := snapshot.unchanged(root); err != nil {
+				r.invalidate(err)
+			}
+		}
+		return r, err
+	}
 	names := []string{}
 	for name := range snapshot.inventory {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		r, err := s.inspectCapturedAgent(ctx, root, name, snapshot)
+		r, err := s.inspectCapturedAgent(ctx, root, name, snapshot, hosts)
 		if err != nil {
 			return result, err
 		}
@@ -514,9 +548,7 @@ func (s Service) AgentStatus(ctx context.Context, directory, name string) (Agent
 	if err := snapshot.unchanged(root); err != nil {
 		result.Status = "unavailable"
 		for i := range result.Agents {
-			result.Agents[i].Status = "unavailable"
-			result.Agents[i].Verified = false
-			result.Agents[i].Diagnostics = append(result.Agents[i].Diagnostics, err.Error())
+			result.Agents[i].invalidate(err)
 		}
 	}
 	return result, nil
