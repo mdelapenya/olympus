@@ -1,5 +1,69 @@
 # Operating the factory
 
+## Your first task
+
+After [guided enrollment](ENROLLMENT.md#guided-enrollment-from-the-cli),
+keep the agent session open. You’ll ask the agent to make one local edit
+and verify it from your host.
+
+Use a clean trial repository with a tracked `README.md`. In another terminal,
+from the Olympus checkout, check the starting state.
+
+```sh
+git -C ../example-service-builder status --short
+git -C ../example-service-builder ls-files --error-unmatch README.md
+```
+
+Expect no changes and then the line `README.md`. If you see existing edits,
+stop and use a clean trial checkout. Paste this into the agent session.
+
+> Read README.md and identify one command it already documents. Add a short
+> “First run” section explaining what that command does and how to recognize
+> success. If there is no documented command, ask me for one. Edit only
+> README.md. Do not execute the command, stage files, commit, push or post
+> messages. Run git diff --check and show me the diff.
+
+If the agent needs an example for an empty project, give it `git status --short`
+and explain that a clean checkout produces no output. Check the result yourself.
+
+```sh
+git -C ../example-service-builder status --short
+git -C ../example-service-builder diff --check
+git -C ../example-service-builder diff -- README.md
+```
+
+You should see one modified README, no whitespace errors and a small patch
+you can review. [Observatory](observatory/README.md#watch-your-first-agent)
+can show the checkout activity. No Slack message or pull request is expected.
+If you want to undo the exercise, first confirm every change in that file
+belongs to the trial. Then use `git -C ../example-service-builder restore -- README.md`.
+
+## Add an independent reviewer
+
+For a real change, agree on the scope and publication permissions first.
+Repeat [enrollment](ENROLLMENT.md#guided-enrollment-from-the-cli) with a new
+handle such as `reader`. Reuse the same team directory and repository,
+but give the reviewer its own product clone, private directory, sandbox,
+GitHub App and Slack App. Change the workspace and credential paths in the
+reviewer’s environment file. Check the roster and readiness of both agents.
+
+```sh
+olympus agent list --team ../example-team
+olympus agent verify builder --team ../example-team --ready
+olympus agent verify reader --team ../example-team --ready
+```
+
+Once authorized, ask the implementer to open a PR. In a second terminal
+from the Olympus checkout, run `olympus agent run reader --team ../example-team`.
+Give the reviewer the PR link, exact head SHA and test instructions. Ask it
+to check the change independently and report the revision it reviewed. If the head
+changes, verify the new revision before merging. A reviewer who contributes
+a fix needs an independent peer to check that contribution.
+
+For the first run, give instructions directly in each agent session.
+A Slack mention can reach the inbox without starting a model turn.
+[Supervision](SUPERVISION.md) is a separate opt-in step.
+
 ## Roles and authority
 
 | Role | Responsibility |

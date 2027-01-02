@@ -1,76 +1,133 @@
 # Enroll an agent
 
-Use one GitHub App and one Slack App per agent. A sandbox name can differ
-from the agent handle; runtime (`codex` or `claude`) is independent of the target. Pick your
-GitHub owner, repository, sandbox and bot names before enrolling. The values
-below are examples.
+Use this guide to give one coding agent a real checkout and its own GitHub
+and Slack identities. To try the CLI without external accounts, start with
+the [local preview](README.md#try-the-cli-without-accounts). Already have a
+sandbox? [Adopt it](#enroll-a-running-sandbox-or-a-host-checkout) instead.
 
 ## Guided enrollment from the CLI
 
-Start in the Olympus checkout with Git, Go 1.25.6 and a signed-in Docker
-Sandboxes installation. Use a lowercase handle such as `builder` consistently
-for enrollment, the team profile and the private Observatory mapping.
-Replace `example-org/example-service` with a repository you can clone.
+Use a disposable GitHub repository with a `README.md` and an isolated Slack
+channel. Choose a new lowercase agent handle such as `builder`. You will
+need permission to register and install Apps in both services, plus a
+working Codex or Claude login for Docker Sandboxes.
+
+### 1. Check the host
+
+Start in a full [Olympus checkout](README.md#1-build-the-cli) with Git,
+Go 1.25.6 and a [signed-in Docker Sandboxes installation](https://docs.docker.com/ai/sandboxes/install/).
+Run these commands from the Olympus checkout. In the kit command, use
+`arm64` instead of `amd64` if your Linux guest runs on ARM.
 
 ```sh
 scripts/build-observatory-go.sh
-sh scripts/prepare-agent-kits.sh amd64 # use arm64 for an arm64 sandbox
+sh scripts/prepare-agent-kits.sh amd64
 export PATH="$PWD/build/olympus:$PATH"
 olympus doctor
+```
+
+The first script downloads dependencies before the offline kit build.
+Doctor should print
+the Git and sandbox versions and confirm that local inventory, environment
+templates and the custom credential command are available. Resolve any
+failed check before registering Apps.
+
+### 2. Create three separate locations
+
+| Location on the host | Purpose | Sandbox access |
+| --- | --- | --- |
+| `../example-team` | Team rules and enrollment inventory | Read only |
+| `../example-service-builder` | A dedicated clone where builder works | Read and write |
+| `$HOME/.config/olympus/builder` | Registration state, configuration and token files | Keep outside every sandbox mount |
+
+Use new directories. Leave the local preview's temporary team and placeholder
+IDs behind. Replace `example-org/example-service` with your own GitHub login
+or organization and repository. For a private repository, authenticate Git
+on the host before cloning.
+
+```sh
 git init ../example-team
 git clone https://github.com/example-org/example-service.git ../example-service-builder
 private="$HOME/.config/olympus/builder"
 mkdir -p -m 700 "$private" "$private/credentials"
 test -e "$private/enrollment.env" || install -m 600 federation/example/enrollment.env.example "$private/enrollment.env"
+(cd ../example-service-builder && pwd -P)
+(cd "$private/credentials" && pwd -P)
 ```
 
-Edit `$private/enrollment.env`, your private copy of the
-[template](federation/example/enrollment.env.example). Set `FACTORY_RUNTIME` to `codex`
-or `claude` and `FACTORY_REPO` to the repository name alone. Set
-`FACTORY_GITHUB_OWNER` to the organization or personal login that owns the
-repository. Olympus looks up the account type on GitHub before registering
-the App. For a personal account, sign in as that user to approve registration
-and select only the intended repository.
+### 3. Fill in the private settings
 
-Set `FACTORY_WORKSPACE` to the absolute path of
-the product clone and `FACTORY_CREDENTIALS_DIR` to the absolute path of
-`$private/credentials`. Enter literal paths and the Slack workspace ID.
-Keep each token in a separate mode-600 file outside all sandbox mounts.
+Edit `$private/enrollment.env`, your copy of the [template](federation/example/enrollment.env.example).
+Use literal values. The CLI reads the file as data, so shell variables
+such as `$HOME` won’t expand.
 
-Guided enrollment initializes the team and mounts one writable product
-checkout per agent. Olympus checks that its Git origin matches the configured
-repository. Granting the GitHub App access to more repositories does not
-clone them or add workspaces.
+| Field | Enter now |
+| --- | --- |
+| `FACTORY_RUNTIME` | `codex` or `claude` |
+| `FACTORY_ROLE` | Keep `engineer` for this walkthrough |
+| `FACTORY_GITHUB_OWNER` | The repository owner, for example `example-org` |
+| `FACTORY_REPO` | Just the repository name, for example `example-service` |
+| `FACTORY_WORKSPACE` | The first absolute path printed above |
+| `FACTORY_CREDENTIALS_DIR` | The second absolute path printed above |
+| `FACTORY_SLACK_WORKSPACE` | Your Slack workspace ID, starting with `T` |
+
+Leave the channel and token file paths empty until prompted. The CLI checks
+the product clone’s Git origin and detects whether the owner is a personal
+account or an organization. For a personal account, sign in as that owner
+when approving registration.
+
+### 4. Provision and follow the prompts
+
+**This command makes real changes.** It initializes team configuration,
+registers Apps with your approval and provisions a sandbox. Run the same
+command after each requested action. It reuses saved registrations.
 
 ```sh
 olympus agent provision builder --team ../example-team --env-file "$private/enrollment.env"
 ```
 
-Follow the approval and credential instructions printed by the CLI. After you
-install the GitHub App on the selected repo, install the Slack App, and invite
-its bot to the intended channel, fill in the channel and token file paths.
-Rerun the same command to continue. The CLI reuses saved registrations, checks
-credentials and channel access, and records the agent only after sandbox
-verification. The coding agent uses its own runtime login. Configure that login
-for the selected runtime when preparing the sandbox host.
+1. Open the GitHub registration link on the same host. Approve the App and
+   install it on the trial repository only.
+2. When prompted, obtain a configuration token from **Your App Configuration
+   Tokens** on the [Slack Apps page](https://api.slack.com/apps). Save it in
+   a private file and set `SLACK_CONFIG_TOKEN_FILE` to that file’s absolute
+   path. Rerun provisioning to create the Slack App.
+3. Follow the printed link to install the Slack App. Create an app-level
+   token with `connections:write`. Supply the app-level and bot token paths
+   in `SLACK_APP_TOKEN_FILE` and `SLACK_BOT_TOKEN_FILE`. Keep each token in
+   its own mode-600 file outside all mounts.
+4. Invite the bot to the trial channel. Set `FACTORY_SLACK_CHANNEL` to its
+   ID and rerun provisioning. If the CLI asks for another action, setup is
+   still pending even when the command exits successfully.
 
 The CLI writes `sbxenv.yaml` to `<credentials-dir>/<engineer>-sandbox/` for
 review. Each creation attempt uses a separate owner-only file in that same
 directory. Keep the attempt file while its sandbox exists. If creation fails,
 check the sandbox inventory before clearing the attempt file. The template
 declares the selected runtime, product checkout, read-only team and factory
-mounts, and the two kits. The CLI
-applies GitHub and Slack bindings separately on the host. You can inspect the
-generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
+mounts, and the two kits. The CLI applies GitHub and Slack bindings separately
+on the host. Inspect the generated template with `sbx env plan /private/path/sbxenv.yaml`. See Docker's
 [sandbox environment file reference](https://docs.docker.com/ai/sandboxes/configuration/environment-files/).
+
+### 5. Verify and attach
 
 ```sh
 olympus agent list --team ../example-team
 olympus agent verify builder --team ../example-team --ready
+```
+
+Look for `builder` in the roster and a successful readiness check. If the
+agent is listed but preparation failed, [repair it](#prepare-and-check-a-sandbox).
+Once ready, open the interactive session.
+
+```sh
 olympus agent run builder --team ../example-team
 ```
 
-In another terminal, [watch your first agent](observatory/README.md#watch-your-first-agent).
+Complete the coding runtime’s login if prompted. Give it
+[your first task](WORKFLOWS.md#your-first-task). You can also
+[watch the checkout](observatory/README.md#watch-your-first-agent) in
+another terminal.
 
 ## Prepare and check a sandbox
 
